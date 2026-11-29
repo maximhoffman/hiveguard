@@ -1,0 +1,9 @@
+Gems to install:
+  ruby2_keywords-0.0.5
+  http-2-1.3.0
+  nokogiri-1.19.7-arm64-darwin
+  sorbet-static-0.5.11000-universal-darwin-20
+  nokogiri-1.16.0-x86_64-linux-musl
+  rack-2.2.26
+  google-protobuf-4.29.0-java
+  weird
