@@ -1,0 +1,37 @@
+version = 1
+requires-python = ">=3.11"
+
+[[package]]
+name = "srp"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "boto3" },
+    { name = "pyyaml" },
+]
+
+[[package]]
+name = "boto3"
+version = "1.20.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "botocore" },
+]
+
+[[package]]
+name = "botocore"
+version = "1.23.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "urllib3" },
+]
+
+[[package]]
+name = "urllib3"
+version = "1.26.4"
+source = { registry = "https://pypi.org/simple" }
+
+[[package]]
+name = "pyyaml"
+version = "5.3"
+source = { registry = "https://pypi.org/simple" }
