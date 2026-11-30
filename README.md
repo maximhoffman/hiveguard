@@ -339,17 +339,19 @@ The very first scan of a folder set (no baseline yet) simply reports everything 
 
 #### Where a package comes from
 
-Under each vulnerable package's name the report adds a small second line saying how it
-got into the project: *direct dependency*, or *via boto3 → botocore* when it is pulled in
-by something you depend on (*+2 more* when there are several routes; hover for all of
-them). In a workspace it reads *direct dependency of libb*.
+Where the origin is known, the report adds a small second line under the package's name
+saying how it got into the project: *direct dependency*, or *via boto3 → botocore* when it
+is pulled in by something you depend on (*+2 more* when there are several routes; hover
+for up to three of them). In a workspace it reads *direct dependency of libb*. A package
+present in two versions in one lockfile, or one that cannot be traced to the project,
+gets no line.
 
 A package that the lockfile installs from a **local source** (your own project, a
 workspace member, a vendored folder) gets a *local* badge and a visible note under its
 row: the scanner matched the advisories by name against the registry package of the same
 name, so the finding still counts and can be muted, but if it is your own code it is most
-likely a false alarm. A package installed from git or a direct URL gets a softer
-*git* / *url* badge and a note that it is not from the registry, so the advisories apply
+likely a false alarm. A package installed from git (or, in `uv.lock`, from a direct URL)
+gets a softer *git* / *url* badge and a note that it is not from the registry, so the advisories apply
 only if that source is the same library.
 
 Covered lockfiles: `uv.lock` and `package-lock.json` / `npm-shrinkwrap.json`
