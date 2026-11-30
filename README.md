@@ -337,6 +337,25 @@ changed shows up as:
 The very first scan of a folder set (no baseline yet) simply reports everything without
 "new" markers — the comparison starts from the next run.
 
+#### Where a package comes from
+
+Under each vulnerable package's name the report adds a small second line saying how it
+got into the project: *direct dependency*, or *via boto3 → botocore* when it is pulled in
+by something you depend on (*+2 more* when there are several routes; hover for all of
+them). In a workspace it reads *direct dependency of libb*.
+
+A package that the lockfile installs from a **local source** (your own project, a
+workspace member, a vendored folder) gets a *local* badge and a visible note under its
+row: the scanner matched the advisories by name against the registry package of the same
+name, so the finding still counts and can be muted, but if it is your own code it is most
+likely a false alarm. A package installed from git or a direct URL gets a softer
+*git* / *url* badge and a note that it is not from the registry, so the advisories apply
+only if that source is the same library.
+
+Covered lockfiles: `uv.lock` and `package-lock.json` / `npm-shrinkwrap.json`
+(lockfileVersion 2 and 3). Every other lockfile, and any file that cannot be read, shows
+nothing new: no label rather than a guessed one.
+
 ### Scheduling the daily scan
 
 Scheduling is a command you run — nothing is scheduled until you turn it on. You pick the
@@ -704,7 +723,7 @@ untouched; nothing is lost in the move.
 | `osv-projects.html` | The latest daily report. |
 | `osv-daily.log` | One line per scan (counts + new/resolved). |
 | `osv-acks.json` | Your acknowledgements (advisory-scoped mutes). |
-| `osv-last-scan.json` | The scan state / diff baseline — how "new since last scan" is computed — and, under `render`, the saved findings the report is rebuilt from by `hiveguard daily --render`. Override with `HIVEGUARD_STATE`. |
+| `osv-last-scan.json` | The scan state / diff baseline — how "new since last scan" is computed — and, under `render`, the saved findings the report is rebuilt from by `hiveguard daily --render` and, where known, each package's origin. Override with `HIVEGUARD_STATE`. |
 | `osv-run.json` | Outcome of the last daily run that reached the scan step — ok/failed, counts, the findings new in that run, still-unseen ones carried over until the report is opened, and every active finding of the run. What `hiveguard status` reads. Override `HIVEGUARD_RUN`. |
 | `osv-daily.pid` | Pid of a daily scan currently in progress; removed when the run ends. Override `HIVEGUARD_SCAN_PID`. |
 | `osv-report-opened` | Epoch timestamp of the last time the report was opened via `hiveguard daily --open`. Override `HIVEGUARD_REPORT_OPENED`. |
@@ -740,6 +759,9 @@ on npm/pip/go/cargo you get **both** databases at once.
 
 - Coarse mode (gem/cargo/go/composer) checks only the top-level package, not its
   dependencies. Full-tree support needs a lockfile-generation step per manager.
+- The report's "where a package comes from" line covers `uv.lock` and `package-lock.json`
+  (v2/v3) only; yarn, pnpm, Bundler, Poetry, Cargo and Go lockfiles are not covered yet,
+  and reading `uv.lock` needs python ≥ 3.11.
 - OSV finds only **known** issues. A brand-new attack not yet in OSV (or the bumblebee
   catalog) passes.
 - Paths assume Apple Silicon Homebrew (`/opt/homebrew`). Adjust `PATH` in the scripts

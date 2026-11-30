@@ -6,6 +6,21 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **The report says where a vulnerable package comes from.** Under each package name a
+  second line reads *direct dependency* or *via boto3 → botocore*, read from the lockfile
+  at scan time. Covers `uv.lock` and `package-lock.json` (lockfileVersion 2 and 3); other
+  lockfiles render exactly as before.
+- **Local packages are marked.** A package the lockfile installs from a local source (for
+  example a project's own `srp` package, which the scanner matched by name against the
+  unrelated PyPI `srp`) gets a *local* badge and a note that it is most likely a false
+  alarm if it is your own code. The finding still counts and can still be muted. Git and
+  direct-URL packages get a softer *not from the registry* note.
+
+### Changed
+- `hiveguard doctor` notes a python older than 3.11, which cannot read `uv.lock` for the
+  new origin lines.
+
 ## [1.9.1] - 2026-10-22
 
 ### Fixed
