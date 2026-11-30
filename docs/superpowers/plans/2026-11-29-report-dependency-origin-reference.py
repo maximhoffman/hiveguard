@@ -55,8 +55,6 @@ def _uv_graph(path):
         name = _pep503(p["name"])
         ver = p.get("version") if isinstance(p.get("version"), str) else ""
         key = (name, ver)
-        if key in nodes:
-            continue
         src = p.get("source") if isinstance(p.get("source"), dict) else {}
         kind, where = "", ""
         for k in ("editable", "virtual", "directory", "path", "git", "url"):
@@ -65,9 +63,16 @@ def _uv_graph(path):
                 break
         if not kind and not isinstance(src.get("registry"), str):
             kind = "unknown"            # a source this code does not know: no label, no note
+        if key in nodes:
+            # the same name and version listed twice: the dependencies of both
+            # count, and two different sources → no claim (in any order)
+            raw[key].append(p)
+            if (nodes[key]["source"], nodes[key]["where"]) != (kind, _where(where)):
+                nodes[key]["source"], nodes[key]["where"] = "unknown", ""
+            continue
         nodes[key] = {"name": p["name"], "version": ver, "source": kind, "where": _where(where)}
         by_name.setdefault(name, []).append(key)
-        raw[key] = p
+        raw[key] = [p]
     members = (doc.get("manifest") or {}).get("members") if isinstance(doc.get("manifest"), dict) else None
     member_names = {_pep503(m) for m in members if isinstance(m, str)} if isinstance(members, list) else set()
     roots = sorted(k for k, n in nodes.items()
@@ -87,20 +92,22 @@ def _uv_graph(path):
     extras = {k: set() for k in nodes}
     root_set = set(roots)
     for k in roots:
-        od = raw[k].get("optional-dependencies")
-        if isinstance(od, dict):
-            extras[k].update(od.keys())
+        for p in raw[k]:
+            od = p.get("optional-dependencies")
+            if isinstance(od, dict):
+                extras[k].update(od.keys())
     edges = {k: [] for k in nodes}
     def out_deps(k):
-        p = raw[k]
-        deps = list(dep_list(p.get("dependencies")))
-        od = p.get("optional-dependencies") if isinstance(p.get("optional-dependencies"), dict) else {}
-        for e in sorted(extras[k]):
-            deps.extend(dep_list(od.get(e)))
-        if k in root_set:
-            dd = p.get("dev-dependencies") if isinstance(p.get("dev-dependencies"), dict) else {}
-            for g in sorted(dd):
-                deps.extend(dep_list(dd[g]))
+        deps = []
+        for p in raw[k]:
+            deps.extend(dep_list(p.get("dependencies")))
+            od = p.get("optional-dependencies") if isinstance(p.get("optional-dependencies"), dict) else {}
+            for e in sorted(extras[k]):
+                deps.extend(dep_list(od.get(e)))
+            if k in root_set:
+                dd = p.get("dev-dependencies") if isinstance(p.get("dev-dependencies"), dict) else {}
+                for g in sorted(dd):
+                    deps.extend(dep_list(dd[g]))
         return deps
     queue, seen = list(roots), set(roots)
     if not roots:                       # no root found: edges only (source labels still work)
@@ -166,7 +173,7 @@ def _npm_graph(path):
             name = name or link_name.get(k) or os.path.basename(k)
             if member:
                 roots.append(k)         # workspace members are roots too
-        elif res.startswith("git"):
+        elif res.startswith(("git+", "git:", "github:")):
             kind, where = "git", res
         elif res.startswith("file:"):
             kind, where = "path", res[5:]
