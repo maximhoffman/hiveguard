@@ -19,6 +19,10 @@
 #   H  a python without tomllib (uv rows carry no origin; skipped if n/a)
 #   I  merged versions of one name (no origin) and a (name, version) listed
 #      twice in uv.lock with two sources (no source label)
+#   J  a root sharing name and version with a non-root (no "self" claim), and
+#      secrets in lockfile URLs (query strings, an "@" in the password)
+#   K  three versions / three duplicate entries, an npm file: folder end to
+#      end, a partial mute with two notes, CSS only for the parts shown
 #
 # Fully offline: osv-scanner is a stub on HIVEGUARD_TOOL_PATH that replays a JSON
 # fixture. Runs under an isolated HOME with every HIVEGUARD_* override set, so the
@@ -270,8 +274,8 @@ EOF
 wrap "$GITP" "$(pk gp 1.0.0 PyPI GHSA-F000-0001)" > "$T/f.json"
 fresh "$T/f.json"
 HG1="$(h12pkg "$GITP" gp)"
-check "F: git source: state origin, credentials stripped" \
-  '{"how":"direct","source":"git","where":"https://github.com/example/gp.git?rev=abc#abc123"}' "$(origin_of gp)"
+check "F: git source: state origin, credentials and query stripped, ref kept" \
+  '{"how":"direct","source":"git","where":"https://github.com/example/gp.git#abc123"}' "$(origin_of gp)"
 check "F: git source: badge git, Not from the registry, no false alarm" "1 1 0" \
   "$(cnt_in "$(row_of "$HG1")" 'srcbadge ext">git') $(cnt_in "$(note_of "$HG1")" 'Not from the registry') $(countF 'false alarm')"
 check "F: git source: the line says direct dependency" "1" "$(cnt_in "$(row_of "$HG1")" '<span class="org">direct dependency</span>')"
@@ -383,6 +387,138 @@ fresh "$T/i3.json"
 check "I: foo 1.0 twice, both the same local wheel → label kept" \
   '{"how":"direct","source":"path","where":"wheels/foo-1.0-py3-none-any.whl"}' "$(origin_of foo)"
 rm -rf "$T/proj/mv"
+
+# --- J. root collisions and secrets in lockfile URLs ------------------------------
+# "self" only when EVERY instance of the name and version is a root; a root plus a
+# registry copy of the same name and version is ambiguous → no claim on how.
+mkproj rc package-lock.json; RC="$T/proj/rc/package-lock.json"
+cat > "$RC" <<'EOF'
+{"name":"ms","version":"2.1.2","lockfileVersion":3,"packages":{
+ "":{"name":"ms","version":"2.1.2","dependencies":{"debug":"^4"}},
+ "node_modules/debug":{"version":"4.3.4","resolved":"https://registry.npmjs.org/debug/-/debug-4.3.4.tgz","dependencies":{"ms":"2.1.2"}},
+ "node_modules/ms":{"version":"2.1.2","resolved":"https://registry.npmjs.org/ms/-/ms-2.1.2.tgz"}}}
+EOF
+wrap "$RC" "$(pk ms 2.1.2 npm GHSA-J000-0001)" > "$T/j1.json"
+fresh "$T/j1.json"
+check "J: npm root named like a registry dep (same version) → no origin key" "false" "$(has_origin ms)"
+check "J: ... the row does not say this project's own package" "0 0" \
+  "$(countF 'own package') $(cnt_in "$(row_of "$(h12pkg "$RC" ms)")" 'class="org"')"
+cat > "$RC" <<'EOF'
+{"name":"ms","version":"2.1.2","lockfileVersion":3,"packages":{
+ "":{"name":"ms","version":"2.1.2","dependencies":{"debug":"^4"}},
+ "node_modules/debug":{"version":"4.3.4","resolved":"https://registry.npmjs.org/debug/-/debug-4.3.4.tgz"}}}
+EOF
+fresh "$T/j1.json"
+check "J: the same root alone (genuine root) → self" '{"how":"self","source":"virtual","where":"."}' "$(origin_of ms)"
+check "J: ... this project's own package" "1" "$(cnt_in "$(row_of "$(h12pkg "$RC" ms)")" "this project&#x27;s own package")"
+cat > "$RC" <<'EOF'
+{"name":"mono","version":"1.0.0","lockfileVersion":3,"packages":{
+ "":{"name":"mono","version":"1.0.0","workspaces":["packages/*"]},
+ "packages/utils":{"name":"utils","version":"1.0.0","dependencies":{"x":"1"}},
+ "node_modules/utils":{"resolved":"packages/utils","link":true},
+ "node_modules/x":{"version":"1.0.0","resolved":"https://registry.npmjs.org/x/-/x-1.0.0.tgz","dependencies":{"utils":"1.0.0"}},
+ "node_modules/x/node_modules/utils":{"version":"1.0.0","resolved":"https://registry.npmjs.org/utils/-/utils-1.0.0.tgz"}}}
+EOF
+wrap "$RC" "$(pk utils 1.0.0 npm GHSA-J000-0002)" > "$T/j2.json"
+fresh "$T/j2.json"
+check "J: workspace member plus a nested registry copy → no origin key" "false" "$(has_origin utils)"
+check "J: ... no line, no badge, no note" "0 0 0" "$(countF 'class="org"') $(countF 'srcbadge">') $(countF 'orgnote"')"
+rm -rf "$T/proj/rc"
+
+mkproj sec uv.lock; SEC="$T/proj/sec/uv.lock"
+cat > "$SEC" <<'EOF'
+version = 1
+
+[[package]]
+name = "sapp"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [ { name = "priv" }, { name = "pw" } ]
+
+[[package]]
+name = "priv"
+version = "1.0"
+source = { url = "https://dl.example.com/priv-1.0-py3-none-any.whl?token=SECRETQ1" }
+
+[[package]]
+name = "pw"
+version = "2.0"
+source = { url = "https://user:p@ssW0rd@dl.example.com/pw-2.0.tar.gz" }
+EOF
+wrap "$SEC" "$(pk priv 1.0 PyPI GHSA-J000-0003),$(pk pw 2.0 PyPI GHSA-J000-0004)" > "$T/j3.json"
+fresh "$T/j3.json"
+check "J: uv url with a query token → query dropped" \
+  '{"how":"direct","source":"url","where":"https://dl.example.com/priv-1.0-py3-none-any.whl"}' "$(origin_of priv)"
+check "J: uv url with an @ in the password → userinfo dropped up to the last @" \
+  '{"how":"direct","source":"url","where":"https://dl.example.com/pw-2.0.tar.gz"}' "$(origin_of pw)"
+check "J: ... the secrets are in neither the state nor the report" "0 0 0 0" \
+  "$(grep -c SECRETQ1 "$HIVEGUARD_STATE") $(countF SECRETQ1) $(grep -c 'ssW0rd' "$HIVEGUARD_STATE") $(countF 'ssW0rd')"
+rm -rf "$T/proj/sec"
+mkproj ngit package-lock.json; NGIT="$T/proj/ngit/package-lock.json"
+cat > "$NGIT" <<'EOF'
+{"name":"napp","version":"1.0.0","lockfileVersion":3,"packages":{
+ "":{"name":"napp","version":"1.0.0","dependencies":{"gx":"github:o/gx"}},
+ "node_modules/gx":{"version":"3.0.0","resolved":"git+https://bot:t@k3nX@github.com/o/gx.git?auth=Q9SECRET#0123abcd"}}}
+EOF
+wrap "$NGIT" "$(pk gx 3.0.0 npm GHSA-J000-0005)" > "$T/j4.json"
+fresh "$T/j4.json"
+check "J: npm git resolved → userinfo and query dropped, the ref kept" \
+  '{"how":"direct","source":"git","where":"git+https://github.com/o/gx.git#0123abcd"}' "$(origin_of gx)"
+check "J: ... the secrets are in neither the state nor the report" "0 0 0 0" \
+  "$(grep -c Q9SECRET "$HIVEGUARD_STATE") $(countF Q9SECRET) $(grep -c 'k3nX' "$HIVEGUARD_STATE") $(countF 'k3nX')"
+check "J: ... the ref is shown in the note" "1" "$(cnt_in "$(note_of "$(h12pkg "$NGIT" gx)")" '<code>git+https://github.com/o/gx.git#0123abcd</code>')"
+rm -rf "$T/proj/ngit"
+
+# --- K. more versions, an npm file: folder, a partial mute, CSS per part -----------
+mkproj k3 uv.lock; K3="$T/proj/k3/uv.lock"
+uvlock "$K3" '1.0|registry = "https://pypi.org/simple"' '2.0|editable = "vendor/foo"' '3.0|registry = "https://pypi.org/simple"'
+wrap "$K3" "$(pk foo 1.0 PyPI GHSA-K000-0001),$(pk foo 2.0 PyPI GHSA-K000-0002),$(pk foo 3.0 PyPI GHSA-K000-0003)" > "$T/k1.json"
+fresh "$T/k1.json"
+check "K: three versions of one package → no origin key, no badge" "false 0" "$(has_origin foo) $(countF 'srcbadge')"
+uvlock "$K3" '1.0|path = "wheels/foo-1.0-py3-none-any.whl"' '1.0|registry = "https://pypi.org/simple"' '1.0|path = "wheels/foo-1.0-py3-none-any.whl"'
+wrap "$K3" "$(pk foo 1.0 PyPI GHSA-K000-0001)" > "$T/k2.json"
+fresh "$T/k2.json"
+check "K: three duplicate uv.lock entries (local, registry, local) → no source" '{"how":"direct"}' "$(origin_of foo)"
+check "K: ... no local badge, no note" "0 0" "$(countF 'srcbadge') $(countF 'orgnote')"
+rm -rf "$T/proj/k3"
+
+mkproj nfile package-lock.json; NFILE="$T/proj/nfile/package-lock.json"
+cat > "$NFILE" <<'EOF'
+{"name":"fapp","version":"1.0.0","lockfileVersion":3,"packages":{
+ "":{"name":"fapp","version":"1.0.0","dependencies":{"localpkg":"file:vendor/localpkg"}},
+ "vendor/localpkg":{"name":"localpkg","version":"1.2.3"},
+ "node_modules/localpkg":{"resolved":"vendor/localpkg","link":true}}}
+EOF
+wrap "$NFILE" "$(pk localpkg 1.2.3 npm GHSA-K000-0004)" > "$T/k3.json"
+fresh "$T/k3.json"
+HF="$(h12pkg "$NFILE" localpkg)"
+check "K: npm file: folder → origin directory, direct" '{"how":"direct","source":"directory","where":"vendor/localpkg"}' "$(origin_of localpkg)"
+check "K: ... local badge and direct dependency on the row" "1 1" \
+  "$(cnt_in "$(row_of "$HF")" 'srcbadge">local') $(cnt_in "$(row_of "$HF")" '<span class="org">direct dependency</span>')"
+N="$(note_of "$HF")"
+check "K: ... the local note: folder vendor/localpkg, not from the npm registry" "1 1 1" \
+  "$(cnt_in "$N" '<b>Local package.</b>') $(cnt_in "$N" '(folder, <code>vendor/localpkg</code>)') $(cnt_in "$N" 'not from the npm registry')"
+rm -rf "$T/proj/nfile"
+
+# a partially muted package: the acked advisory sits in Acknowledged, the new one
+# pierces the mute in the active section; both rows carry a note with its own id
+reset_scan
+wrap "$ATB" "$(pk srp 0.1.0 PyPI GHSA-A000-0001),$(pk srp 0.1.0 PyPI GHSA-A000-0009)" > "$T/k4.json"
+printf '{"schema":2,"projects":{},"packages":{"%s":{"srp":{"ids":["GHSA-A000-0001"],"since":"x"}}}}\n' "$ATB" > "$HIVEGUARD_ACKS"
+scan "$T/k4.json"
+ACKED="$(acked_part)"; ACTIVE="$(active_part)"
+check "K: partial mute: the active row and its note (plain id)" "1 1" \
+  "$(cnt_in "$ACTIVE" "<tr id=\"f-$HS\">") $(cnt_in "$ACTIVE" "<tr class=\"orgnote\" id=\"o-f-$HS\">")"
+check "K: ... the acked twin and its note (suffix -k)" "1 1" \
+  "$(cnt_in "$ACKED" "<tr id=\"f-$HS-k\">") $(cnt_in "$ACKED" "<tr class=\"orgnote\" id=\"o-f-$HS-k\">")"
+check "K: ... two notes in all, ids distinct" "2 2" \
+  "$(countF '<tr class="orgnote"') $(grep -o 'id="o-f-[^"]*"' "$REPORT" | sort -u | wc -l | tr -d ' ')"
+
+# lines only (registry packages): the line CSS, no badge or note CSS
+wrap "$NWS" "$(pk qs 6.5.1 npm GHSA-C000-0001)" > "$T/k5.json"
+fresh "$T/k5.json"
+check "K: a report with lines only: the line CSS, no badge or note CSS" "1 0 0 0" \
+  "$(countF '.org{') $(countF '.srcbadge{') $(countF 'tr.orgnote') $(countF 'srcbadge')"
 
 check "no .tmp left" "0" "$(ls "$HOME/.hiveguard" | grep -c '\.tmp$')"
 exit "$FAILED"

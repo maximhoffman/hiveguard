@@ -389,9 +389,15 @@ ORIGIN_MAX_LEN = 20                     # a longer chain is counted in "more", n
 LOCAL_SOURCES = ("editable", "virtual", "directory", "path", "workspace")
 OTHER_SOURCES = ("git", "url")
 
-def _where(w):
-    # shown in the report and saved in the state: no credentials, bounded
-    return re.sub(r'//[^/@\s]*@', '//', w)[:200]
+def _where(w, kind=""):
+    # shown in the report and saved in the state: no credentials, bounded. The
+    # userinfo goes up to the LAST "@" of the authority; a git / url source also
+    # loses its query string (tokens travel there) but keeps a "#" ref / commit.
+    base, hsh, frag = w.partition("#")
+    if kind in OTHER_SOURCES:
+        base = base.split("?", 1)[0]
+    base = re.sub(r'^([^/]*//)[^/?]*@', r'\1', base, count=1)
+    return (base + hsh + frag)[:200]
 
 def _pep503(n):
     return re.sub(r'[-_.]+', '-', (n or "").lower())
@@ -423,10 +429,10 @@ def _uv_graph(path):
             # the same name and version listed twice: the dependencies of both
             # count, and two different sources → no claim (in any order)
             raw[key].append(p)
-            if (nodes[key]["source"], nodes[key]["where"]) != (kind, _where(where)):
+            if (nodes[key]["source"], nodes[key]["where"]) != (kind, _where(where, kind)):
                 nodes[key]["source"], nodes[key]["where"] = "unknown", ""
             continue
-        nodes[key] = {"name": p["name"], "version": ver, "source": kind, "where": _where(where)}
+        nodes[key] = {"name": p["name"], "version": ver, "source": kind, "where": _where(where, kind)}
         by_name.setdefault(name, []).append(key)
         raw[key] = [p]
     members = (doc.get("manifest") or {}).get("members") if isinstance(doc.get("manifest"), dict) else None
@@ -534,7 +540,7 @@ def _npm_graph(path):
         elif res.startswith("file:"):
             kind, where = "path", res[5:]
         nodes[k] = {"name": name, "version": e.get("version") if isinstance(e.get("version"), str) else "",
-                    "source": kind, "where": _where(where)}
+                    "source": kind, "where": _where(where, kind)}
     roots = [""] + sorted(roots[1:])
     def resolve(frm, dep):              # node's nearest node_modules/<dep>, walking up
         parts = frm.split("/") if frm else []
@@ -593,8 +599,10 @@ def graph_origin(g, name, version):
     rooted = len(roots) > 1
     def label(k):
         return nodes[k]["name"] or "(root)"
-    if tset & rset:
+    if tset <= rset:
         out["how"] = "self"
+    elif tset & rset:
+        pass    # roots and non-roots share the name and version: no claim on how
     elif roots:
         direct_of = [r for r in roots if tset & set(edges.get(r, []))]
         if direct_of:
