@@ -385,6 +385,15 @@ req jq          "brew install jq"
 req osv-scanner "brew install osv-scanner"
 opt gh                "brew install gh   (brew-changelog uses it)"
 opt terminal-notifier "brew install terminal-notifier   (desktop alerts on findings)"
+if command -v python3 >/dev/null 2>&1; then
+  py_ver=$(python3 -c 'import sys;print("%d.%d.%d" % sys.version_info[:3])' 2>/dev/null || echo "?")
+  if python3 -c 'import tomllib' >/dev/null 2>&1; then
+    ok "python3 $py_ver (dependency origin for uv.lock available)"
+  else
+    warn "python3 $py_ver is older than 3.11 — the report cannot show where uv.lock packages come from"
+    remedy "brew install python@3.14"
+  fi
+fi
 if [ -d "$HOME/bumblebee-src/threat_intel" ]; then
   ok "bumblebee threat catalog (~/bumblebee-src)"
 else
