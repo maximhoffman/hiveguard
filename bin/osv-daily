@@ -49,6 +49,13 @@
 # ~/.hiveguard/osv-coverage.tsv (override: HIVEGUARD_COVERAGE), `folder<TAB>epoch`
 # — how strict mode tells a never-scanned project from a known-clean one.
 #
+# Origin: for uv.lock and package-lock.json (lockfileVersion 2/3) the scan reads the
+# lockfile's own dependency graph and saves, per vulnerable package, how it got in
+# (direct / via a chain / the project itself) and whether the lockfile installs it from
+# a local or non-registry source (render.packages[].origin, optional). The row shows it;
+# a local package gets a visible note — its advisories were matched by NAME against the
+# registry. Other lockfiles, unreadable files and python < 3.11 (uv) show nothing new.
+#
 # --probe <path> is the internal one-project scan strict mode kicks off in the
 # background: it never prompts, writes its report to ~/.hiveguard/osv-probe.html,
 # leaves the daily report and the osv-last-scan.json baseline untouched, and
@@ -1365,7 +1372,102 @@ def adv_cells(p, fid, new_ids):
            f'{"".join(lis)}</ul></td></tr>')
     return cell, row
 
+# --- origin on the row (render side) -----------------------------------------
+# norm_origin: the one gate every origin passes before it is shown — a record
+# fresh from the scan or read back from a saved state (possibly hand-edited or
+# written by another version). Anything unexpected loses its label; None = no
+# label at all. Never raises.
+def norm_origin(o):
+    if not isinstance(o, dict):
+        return None
+    out = {}
+    if o.get("how") in ("self", "direct", "transitive"):
+        out["how"] = o["how"]
+        chains = []
+        for c in o.get("chains") if isinstance(o.get("chains"), list) else []:
+            if isinstance(c, list) and 0 < len(c) <= 20 and all(isinstance(x, str) and x for x in c):
+                chains.append([x[:120] for x in c])
+        out["chains"] = chains[:3]
+        m = o.get("more")
+        out["more"] = m if isinstance(m, int) and not isinstance(m, bool) and m > 0 else 0
+        out["rooted"] = o.get("rooted") is True
+    if o.get("source") in LOCAL_SOURCES + OTHER_SOURCES:
+        out["source"] = o["source"]
+        out["where"] = o["where"][:200] if isinstance(o.get("where"), str) else ""
+    return out or None
+
+ARROW = " → "
+def _route(names):            # a long route keeps its ends: first, …, last two
+    return ARROW.join(names if len(names) <= 4 else [names[0], "…"] + names[-2:])
+
+def origin_line(o, name):
+    # (text, title) of the Package cell's second line, both plain (escape at use)
+    how = o.get("how")
+    if how == "self":
+        if o.get("source") == "workspace" or (o.get("where") or ".") != ".":
+            return "workspace member of this project", ""
+        return "this project's own package", ""
+    if how == "direct":
+        roots = [c[0] for c in o["chains"]] if o["rooted"] else []
+        if not roots:
+            return "direct dependency", ""
+        more = f" +{o['more']} more" if o["more"] else ""
+        return "direct dependency of " + ", ".join(roots) + more, ""
+    if how == "transitive":
+        if not o["chains"]:
+            return "transitive dependency", ""
+        extra = len(o["chains"]) - 1 + o["more"]
+        text = "via " + _route(o["chains"][0]) + (f" +{extra} more" if extra else "")
+        title = "\n".join(ARROW.join(c + [name]) for c in o["chains"])
+        if o["more"]:
+            title += f"\n+{o['more']} more route(s)"
+        return text, title
+    return "", ""
+
+SOURCE_WORDS = {"editable": "editable", "virtual": "the project itself", "directory": "folder",
+                "path": "file", "workspace": "workspace folder", "git": "git", "url": "direct URL"}
+REGISTRY_WORDS = {"pypi": ("PyPI", "PyPI"), "npm": ("the npm registry", "npm")}   # (noun, adjective)
+
+# set by pkg_row when any row shows an origin; gates origin_css (rows are
+# rendered before the CSS is built), so a report without origins stays
+# byte-identical to the pre-origin one. origin_seen narrows it per part
+# ("line" / "badge" / "note"): each CSS group is emitted only for a part shown.
+origin_shown = False
+origin_seen = set()
+
+def origin_parts(p, fid):
+    # (badge, line, note_row) for a package row; "" each when there is nothing to show
+    o = norm_origin(p.get("origin"))
+    if o is None:
+        return "", "", ""
+    name = p["name"]
+    badge = line = note = ""
+    text, title = origin_line(o, name)
+    if text:
+        t = f' title="{html.escape(title)}"' if title else ""
+        line = f'<span class="org"{t}>{html.escape(text)}</span>'
+    src = o.get("source")
+    if src:
+        local = src in LOCAL_SOURCES
+        badge = f'<span class="srcbadge{"" if local else " ext"}">{"local" if local else html.escape(src)}</span>'
+        reg, rega = REGISTRY_WORDS.get((p.get("eco") or "").split(":", 1)[0].strip().lower(), ("the registry", "registry"))
+        where = f', <code>{html.escape(o["where"])}</code>' if o["where"] else ""
+        n = html.escape(name)
+        if local:
+            body = (f'<b>Local package.</b> The lockfile installs <code>{n}</code> from a local source '
+                    f'({SOURCE_WORDS[src]}{where}), not from {reg}. These advisories were matched by name '
+                    f'against the {rega} package “{n}”. If this is your own code, this is most likely a '
+                    f'false alarm; if it is a local copy of that library, the finding is real.')
+        else:
+            body = (f'<b>Not from the registry.</b> The lockfile installs <code>{n}</code> from a '
+                    f'{SOURCE_WORDS[src]} source{where}, not from {reg}. These advisories were matched by '
+                    f'name and version against the {rega} package “{n}”; they apply only if that source '
+                    f'is the same library.')
+        note = f'<tr class="orgnote" id="o-{fid}"><td colspan="6">{body}</td></tr>'
+    return badge, line, note
+
 def pkg_row(p, src, section):
+    global origin_shown
     active_sec = section == "active"
     pierced = active_sec and p.get("muted")   # active fragment of a muted package
     # NEW badge + accented links apply to active rows only (matches the tile count)
@@ -1413,14 +1515,22 @@ def pkg_row(p, src, section):
         fid += "-k"
     if adv_table is None:   # legacy layout (state saved without advisories)
         idcell, advrow = f'<td class="ids">{idlinks}{more}</td>', ""
+        obadge = oline = onote = ""
     else:
         idcell, advrow = adv_cells(p, fid, new_ids)
-    return (f'<tr id="{fid}"><td class="pk">{html.escape(p["name"])}<span class="eco">{html.escape(p["eco"])}</span></td>'
+        # origin: badge + second line in the Package cell (after the name, which
+        # must stay td.pk's first child text node), note row between this row
+        # and its advisory list row
+        obadge, oline, onote = origin_parts(p, fid)
+        if obadge or oline or onote:
+            origin_shown = True
+            origin_seen.update(k for k, v in (("line", oline), ("badge", obadge), ("note", onote)) if v)
+    return (f'<tr id="{fid}"><td class="pk">{html.escape(p["name"])}<span class="eco">{html.escape(p["eco"])}</span>{obadge}{oline}</td>'
             f'<td class="mono">{html.escape(p["version"])}</td>'
             f'<td>{sev_badge(p["sev"])}{badge}</td>'
             f'<td class="mono fix">{fix}</td>'
             f'{idcell}'
-            f'<td class="act">{btn}</td></tr>{advrow}')
+            f'<td class="act">{btn}</td></tr>{onote}{advrow}')
 
 def proj_card(pr, muted):
     rows = "".join(pkg_row(p, pr["src"], "acked" if muted else "active") for p in pr["pkgs"])
@@ -1621,6 +1731,15 @@ links_js = (r'''
 # (plain setInterval: a --for 30d pause would overflow a setTimeout to the instant).
 paused_css = ("\n.pausedbadge{font-family:var(--mono);font-size:10px;font-weight:600;padding:1px 6px;border-radius:5px;white-space:nowrap;background:var(--high-s);color:var(--high);letter-spacing:.02em}"
               "\n.pausedbadge.ended{background:var(--surface-2);color:var(--muted)}") if any_paused else ""
+# origin CSS (second line, source badge, local note) — only when a row shows an
+# origin (origin_shown, set while the rows above were rendered), so every other
+# report stays byte-identical; each group only for a part some row shows
+origin_css = (("\n.org{display:block;font-family:var(--mono);font-size:10.5px;color:var(--faint);margin-top:2px;white-space:normal}"
+               if "line" in origin_seen else "")
+              + ("\n.srcbadge{font-family:var(--mono);font-size:10px;font-weight:600;padding:1px 6px;border-radius:5px;margin-left:6px;background:var(--high-s);color:var(--high)}"
+                 "\n.srcbadge.ext{background:var(--surface-2);color:var(--muted)}" if "badge" in origin_seen else "")
+              + ("\ntr.orgnote>td{background:var(--surface-2);font-size:12px;padding:6px 12px 8px 28px;color:var(--muted)}"
+                 "\ntr.orgnote code{font-family:var(--mono);font-size:11px}" if "note" in origin_seen else "")) if origin_shown else ""
 paused_js = (r'''
 <script>
 (function(){
@@ -1745,7 +1864,7 @@ tr.adv>td{{background:var(--surface-2);padding:6px 12px 8px 28px}}
 .ackwrap>summary:hover{{color:var(--accent)}}
 .ackhint{{font-size:12px;color:var(--faint);margin:8px 0 6px}}
 footer{{margin-top:40px;padding-top:16px;border-top:1px solid var(--border);color:var(--faint);font-size:12px;font-family:var(--mono)}}
-.hl{{outline:2px solid var(--accent);outline-offset:2px}}{links_css}{paused_css}
+.hl{{outline:2px solid var(--accent);outline-offset:2px}}{links_css}{paused_css}{origin_css}
 </style>
 <div class="wrap">
 <header>
