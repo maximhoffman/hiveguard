@@ -1,39 +1,72 @@
 # `hiveguard add`: the whole tree for every manager — task plan
 
-Second version, rewritten 2026-12-01. Design:
-`docs/superpowers/specs/2026-11-29-add-full-tree-design.md` (sections are cited as D§n).
+Third version, amended 2026-12-01 (second version: commit `fa98268`). Design:
+`docs/superpowers/specs/2026-11-29-add-full-tree-design.md` (sections are cited as D§n,
+the maintainer's decisions of 2026-12-01 as D1–D6, D§11).
 Every task below is written to be handed to an agent that has not seen the design
 session: read the cited design sections first, they are the specification.
 
 ## 0. Answer first
 
-Ten tasks in five waves. Wave 0 is probes only: ten facts about third-party tools the
-design could not back with a recorded run (D§9, V1–V11). Nothing that depends on a probe
-starts before its result is written down. Waves 1 and 2 build the critical core, one task
-at a time, each with a Fable review. Wave 3 is six resolver files that touch no common
-file and run in parallel. Wave 4 is the live checks and the documents. Then one Fable
-review of the whole branch.
+### 0.1 What changed since the second version
 
-The branch is **not usable between wave 2 and the end of wave 3** (the new flow exists,
-the resolvers do not; `add` answers "could not be checked" for a manager without a
-resolver file). Nothing is merged before the final review.
+| Second version | This version | Why |
+|---|---|---|
+| ten tasks, two probe tasks, ten probes | **thirteen tasks, four probe tasks, twenty probes** | D5: npm, pnpm, yarn, bun, pip and uv resolve in the context of the current project in this build |
+| T3 "node resolver": sonnet, npm in an empty folder for all four | T3 (npm, pnpm) and **T12** (yarn, bun), both **opus**, each manager resolving with itself in a project copy | D5 — no longer mechanical |
+| T5 "pip and uv" in one file | T5 (pip, the target Python) and **T13** (uv, tool form and project form), separate files, both opus | D5; two files so that they run in parallel |
+| the project copy lived inside the Composer task | **T11**: one shared project-copy helper, wave 1, opus, Fable seat (new critical core D) | D5 makes it the main path of six managers |
+| gate: baseline split used by Composer | gate: split used by six managers; a named package always counts; an invalid baseline is refused | D1 |
+| §10 "if the maintainer answers differently" for six questions | the six answers are decisions; §10 covers the one new open question and the two probes D6 depends on | answers of 2026-12-01 |
+
+### 0.2 The build
+
+Thirteen tasks in six waves. Wave 0 is probes only: twenty facts about third-party tools
+the design could not back with a recorded run (D§9). Nothing that depends on a probe
+starts before its result is written down. Waves 1 and 2 build the critical core — the
+gate and the project copy side by side, then the flow — each with a Fable review. Wave 3
+is seven resolver files that touch no common file and run in parallel; wave 3b adds yarn
+and bun to the node file T3 created. Wave 4 is the live checks and the documents. Then
+one Fable review of the whole branch.
+
+The branch is **not usable from the commit of T2 (wave 2) until the end of wave 3b.**
+Until T2 is committed `add` behaves exactly as today (T1 and T11 only add files nobody
+loads). From T2 on, the old command is gone and `add` answers "could not be checked:
+internal: no resolver for <manager>" for every manager whose resolver is not committed
+yet — after wave 3 that is still yarn and bun. Nothing is merged before the final review.
 
 | Wave | Task | What | Model | Files (owner) | Review |
 |---|---|---|---|---|---|
-| 0 | P1 | host probes V1–V7 (pip, uv, npm, scanner, go, gem on this machine) | sonnet | `docs/audit/2026-12-01-add-tree-probes.md` (part 1), new fixtures | read by the orchestrator |
-| 0 | P2 | Docker probes V7 (current RubyGems), V8, V9, V11 (Composer) | sonnet | same document (part 2), new fixtures | read by the orchestrator |
-| 0 | P3 | only if a probe contradicts the design: amend D§5/§9 | fable | the design file | — |
+| 0 | P1 | host probes V1–V7a (pip, uv tool, npm, scanner, go, gem) | sonnet | `docs/audit/2026-12-01-add-tree-probes-host.md`, new fixtures | read by the orchestrator |
+| 0 | P2 | Docker probes V7b, V8, V9, V11 (RubyGems, Composer) and N3 (yarn, both generations) | sonnet | `…-probes-docker.md`, new fixtures | read by the orchestrator |
+| 0 | P4 | host probes N1, N2, N4, N5 (npm, pnpm, bun in a project copy; the scanner on their lockfiles) | sonnet | `…-probes-node.md`, new fixtures | read by the orchestrator |
+| 0 | P5 | host probes Y1–Y3, U1, U2 (pip's target Python; `uv add` in a project copy) | sonnet | `…-probes-python.md`, new fixtures | read by the orchestrator |
+| 0 | P3 | only if a probe contradicts the design: amend D§4.1/§5/§9 | fable | the design file, this plan | — |
 | 1 | T1 | the gate, bounded run, retry, test helpers | opus | `bin/add-gate.sh`, `tests/add-helpers.sh`, `tests/add-gate.test.sh` | **fable** (core A) |
+| 1 | T11 | project detection and copy | opus | `bin/add-project.sh`, `tests/add-project.test.sh` | **fable** (core D) |
 | 2 | T2 | flow, outcome decision, flags, exit codes, install step | opus | `bin/safe-add`, `tests/add-flow.test.sh` | **fable** (core B) |
-| 3 | T3 | npm / pnpm / yarn / bun resolver | sonnet | `bin/add-resolve-node.sh`, `tests/add-node.test.sh` | opus |
+| 3 | T3 | node resolver: shared part, npm, pnpm | opus | `bin/add-resolve-node.sh`, `tests/add-node.test.sh` | opus |
 | 3 | T4 | gem resolver | sonnet | `bin/add-resolve-gem.sh`, `tests/add-gem.test.sh` | fable, readings only (core C) |
-| 3 | T5 | pip and uv resolver | opus | `bin/add-resolve-python.sh`, `tests/add-python.test.sh` | opus |
+| 3 | T5 | pip resolver | opus | `bin/add-resolve-pip.sh`, `tests/add-pip.test.sh` | opus |
+| 3 | T13 | uv resolver, tool form and project form | opus | `bin/add-resolve-uv.sh`, `tests/add-uv.test.sh` | opus |
 | 3 | T6 | cargo resolver | opus | `bin/add-resolve-cargo.sh`, `tests/add-cargo.test.sh` | opus + fable, lockfile states only (core C) |
 | 3 | T7 | go resolver, three modes | opus | `bin/add-resolve-go.sh`, `tests/add-go.test.sh` | opus + fable, mode B transfer only (core C) |
 | 3 | T8 | Composer resolver and install | opus | `bin/add-resolve-composer.sh`, `tests/add-composer.test.sh` | opus |
+| 3b | T12 | node resolver: yarn (two generations), bun | opus | `bin/add-resolve-node.sh` (after T3), `tests/add-node-yarn-bun.test.sh` | opus |
 | 4 | T9 | labelled live checks (network, Docker) | sonnet | `tests/integration/add-live.sh`, `tests/integration/README.md` | final review only |
 | 4 | T10 | README, CHANGELOG | sonnet | `README.md`, `CHANGELOG.md` | final review only |
 | 5 | R | whole-branch review, then one fix wave | fable; fixes opus, re-review sonnet | — | — |
+
+Why the models moved: T3 was "call npm in an empty folder" and is now two managers in a
+project copy with a baseline and three modes (project, outside, global); T12 is three
+command lines of which one unpacks packages and one manager that is not installed on this
+machine; T5 chooses the interpreter the install writes to; T13 has two forms. None of
+them is mechanical. T4 stays on sonnet: its only hard part is carried over verbatim.
+
+File serialization: every file has one owner per wave. The only file with two owners is
+`bin/add-resolve-node.sh` — T3 in wave 3, T12 in wave 3b, never at the same time.
+`bin/add-project.sh` is written in wave 1 and only *called* later; a resolver task that
+needs a change in it reports to the orchestrator.
 
 ## 1. Rules for every task
 
@@ -44,14 +77,16 @@ resolver file). Nothing is merged before the final review.
   "could not be checked". No `|| true` on a resolver or scanner call, no `2>/dev/null` on
   one (capture to a file), no default value that reads as an empty result.
 - **Only `bin/safe-add` prints an outcome line and decides to install** (D§8 B). Resolver
-  files and the gate return status and set variables; they print nothing except through
-  the helpers of §2.3.
+  files, the project helper and the gate return status and set variables; they print
+  nothing except through the helpers of §2.3.
+- **No manager is ever started in the user's project during the check** (D§4.1). A
+  resolver that needs the project calls `hg_project_prepare` and works in the copy.
 - **Tests:** `tests/*.test.sh`, run by `bash tests/run.sh`; isolated `HOME=$(mktemp -d)`;
   no network; no real manager and no real scanner — stubs on `HIVEGUARD_TOOL_PATH`
   (§2.4). Assertions compare text with colour codes stripped. A test that needs the
   network or Docker goes to T9, never into `tests/*.test.sh`.
 - **No real install on the host** in any test or probe. Probes that install run in Docker
-  or in a temp prefix that is deleted.
+  or in a temp folder that is deleted.
 - **One owner per file** (table above). A task that needs a change in a file it does not
   own reports it to the orchestrator instead of editing.
 - Wave 3 agents work in the same worktree on disjoint files; **the orchestrator commits**,
@@ -62,23 +97,27 @@ resolver file). Nothing is merged before the final review.
   fail-closed behaviour go to the log for the single fix wave after R.
 - No TODO comments; an unresolved point goes into the task report.
 
-## 2. Shared contracts (fixed here so wave 3 can run in parallel)
+## 2. Shared contracts (fixed here so waves 1–3 can run in parallel)
 
 ### 2.1 Files and loading
 
-`bin/safe-add` sources `bin/add-gate.sh` and exactly one resolver file, chosen by manager:
+`bin/safe-add` sources `bin/add-gate.sh`, `bin/add-project.sh` and exactly one resolver
+file, chosen by manager:
 
 | Manager | File | Family name in function names |
 |---|---|---|
 | npm, pnpm, yarn, bun | `add-resolve-node.sh` | `node` |
-| pip, uv | `add-resolve-python.sh` | `python` |
+| pip | `add-resolve-pip.sh` | `pip` |
+| uv | `add-resolve-uv.sh` | `uv` |
 | gem | `add-resolve-gem.sh` | `gem` |
 | cargo | `add-resolve-cargo.sh` | `cargo` |
 | go | `add-resolve-go.sh` | `go` |
 | composer | `add-resolve-composer.sh` | `composer` |
 
-A resolver file that is missing or does not define both functions → "could not be
-checked", reason `internal: no resolver for <manager>`. The Homebrew formula installs the
+A gate, project or resolver file that is missing, or a resolver that does not define both
+functions → "could not be checked", reason `internal: no resolver for <manager>`. A
+resolver file that does not handle one of its managers yet (yarn and bun between waves 3
+and 3b) returns the same reason from its plan function. The Homebrew formula installs the
 whole `bin/` folder, so new files ship without a formula change (T10 confirms by reading
 `packaging/hiveguard.rb`).
 
@@ -86,7 +125,8 @@ whole `bin/` folder, so new files ship without a formula change (T10 confirms by
 
 Set by `safe-add` before any call: `MGR`, `USER_ARGS` (array: everything after the
 manager, hiveguard's own flags removed), `TMP` (the run's temp folder, removed by a trap),
-`HG_TIMEOUT`.
+`HG_TIMEOUT`, `HG_CWD` (`pwd -P` of the folder the user is in), `HG_USER_PATH` (the `PATH`
+hiveguard was called with, before anything is prepended to it — D§5.2).
 
 `hg_plan_<family>` — pure: no network, no manager call, no file outside `$TMP`.
 
@@ -100,11 +140,12 @@ manager, hiveguard's own flags removed), `TMP` (the run's temp folder, removed b
 
 | Return | Must set |
 |---|---|
-| 0 | `TREE_LOCKS` (array of absolute paths, each file named so the scanner recognises it), `TREE_MIN` (parallel array, integers ≥ 1), `TREE_BASE` (parallel array, a baseline lockfile path or empty), `TREE_NAMES` (array, may be empty), `TREE_FOLD` (`exact`, `lower` or `cargo`), `TREE_SKIP` (array, may be empty), `TREE_WHERE` (one line, D§5), optionally `TREE_COUNT_FMT` (cargo's two-number line) |
+| 0 | `TREE_LOCKS` (array of absolute paths, each file named so the scanner recognises it), `TREE_MIN` (parallel array, integers ≥ 1), `TREE_BASE` (parallel array, a baseline lockfile path or empty), `TREE_BASE_SUM` (parallel array, the checksum `hg_project_prepare` recorded, or empty), `TREE_NAMES` (array, may be empty), `TREE_FOLD` (`exact`, `lower`, `cargo` or `pep503`), `TREE_SKIP` (array, may be empty), `TREE_WHERE` (one line, D§5), optionally `TREE_NOTES` (array of dim lines), `TREE_NOLOCK` (the lockfile's name when a project has none — prints the "no lockfile" line), `TREE_COUNT_FMT` (cargo's two-number line) |
 | 1 | `UNCHECKED_REASON`, optionally `UNCHECKED_HINT` |
 | 3 | `NOTHING_TEXT` (D§2.6) |
 
-Resolvers may replace `INSTALL_ARGV` in `hg_resolve_*` (go mode C adds `@latest`).
+Resolvers may replace `INSTALL_ARGV` in `hg_resolve_*` (go mode C adds `@latest`; pip
+puts the chosen Python in front).
 
 ### 2.3 Helpers in `bin/add-gate.sh` (T1), used by resolvers
 
@@ -133,6 +174,8 @@ Resolvers may replace `INSTALL_ARGV` in `hg_resolve_*` (go mode C adds `@latest`
 - `hg_resolve_failed <manager> <exit> <message>` — sets the standard reason
   `<manager> could not resolve the tree (exit N): <message>`; exit 124 becomes
   `resolving took longer than <S>s`.
+- `hg_sum <file>` — the file's SHA-256 (`shasum -a 256`), used by the gate and by the
+  project helper so that both compute it the same way.
 - `hg_gate_scan` — reads the `TREE_*` variables. Returns 0 with `GATE_JSON` (path of the
   filtered copy, D§3 last paragraph), `GATE_COUNT` (distinct packages counted),
   `GATE_PREEXISTING` (packages with findings left out by the baseline), `GATE_STDLIB`
@@ -143,9 +186,9 @@ Resolvers may replace `INSTALL_ARGV` in `hg_resolve_*` (go mode C adds `@latest`
 - `add_sandbox` — temp dir with a copy of `bin/`, an isolated `HOME`, a `stubs/` folder
   exported as `HIVEGUARD_TOOL_PATH`, cleanup trap; `jq` is taken from the real `PATH`.
 - `stub_tool <name> <exit> [<stdout-file>] [<stderr-file>]` — a stub that records its
-  argv (one argument per line) to `stubs/<name>.argv` and its cwd to `stubs/<name>.cwd`,
-  prints the files, exits with the code. `stub_script <name>` installs a here-doc body for
-  stubs that must write a lockfile.
+  argv (one argument per line) to `stubs/<name>.argv`, its cwd to `stubs/<name>.cwd` and
+  its environment to `stubs/<name>.env`, prints the files, exits with the code.
+  `stub_script <name>` installs a here-doc body for stubs that must write a lockfile.
 - `stub_osv <exit> <spec-file> [<stderr-file>]` — a stub `osv-scanner` that builds its
   JSON from a spec (`<index of -L> <name> <version> [<advisory id> <cvss>]…` per line)
   using the real paths of its `-L` arguments, so that gate rule 3 is exercised with true
@@ -155,15 +198,47 @@ Resolvers may replace `INSTALL_ARGV` in `hg_resolve_*` (go mode C adds `@latest`
   strips colours. `check <label> <condition>` as in the existing tests.
 - `assert_not_run <stub>` — fails if `stubs/<stub>.argv` exists (used for "nothing was
   installed").
+- `assert_tree_unchanged <dir> <listing-file>` — compares a checksum listing of a folder
+  with one taken earlier (used for "the project was not touched").
+
+### 2.5 Project helper in `bin/add-project.sh` (T11), used by node, uv, Composer
+
+- `hg_project_prepare <manager>` — implements D§4.1 from `HG_CWD`. Returns 0 with
+  `PROJ_MODE` = `project` or `none`. For `project` it has made the copy and sets
+  `PROJ_ROOT` (the real copy root), `PROJ_COPY` (`$TMP/<manager>/proj`), `PROJ_COPY_CWD`
+  (the folder of the copy that corresponds to `HG_CWD`), `PROJ_NEW_LOCK` (where the
+  manager will write the lockfile in the copy), `PROJ_BASE` (`$TMP/<manager>/before/<lock>`
+  or empty), `PROJ_BASE_SUM`, `PROJ_LOCK_NAME`. Returns 1 with `UNCHECKED_REASON` for the
+  stops of D§4.1.
+- `hg_project_empty <manager>` — makes `$TMP/<manager>/proj` for the "outside a project"
+  mode (node: with the `hiveguard-resolve` `package.json` of D§5.1) and sets `PROJ_COPY`,
+  `PROJ_COPY_CWD`, `PROJ_NEW_LOCK`.
+- `hg_project_verify` — after resolution: returns 1 with the `internal: … changed during
+  the check` reason when a checksum of the real manifest or lockfile differs from the one
+  taken by `hg_project_prepare`. **Called by `safe-add` itself** after every successful
+  `hg_resolve_*` when `PROJ_MODE=project`, so that no resolver can forget it.
+
+The manifest limit is `HIVEGUARD_ADD_MAX_MANIFESTS` (default 2000; tests lower it).
 
 ## 3. Wave 0 — probes
 
-Both tasks write to `docs/audit/2026-12-01-add-tree-probes.md`: per probe the exact
-command, exit code, the relevant output (personal paths replaced by `$HOME`, `$TMP`), and
-a one-line verdict **confirmed / contradicted / different in detail** against the claim in
-D§9. Outputs worth keeping become fixtures under `tests/fixtures/add-tree/`. Each probe
-has a time box of 20 minutes; a probe that cannot be completed is reported as "not
-established", which counts as contradicted.
+Each probe task writes its own document `docs/audit/2026-12-01-add-tree-probes-<part>.md`
+("the probe documents" below): per probe the exact command, exit code, the relevant
+output (personal paths replaced by `$HOME`, `$TMP`), and a one-line verdict **confirmed /
+contradicted / different in detail** against the claim in D§9. Outputs worth keeping
+become fixtures under `tests/fixtures/add-tree/`. Each probe has a time box of 20
+minutes; a probe that cannot be completed is reported as "not established", which counts
+as contradicted. All four tasks run in parallel. Acceptance for each: every listed probe
+has a section with a verdict line; no file outside the temp folders, its document and the
+fixtures folder changed (`git status` shown in the report).
+
+For the project-copy probes (N1–N4, U1) the fixture project is the same shape for every
+manager: a root manifest with one pinned, older dependency and its lockfile; root
+lifecycle scripts (`preinstall`, `install`, `postinstall`, `prepare`) that each write a
+marker file; a registry setting file with a scoped registry; one workspace variant (root
+plus two members). The copy is made by hand exactly as D§4.1 lists it, and each probe
+records the same five things: **the exact command, markers (none may appear), a listing
+of every file written, behaviour in the workspace variant, exit codes and messages**.
 
 ### P1 — host probes (sonnet)
 
@@ -171,16 +246,13 @@ No installs: every command is a dry run, a resolution in a temp folder, or a rea
 
 | Id | Do | Record |
 |---|---|---|
-| V1 | Rebuild audit probe P06's fixture (a local source package whose `setup.py` writes a marker file; see `docs/audit/2026-11-30-probe-results.md`, P06). Run `python3 -m pip install <it> --only-binary=:all: --dry-run --quiet --report F`, then the same for a registry package with wheels, and for one that depends on the local source package | marker absent or present; exit codes; the last `ERROR:` line |
+| V1 | Rebuild audit probe P06's fixture (a local source package whose `setup.py` writes a marker file; see `docs/audit/2026-11-30-probe-results.md`, P06). Run `python3 -m pip install <it> --only-binary=:all: --dry-run --quiet --report F`, then the same for a registry package with wheels, and for one that depends on the local source package | marker absent or present; exit codes; the last `ERROR:` line and whether it names the package |
 | V2 | The same command for: one package with dependencies; two packages; `-r reqs.txt`; a package already installed in a throwaway `python3 -m venv` (use that venv's python) | the report's `install[]` shape (`metadata.name`, `metadata.version`, `is_direct`); empty list or not; save a trimmed report as `pip-report-requests.json` |
-| V3 | `uv pip compile --help`, `uv tool install --help`: the no-build switch. Then P06's fixture through `uv pip compile` with it | switch name for both subcommands; marker absent or present |
-| V4 | In a temp folder: `npm init -y`, `npm install express left-pad --package-lock-only --ignore-scripts --no-audit --no-fund`; again with `--registry https://registry.npmjs.org`. Count with `jq` as in D§5.1 and compare with `osv-scanner scan source --all-packages --format json -L package-lock.json` | both counts for two trees; any difference with the names that differ |
-| V5 | Scanner: (a) stderr of a normal clean run and a normal findings run; (b) two `-L`, one of them unreadable: exit code, JSON, stderr; (c) `--all-packages` on `tests/fixtures/add-tree/composer-guzzle-6.5.0.lock.json` copied as `composer.lock`: number of packages listed; a lock with `packages-dev`; (d) a hand-written `go.mod` with only `module`, `go` and a `require` block: listed or not, and what the `stdlib` entry's version is; (e) two `Cargo.lock` in different folders in one run: two `results[]` or one | each answer; the service may refuse (403) — retry up to three times and say how many it took |
+| V3 | P06's fixture through `uv pip compile - --no-build` and, into a temp tool folder (`UV_TOOL_DIR`, `UV_TOOL_BIN_DIR`), through `uv tool install --no-build` | marker absent or present for both; exit codes; messages |
+| V4 | In a temp folder with the `hiveguard-resolve` `package.json`: `npm install express left-pad --package-lock-only --ignore-scripts --no-audit --no-fund`; again with `--registry https://registry.npmjs.org`. Count with `jq` as in D§5.1 and compare with `osv-scanner scan source --all-packages --format json -L package-lock.json` | both counts for two trees; any difference with the names that differ |
+| V5 | Scanner: (a) stderr of a normal clean run and a normal findings run; (b) two `-L`, one of them unreadable: exit code, JSON, stderr; (c) `--all-packages` on `tests/fixtures/add-tree/composer-guzzle-6.5.0.lock.json` copied as `composer.lock`: number of packages listed; a lock with `packages-dev`; (d) a hand-written `go.mod` with only `module`, `go` and a `require` block: listed or not, and what the `stdlib` entry's version is; (e) two `Cargo.lock` in different folders in one run: two `results[]` or one; (f) a `package-lock.json` of a project with no dependency: exit code, stderr, what is listed | each answer; the service may refuse (403) — retry up to three times and say how many it took |
 | V6 | go, with `GOMODCACHE` in a temp folder, `GOFLAGS=-modcacherw GOTOOLCHAIN=local GOWORK=off`: in a temp module that requires `rsc.io/quote`, copy `go.mod` + `go.sum` elsewhere and run the D§5.6 mode B `go list` for (a) a package of a required module, (b) a package of no required module, (c) a target in the main module (needs source — expect failure in the copy), (d) a module with `replace … => ../local`. Also `go env GOMOD` and `go env GOWORK` inside and outside a module, and `go install rsc.io/quote` (no version) outside a module **with `GOBIN` set to a temp folder** | exit codes, messages, checksum of the copied `go.mod`/`go.sum` before and after, save `go-list-modb.txt` |
 | V7a | `gem install --explain rack sinatra`; `gem install --explain <a gem that is installed>`; with `GEM_HOME`/`GEM_PATH` pointing at an empty temp folder | output and exit codes |
-
-Acceptance: all seven sections present with a verdict line; no file outside the temp
-folders, the document and the fixtures folder changed (`git status` shown in the report).
 
 ### P2 — Docker probes (sonnet)
 
@@ -190,20 +262,47 @@ folders, the document and the fixtures folder changed (`git status` shown in the
 | V8 | `composer:2.8` image, the probe-3 fixture of `docs/audit/2026-11-30-composer-docker-probes.md` (root scripts that write markers; a global plugin): the exact command of D§5.7. Then probe 4's project copied **without** `vendor/` and with it: compare the two `composer.lock`. Then two specs with `--dev` in one call. Then list the temp cache folder | markers; lock equality (hash); `packages-dev` content; cache contents |
 | V9 | `composer:latest` (record the version; it must be ≥ 2.9, otherwise install the newest in the container): `composer require guzzlehttp/guzzle:6.5.0 --no-install …` with the D§5.7 flags | resolves or refuses; exit code; message; any switch named in the message or in `composer require --help` |
 | V11 | `composer config --global --list --source` and `composer config --global home` in the image; from Composer's own help text or source in the image, the home-folder rule for macOS | the list of folders to check on macOS |
+| N3 | `node:22` image (it carries Yarn 1; a second fixture with `"packageManager": "yarn@4…"` and `corepack enable` for the newer line; record both versions). Yarn 1: is there any mode that resolves without unpacking (`yarn add --help`, `yarn install --help`); then the D§5.1 Yarn 1 line in the fixture copy. Newer Yarn: the D§5.1 line with its four environment variables. For both: the five things; root `add` in the workspace variant without and with `-W`; what `yarn --version` downloads when the project pins a version; a `.yarnrc.yml` with `yarnPath` pointing at a file that was / was not copied; a `.yarnrc.yml` with `plugins:`; an install started in a sub-folder without `package.json`. Save both `yarn.lock` results as fixtures | the five things per generation; whether Yarn 1 left anything outside the two temp folders and the copy |
 
-Acceptance as P1.
+### P4 — node probes on the host (sonnet)
+
+npm 11.20, pnpm 11.23 and bun 1.4.4 are installed. Everything runs in temp folders; the
+user-level configuration is left as it is. If a manager is a shell function in the probe
+shell, source the guard as the repository's notes say — do not call a raw binary around
+it for anything that installs.
+
+| Id | Do | Record |
+|---|---|---|
+| N1 | npm, the fixture copy: `npm install left-pad --package-lock-only --ignore-scripts --no-audit --no-fund`. Then: the same in a full copy that also has `node_modules` — compare the two lockfiles; the workspace variant from the root with `-w <member>` and from the member's folder; a lockfile of version 1; an unknown package; a peer conflict; a private-scope spec with the scoped registry pointing at an unreachable host (the request must go to that host, not to the public registry); `npm install left-pad` in a sub-folder without `package.json` of a temp project (a real install, in the temp folder): where it lands | the five things; that the pinned dependency kept its version; lock equality; the landing folder |
+| N2 | pnpm: `pnpm add --help` and `pnpm install --help` for `--lockfile-only`; `pnpm add left-pad --lockfile-only --ignore-scripts --ignore-pnpmfile` in the fixture copy; a `.pnpmfile.cjs` whose hook writes a marker, with and without `--ignore-pnpmfile`; the workspace root without and with `-w`, and a member folder; `patchedDependencies` naming a file that is not in the copy; `"packageManager": "pnpm@<another version>"`; the sub-folder case | the five things; **whether `pnpm add` has a lockfile-only form at all**; markers of the hook; messages |
+| N4 | bun: `bun add left-pad --lockfile-only --ignore-scripts` in the fixture copy (text `bun.lock`); a project that has only a binary `bun.lockb` (make one with `bun install --lockfile-only --save-binary-lockfile` if that switch exists, else skip and say so); workspace variant; `bunfig.toml` scoped registry; the sub-folder case | the five things; what bun writes for the binary-lockfile project |
+| N5 | For `pnpm-lock.yaml`, `bun.lock` (from N2, N4, two trees each: `left-pad` and `express`) and the two `yarn.lock` fixtures P2 saved (run this part after P2, or on fixtures written by hand from Yarn's documented format if P2 is late — say which): the count rule of D§5.1 computed with `awk` / `jq`, against `osv-scanner scan source --all-packages --format json -L <file>`; a baseline and a new lockfile of the same name in two folders in one run; how workspace members are listed | per lockfile: both counts, names that differ; one or two `results[]` |
+
+### P5 — python probes on the host (sonnet)
+
+| Id | Do | Record |
+|---|---|---|
+| Y1 | A throwaway `python3 -m venv V`; install an old `urllib3` into it (real install, inside the temp venv). Checksum listing of `V/lib`. `VIRTUAL_ENV=V V/bin/python -m pip install requests --only-binary=:all: --dry-run --quiet --report F`. Listing again. Then `V/bin/python -c 'import sys; print(sys.prefix); print(sys.prefix != sys.base_prefix)'`, and the same one-liner with the Homebrew `python3` | listing equal or not; whether `urllib3` with its new version is in `install[]`; the two outputs |
+| Y2 | The Homebrew `python3 -m pip install requests --only-binary=:all: --dry-run --report F` (no venv): refused or not, exit code, message. `uv venv U` in a temp folder: `U/bin/python -m pip --version` (exit code, message); the content of `U/pyvenv.cfg` | as listed |
+| Y3 | In a temp folder with `requirements.txt` (`idna==2.0`) and a `pyproject.toml` that depends on `idna<3`: `V/bin/python -m pip install requests --dry-run --report F` | the `idna` version in the report with and without the two files |
+| U1 | A temp uv project (`uv init`, `uv add 'idna<3'` — real, inside the temp folder). Copy only `pyproject.toml`, `uv.lock`, `.python-version`. In the copy, with `UV_PROJECT_ENVIRONMENT=$TMP/env`: `uv add requests --no-sync --no-build`. Then: P06's source fixture as a dependency; a project with `dynamic = ["version"]`; a workspace (root and one member, `pyproject.toml` files only) from the root with `--package` and from the member folder; an unknown package; a conflicting spec; `uv add requests` in an empty folder | the five things; whether `idna` kept its pin; whether an environment is created and where; messages; save the resulting `uv.lock` as a fixture |
+| U2 | `osv-scanner scan source --all-packages --format json -L uv.lock` on the U1 result and on one larger project: the count rule of D§5.3 against the scanner's list; how the project itself and a workspace member are listed | both counts; names that differ |
 
 ### P3 — design amendment (fable, only if needed)
 
-Triggered by any "contradicted" or "not established". Input: the probe document. Output:
-the changed design sections and the changed task text here. V1 or V3 contradicted is a
-maintainer question, not an amendment (D§9, right column).
+Triggered by any "contradicted" or "not established". Input: the probe documents. Output:
+the changed design sections and the changed task text here. **V1 or V3 contradicted is a
+maintainer question, not an amendment** (D6, D§9): the build does not start for pip / uv
+until the maintainer has answered. N2 contradicted on the existence of the lockfile-only
+form holds back the pnpm half of T3 only.
 
-## 4. Wave 1 — T1: the gate (opus; critical core A)
+## 4. Wave 1
+
+### T1 — the gate (opus; critical core A)
 
 Read: D§2.4, §2.5, §3, §8; `bin/safe-add` as it is (for what is being replaced);
 `bin/osv-daily` for the `HIVEGUARD_TOOL_PATH` seam; fixtures `osv-failed-403.json`,
-`osv-cargo-time.json`, `osv-composer-guzzle.json`; the probe document, V5.
+`osv-cargo-time.json`, `osv-composer-guzzle.json`; the host probe document, V5.
 
 Build `bin/add-gate.sh` (sourced, no top-level side effects, `set -u` safe) with the
 helpers of §2.3 and `tests/add-helpers.sh` (§2.4).
@@ -211,14 +310,17 @@ helpers of §2.3 and `tests/add-helpers.sh` (§2.4).
 `hg_gate_scan`, in this order:
 1. `hg_need jq`, `hg_need osv-scanner "osv-scanner is not installed (brew install osv-scanner)"`.
 2. Sanity of the input: at least one lock, every lock a non-empty file, every minimum an
-   integer ≥ 1, array lengths equal → otherwise `internal: resolver handed over an invalid tree`.
+   integer ≥ 1, array lengths equal; every baseline a file under a `before/` folder of
+   `$TMP`, different from every lock, with `hg_sum` equal to its `TREE_BASE_SUM` →
+   otherwise `internal: resolver handed over an invalid tree`.
 3. Build the argv: `scan source --all-packages --format json`, one `-L` per lock and per
    non-empty baseline. Run through `run_bounded`; attempt loop per D§2.5 (pauses from
    `HIVEGUARD_ADD_RETRY_PAUSES`, default `5 15`; the "retrying" line goes to stderr).
 4. Rules 1–6 of D§3, each with its own reason text from D§2.4. Paths compared after
    `pwd -P` of the lock's folder.
-5. Split per D§3 "new versus already in the project"; write the filtered copy; set the
-   `GATE_*` variables.
+5. Split per D§3 "new versus already in the project", including: a required name always
+   counts; a baseline for which nothing is listed is no baseline. Write the filtered
+   copy; set the `GATE_*` variables.
 
 Acceptance (each is a test in `tests/add-gate.test.sh`; stub scanner, no network):
 
@@ -231,7 +333,7 @@ Acceptance (each is a test in `tests/add-gate.test.sh`; stub scanner, no network
 | 5 | exit 127, stderr "no such file" (not service-looking) | rejected, **one** call, reason "the scanner could not check the tree (exit 127)…" |
 | 6 | exit 0, valid JSON, fewer packages than the minimum | rejected, "read fewer packages (X of Y)" |
 | 7 | exit 0, `results` holds the packages under a different path | rejected (rule 3) |
-| 8 | exit 0, required name absent; and present under the `lower` and `cargo` folding rules | rejected / accepted |
+| 8 | exit 0, required name absent; and present under the `lower`, `cargo` and `pep503` folding rules (`Foo_Bar.baz` asked, `foo-bar-baz` listed) | rejected / accepted |
 | 9 | exit 0, stdout empty; stdout not JSON; JSON without `results` | rejected, three cases |
 | 10 | exit 0 with a finding in the JSON; exit 1 with none | rejected, "disagree" |
 | 11 | exit 1, valid JSON, stderr contains `Error during extraction` | rejected (rule 5) |
@@ -243,15 +345,64 @@ Acceptance (each is a test in `tests/add-gate.test.sh`; stub scanner, no network
 | 17 | a minimum of 0; a missing lock file; unequal array lengths | rejected, "internal" |
 | 18 | `osv-scanner` not on the stub path; `jq` hidden | the two "not installed" reasons |
 | 19 | `run_bounded`: exit code passed through; 124 on the limit; child of the child killed | as stated |
+| 20 | baseline: package A in both, same version, with a finding, **and A is a required name** | counted: filtered copy holds A; `GATE_PREEXISTING=0` |
+| 21 | baseline path equal to the lock; baseline outside a `before/` folder; baseline whose checksum differs from `TREE_BASE_SUM` | rejected, "internal", scanner **not** called |
+| 22 | baseline for which the scanner lists nothing, new lock with a finding on a package | accepted; the package counts; `GATE_PREEXISTING=0` |
+| 23 | baseline for which the scanner lists fewer packages than it holds | accepted; the packages missing from the baseline listing count as new |
 
 Fable review seat: the diff of `bin/add-gate.sh` and the test file, against D§3. The
-question to answer: is there any input for which `hg_gate_scan` returns 0 without the
-scanner having listed the whole tree?
+questions to answer: is there any input for which `hg_gate_scan` returns 0 without the
+scanner having listed the whole new tree? is there any input for which a package brought
+or changed by the add, or a named package, ends up in "already in your project"?
+
+### T11 — project detection and copy (opus; critical core D)
+
+Read: D§4.1 (the specification, including the per-manager table), D§5.1 "Where", D§5.3
+project form, D§5.7 "Throwaway project", D§8 D; the node, python and Docker probe
+documents for the sub-folder cases and the file lists (N1–N4, U1, V8). Runs in parallel
+with T1 and does not depend on it: this file uses no gate helper except `hg_sum`, which
+it defines itself when the gate file is not loaded (same one-line body), and its test
+file carries its own `check`.
+
+Build `bin/add-project.sh` (sourced, no top-level side effects, `set -u` safe) with the
+three functions of §2.5. The per-manager lists of D§4.1 are **one table in this file**
+(a `case` on the manager that sets the manifest name, the root files, the lockfile names,
+the workspace file, the stop files and whether the package folder is "nearest above" or
+"current folder only"), so that the review reads them in one place. Copy with `cp` of
+regular files only; the search for manifests is one `find` that prunes `node_modules`,
+`.git` and `.venv` and does not follow symbolic links.
+
+Acceptance (`tests/add-project.test.sh`; real temp folders, no stubs needed):
+
+| # | Given | Expect |
+|---|---|---|
+| 1 | manifest in the current folder, `.git` there | `project`; copy root = that folder |
+| 2 | current folder is `src/` below the manifest | `project`; `PROJ_COPY_CWD` ends in `/src` and exists |
+| 3 | member folder with a manifest, root with manifest, lockfile and workspace file, `.git` at the root | copy root = the root; both manifests in the copy at their relative paths; `PROJ_COPY_CWD` = the member's folder in the copy |
+| 4 | a manifest in the folder **above** the one holding `.git` | returns 1, the "above the project" reason naming that path |
+| 5 | no `.git` anywhere, manifest two levels up inside `HOME` | found; a manifest placed directly in `HOME` is not used as copy root and is reported by the "above" stop |
+| 6 | no manifest up to the boundary | `none`, nothing copied |
+| 7 | per manager row of D§4.1: the listed root files are copied when present; planted `node_modules/x/package.json`, `vendor/`, `.venv/`, `src/index.js`, `auth.json`, `.env` and a symbolic link named like a manifest are **not** in the copy | exact listing of the copy per manager |
+| 8 | `.pnpmfile.cjs` (pnpm); `plugins:` in `.yarnrc.yml` (yarn); `bun.lockb` without `bun.lock` (bun) | returns 1 with the D§4.1 reason naming the file; the same files under another manager do not stop |
+| 9 | `npm-shrinkwrap.json` without `package-lock.json` | baseline saved under the name `package-lock.json` |
+| 10 | lockfile present | `PROJ_BASE` under `$TMP/<manager>/before/`, equal to the original, `PROJ_BASE_SUM` = its checksum; a later change of the lockfile in the copy does not change `PROJ_BASE` |
+| 11 | no lockfile | `PROJ_BASE` empty |
+| 12 | more manifests than `HIVEGUARD_ADD_MAX_MANIFESTS=3` | returns 1, the "more than" reason |
+| 13 | after prepare, the real lockfile (and, separately, the real manifest) is modified | `hg_project_verify` returns 1 with the "changed during the check" reason; untouched → 0 |
+| 14 | Composer: `composer.json` only in the folder above | `none` (current folder only), no "above" stop |
+| 15 | the whole real project tree | checksum listing identical before and after prepare and verify |
+| 16 | `hg_project_empty npm` | a folder holding exactly the `hiveguard-resolve` `package.json` |
+
+Fable review seat: the whole file against D§4.1. Questions: is there a project layout
+for which the helper answers `none`, or picks a root below the real one, without
+stopping? is any file the manager reads during resolution missing from a list — and is
+any file copied that should not leave the project? can `PROJ_BASE` ever be a file a
+manager has written to?
 
 ## 5. Wave 2 — T2: flow and outcome (opus; critical core B)
 
 Read: D§2 (all), §7, §8; this plan §2; `bin/safe-add`; `bin/hiveguard` (dispatch of
-`add`); probes P15 and P05 in the audit results.
+`add`); probes P15, P05 and P16 in the audit results.
 
 Rewrite `bin/safe-add`:
 1. Header comment: what the command does now, the three outcomes, the flags, the exit
@@ -261,10 +412,13 @@ Rewrite `bin/safe-add`:
    after goes to `USER_ARGS` untouched. (Today they are picked out anywhere, which makes
    it impossible to pass `--force` to a manager; the position rule is stated in `--help`.)
    No manager or no argument → usage, exit 2. Unknown manager → usage, exit 2.
-3. `HIVEGUARD_TOOL_PATH` prepended to `PATH` as in `bin/osv-daily`. `TMP=$(mktemp -d)`
+3. `HG_USER_PATH="$PATH"` and `HG_CWD="$(pwd -P)"` saved **before** anything else touches
+   `PATH`; then `HIVEGUARD_TOOL_PATH` prepended as in `bin/osv-daily`. `TMP=$(mktemp -d)`
    with an `EXIT` trap that removes it (`chmod -R u+w` first — Go's module cache).
-4. Source the gate and the resolver (§2.1). Call `hg_plan_*`, print the first line, call
-   `hg_resolve_*`, print `TREE_WHERE`, call `hg_gate_scan`, print the count line.
+4. Source the gate, the project helper and the resolver (§2.1). Call `hg_plan_*`, print
+   the first line, call `hg_resolve_*`, then `hg_project_verify` when `PROJ_MODE=project`
+   (a failure is "unchecked"), print `TREE_WHERE`, the `TREE_NOTES`, the "no lockfile"
+   line when `TREE_NOLOCK` is set, call `hg_gate_scan`, print the count line.
 5. **One function, `hg_decide`,** is the only place that prints an outcome line, the
    override lines and the "Nothing was installed" line, and the only place that returns
    the decision. Its input is one state: `clean`, `warn`, `block-critical`, `block-mal`,
@@ -281,10 +435,12 @@ Rewrite `bin/safe-add`:
    "install unchecked" runs `INSTALL_ARGV_UNCHECKED`; when the plan step produced no
    install command (usage-level refusal) it stops with 3.
 6. Verdict from `GATE_JSON`: today's counting (MAL ids, CVSS ≥ 9, high 7–9, total), the
-   finding rows, the dim lines for `GATE_PREEXISTING` and `GATE_STDLIB`.
+   finding rows, the dim lines for `GATE_PREEXISTING` and `GATE_STDLIB`. Neither dim line
+   changes the state (D1, D3).
 7. Install: print `→ installing: <command>`, source the bumblebee guard exactly as today,
-   run `"${INSTALL_ARGV[@]}"`, exit 4 with the D§2.4 line when it fails. The per-manager
-   `case` of today's `do_install` is deleted — the command comes from the resolver.
+   run `"${INSTALL_ARGV[@]}"` in `HG_CWD`, exit 4 with the D§2.4 line when it fails. The
+   per-manager `case` of today's `do_install` is deleted — the command comes from the
+   resolver.
 8. Deleted outright: `print_findings_api`, every `curl` to `api.osv.dev`, the
    `'{"results":[]}'` default, `resolve_lockfile`, the "coarse" branch.
 
@@ -296,12 +452,20 @@ variable says) and the stub scanner:
   prints nothing about itself and stops;
 - install stub exits 7 → `✖ install failed (… exit 7)`, exit 4;
 - no extra arguments (probe P15): the install runs and its exit code is reported;
-- resolver file missing; resolver returns 0 with an empty `TREE_LOCKS` → unchecked;
+- resolver, gate or project file missing; resolver returns 0 with an empty `TREE_LOCKS`
+  → unchecked;
 - plan returns 2 → usage text, exit 2, scanner and manager stubs not run;
 - `--check-only` never runs the install stub, in all states;
 - own flag after the package (`add npm left-pad --force`) is **not** hiveguard's: it is in
   `USER_ARGS`;
 - no line containing `clean` is printed in any state but `clean` (checked over all cases);
+- `GATE_PREEXISTING=3` with no counted finding → the dim "already in your project" line,
+  state `clean`, exit 0, install run; the same with `GATE_STDLIB=2`;
+- `TREE_NOTES` and `TREE_NOLOCK` are printed between the where line and the count line;
+- the stub resolver sets `PROJ_MODE=project` and a stubbed `hg_project_verify` returns 1
+  → unchecked, install not run;
+- `HG_USER_PATH` holds the caller's `PATH` without the tool path in front (the stub
+  resolver echoes it);
 - temp folder removed after the run, also after a stop;
 - static check inside the test: `bin/safe-add` contains no `curl`, no `api.osv.dev`, no
   `'{"results":[]}'`.
@@ -312,10 +476,10 @@ combination cross the two overrides?
 
 ## 6. Wave 3 — resolvers (parallel; disjoint files)
 
-Common to T3–T8: implement `hg_plan_<family>` and `hg_resolve_<family>` per §2.2 and the
-design section named; every refusal text is the one quoted in the design; tests use stub
-managers that record argv and write a fixture lockfile, plus the stub scanner, and always
-include these shared cases:
+Common to T3–T8, T12, T13: implement `hg_plan_<family>` and `hg_resolve_<family>` per
+§2.2 and the design section named; every refusal text is the one quoted in the design;
+tests use stub managers that record argv, cwd and environment and write a fixture
+lockfile, plus the stub scanner, and always include these shared cases:
 
 - a clean tree → exit 0, the where line of D§5, install stub called with the exact argv;
 - manager missing → exit 3, reason `<manager> is not installed`, nothing run;
@@ -324,16 +488,42 @@ include these shared cases:
   stub not run at all**;
 - several packages → all appear in the resolver's argv and in `PKG_LABEL`;
 - the resolver stub is called with the safety switches the design lists (assert each one
-  literally in the recorded argv);
-- nothing is written to the test's current folder (compare a listing before and after).
+  literally in the recorded argv or environment);
+- nothing is written to the test's current folder (`assert_tree_unchanged`).
 
-### T3 — node (sonnet). D§5.1; probe V4.
-Extra tests: scoped spec with a range; `-D` and `-g` dropped from the resolution argv and
-kept in the install argv; `--registry URL` and `--registry=URL` carried; `git+https://…`,
-`./dir`, `user/repo`, `name@npm:other` → unchecked; the four install commands
-(`npm install`, `pnpm add`, `yarn add`, `bun add`); `add pnpm` with npm missing →
-`npm is not installed`; minimum computed from a fixture `package-lock.json` (add a small
-one, hand-reduced from the V4 output).
+Common to the resolvers that use the project copy (T3, T12, T13 project form, T8), in
+addition:
+
+- inside a project: the manager stub's cwd is under `$TMP`, never the project; the
+  baseline and its checksum are handed to the gate; with a finding on a package the
+  fixture project already had and one on a package the add brings → `findings` naming
+  only the latter, plus the dim "already in your project: 1" line;
+- inside a project, a finding **only** on a package the project already had → `checked
+  and clean` plus the dim line, exit 0, install run (D1);
+- inside a project, the named package already present at the same version with a finding
+  → counted, not in the dim line;
+- a project without a lockfile → the "no lockfile" line, every package counts;
+- outside a project → the "empty project" where line, no baseline;
+- a stop from `hg_project_prepare` (use the pnpm hook file or the "above" case) → exit 3
+  with its reason, manager stub not run.
+
+### T3 — node: shared part, npm, pnpm (opus). D§4.1, D§5.1; probes V4, N1, N2, N5.
+Creates `bin/add-resolve-node.sh` with a per-manager `case` in both functions, so that
+T12 adds yarn and bun without touching the npm and pnpm branches; until then yarn and bun
+return `internal: no resolver for <manager>` from the plan function. Shared here: spec
+parsing, the flag tables of D§5.1 as data, mode selection (project / outside / `-g`), the
+minimum counts, the where lines.
+Extra tests: scoped spec with a range; every flag of the npm and pnpm rows carried into
+the resolution argv and kept in the install argv; `-g` → `hg_project_prepare` not used,
+"global install" where line, `-g` absent from the resolution argv and present in the
+install argv; `--registry URL` and `--registry=URL`; `git+https://…`, `./dir`,
+`user/repo`, `name@npm:other` → unchecked; the two install commands (`npm install`,
+`pnpm add`); `add pnpm` with pnpm missing → `pnpm is not installed` although npm is
+present; npm argv ends with the four switches of D§5.1, pnpm argv with its three; the
+manager stub leaves no lockfile, or an empty one → unchecked; minimum computed from a
+fixture `package-lock.json` (hand-reduced from the V4 output) and from a fixture
+`pnpm-lock.yaml` (from N2), or the number of specs where the probe table says so;
+`npm-shrinkwrap.json` project.
 
 ### T4 — gem (sonnet; readings are core C). D§5.4; probes V7a, V7b.
 The readings transform is carried over **verbatim** — do not rewrite it:
@@ -357,19 +547,44 @@ A `?` row, or no header line → unchecked. Extra tests: fixtures
 (`http-2-1.3.0` yields `http-2 1.3.0` among its readings; the platform line yields the
 true pair among its readings), the two fixtures from V7b; header with no gem lines →
 "nothing to check", no clean line, install still run; `foo.gem` and `./x/foo` →
-unchecked; minimum equals the number of explain lines (not of readings).
+unchecked; minimum equals the number of explain lines (not of readings); the where line
+contains `already installed packages were not checked` (D2).
 Fable seat: the transform and the generated `Gemfile.lock` only — can a gem that is in the
 explain output be absent from the lockfile?
 
-### T5 — python (opus). D§5.2, §5.3; probes V1, V2, V3.
-Extra tests: check argv ends with `--only-binary=:all: --dry-run --quiet --report <file>`
-after all user arguments; install argv is the user's arguments plus `--only-binary=:all:`;
-unchecked install argv is the plain one; `--no-binary x` and `--no-binary=x` → unchecked;
-report with `is_direct: true` → unchecked; empty `install` → nothing to check; `-r file`
-passed through; pip stub fails with a "No matching distribution" line → reason plus the
-source-only hint. uv: one package only (two → unchecked), `--with` carried, the no-build
-switch from V3 in both the compile and the install argv, stdin content of the compile
-call (the stub records stdin).
+### T5 — pip (opus). D§5.2; probes V1, V2, Y1, Y2, Y3.
+Extra tests: **which Python** — `VIRTUAL_ENV` set → the stub at `$VIRTUAL_ENV/bin/python`
+is the one called, for the check and in `INSTALL_ARGV` (a different stub `python3` earlier
+on `PATH` and on the tool path is not called: this is P16); `VIRTUAL_ENV` pointing at a
+folder without python → unchecked; no `VIRTUAL_ENV` → the first `python3` on
+`HG_USER_PATH`, also when the tool path holds another; no `python3` but `python` → used;
+neither → unchecked; the stub fails `-m pip --version` → `<path> has no pip`, with the uv
+hint when a `pyvenv.cfg` with a `uv` line is next to it. Check argv ends with
+`--only-binary=:all: --dry-run --quiet --report <file>` after all user arguments; install
+argv is the same Python, the user's arguments plus `--only-binary=:all:`; unchecked
+install argv is the plain one; `--no-binary x` and `--no-binary=x` → unchecked; report
+with `is_direct: true` → unchecked; empty `install` → nothing to check; `-r file` passed
+through; pip stub fails with a "No matching distribution" line → reason plus the
+source-only hint; the where line carries the prefix and "(virtual environment)" / "(not a
+virtual environment)" from the stub's `-c` answer and the words `already installed
+packages were not checked`; note lines for an inactive `.venv` and for a `uv.lock` in the
+current folder; no baseline handed to the gate.
+
+### T13 — uv (opus). D§5.3; probes V3, U1, U2. *Project form: open question 7 — if the
+answer is no, build the tool form only and make `add` as the first word a refusal with
+the D§5.3 last-paragraph wording.*
+Extra tests, tool form: one package only (two → unchecked), `--with` carried, `--no-build`
+in both the compile and the install argv, stdin content of the compile call (the stub
+records stdin), unchecked install argv without `--no-build`, the where line.
+Project form: first word `add` selects it; specs with extras and version operators
+accepted, `name @ url` and paths → unchecked; flags of D§5.3 carried, `--frozen`,
+`--script x`, `-r f` → unchecked; outside a project → unchecked with the "needs a
+project" reason and the tool hint, uv stub not run; uv argv is `add <specs> <flags>
+--no-sync --no-build`, cwd in the copy, `UV_PROJECT_ENVIRONMENT` under `$TMP`; the copy
+holds exactly the D§4.1 uv row; required names folded (`Foo_Bar[extra]>=1` → `foo-bar`);
+minimum from the U1 fixture `uv.lock`; uv stub fails with the U1 "dynamic metadata"
+message → the reason plus the hint; install argv `uv add <args> --no-build` run in the
+user's folder; first word `pip` or `tool` → unchecked with the D§5.3 wording.
 
 ### T6 — cargo (opus; lockfile states are core C). D§5.5.
 Manifest template, the validation character sets and the `=X` version rule:
@@ -399,66 +614,100 @@ extraction reads as "no published lockfile"?
 ### T7 — go (opus; mode B transfer is core C). D§5.6; probes V6, V5(d).
 Extra tests: mode selection (versioned / unversioned in a project / unversioned outside)
 from a stub `go env GOMOD`; mixed targets → exit 2; the four environment variables present
-in every stub call (the stub records its environment); mode A minimum from the stub's
-`go list` output; mode B with fixture `go-list-modb.txt`: synthetic `go.mod` contains
-exactly the distinct modules, a replaced module appears under its replacement, a local
-replace → unchecked, a main-module package → unchecked with the `hiveguard scan` hint,
-`GOWORK` set → unchecked; the project's `go.mod` and `go.sum` unchanged (checksums) and
-nothing else copied; mode C: resolver and install argv both carry `@latest`, the where
-line says so; `-tags x` in the `go list` argv; unknown flag → unchecked.
+in every stub call; mode A minimum from the stub's `go list` output; mode B with fixture
+`go-list-modb.txt`: synthetic `go.mod` contains exactly the distinct modules, a replaced
+module appears under its replacement, a local replace → unchecked, a main-module package
+→ unchecked with the `hiveguard scan` hint, `GOWORK` set → unchecked; the project's
+`go.mod` and `go.sum` unchanged (checksums) and nothing else copied; mode C: resolver and
+install argv both carry `@latest`, the where line says so (D4); `-tags x` in the `go list`
+argv; unknown flag → unchecked; a finding on `stdlib` with CVSS 9.8 and nothing else →
+`checked and clean`, the dim Go line, exit 0 (D3).
 Fable seat: the mode B transfer — can a module that provides a compiled package be absent
 from the synthetic file?
 
 ### T8 — composer (opus). D§5.7; probes V8, V9, V11; fixtures `composer-*.lock.json`.
+The throwaway project and the baseline come from `hg_project_prepare composer` /
+`hg_project_empty composer` (§2.5) — no copying code in this file.
 Extra tests: stub `composer` argv contains `require`, `--no-install`, `--no-scripts`,
 `--no-plugins`, `--no-interaction`; its environment has `COMPOSER_HOME` and
 `COMPOSER_CACHE_DIR` under the temp folder and no `COMPOSER`; its cwd is under the temp
-folder, **not** the project; inside a project the temp copy holds exactly `composer.json`
-and `composer.lock`, the project's two files are byte-identical afterwards, a `vendor/`
-and an `auth.json` placed in the project are not copied; baseline set when the project
-lock lists packages (fixtures before/after: outcome counts `monolog/monolog` only), not
-set for a project without a lock; outside a project: the "empty project" where line;
-`--dev`, `-W` carried; `-d x`, `--working-dir=x`, `global`, an unknown flag → unchecked,
-stub not run; `COMPOSER=…` in the environment → unchecked; a global config with
-`repositories` (planted in the isolated `HOME` at the V11 locations) → unchecked; stub
-exits 1 / 2 / 100 with the probe-6 messages → the D§5.7 message selection; install argv is
-`composer require <user args>` and runs in the test's current folder; with fixture
-`osv-composer-guzzle.json` adapted to `--all-packages` form (five packages listed, two
-with findings) → findings outcome naming `guzzlehttp/guzzle` and `guzzlehttp/psr7`.
+folder, **not** the project; the project's two files are byte-identical afterwards, a
+`vendor/` and an `auth.json` placed in the project are not copied; baseline from the
+fixtures before/after: outcome counts `monolog/monolog` only; outside a project: the
+"empty project" where line; `--dev`, `-W` carried; `-d x`, `--working-dir=x`, `global`,
+an unknown flag → unchecked, stub not run; `COMPOSER=…` in the environment → unchecked; a
+global config with `repositories` (planted in the isolated `HOME` at the V11 locations) →
+unchecked; stub exits 1 / 2 / 100 with the probe-6 messages → the D§5.7 message selection;
+install argv is `composer require <user args>` and runs in the test's current folder; with
+fixture `osv-composer-guzzle.json` adapted to `--all-packages` form (five packages listed,
+two with findings) → findings outcome naming `guzzlehttp/guzzle` and `guzzlehttp/psr7`.
+
+### Wave 3b — T12: node, yarn and bun (opus). D§4.1, D§5.1; probes N3, N4, N5.
+Starts when T3 is committed; adds the yarn and bun branches to `bin/add-resolve-node.sh`
+and changes nothing in the npm and pnpm branches (the T3 test file must stay green
+untouched).
+Extra tests (`tests/add-node-yarn-bun.test.sh`): the Yarn generation from the stub's
+`yarn --version` answer (`1.22.22` → the Yarn 1 line with `--ignore-scripts`,
+`--non-interactive`, `--modules-folder` and `--cache-folder` under `$TMP`; `4.5.0` → `add
+… --mode=update-lockfile` with the four environment variables of D§5.1, the cache folder
+under `$TMP`; `0.9` or text → unchecked), and that `yarn --version` ran in the copy, not
+in the project; if the probe table says Yarn 1 is not covered, version 1 → unchecked with
+the D§5.1 reason instead; `-W` carried; `yarn global add x` → unchecked; bun argv ends
+with `--lockfile-only --ignore-scripts`; a bun stub that leaves only `bun.lockb` →
+unchecked; `-g` for bun as for npm; minimum from the fixture `yarn.lock` files (both
+generations, P2) and `bun.lock` (P4), or the number of specs where the probe table says
+so; the two install commands (`yarn add`, `bun add`); `add yarn` with yarn missing →
+`yarn is not installed`, npm stub not called.
 
 ## 7. Wave 4
 
 ### T9 — live checks (sonnet)
 `tests/integration/add-live.sh`, not run by `tests/run.sh`; header states "needs network
-and real managers; Composer and RubyGems cases need Docker; installs nothing" — every case
-uses `--check-only`. One case per manager present on the machine (skipped with a printed
-line when absent). A package believed clean today is not asserted clean (the service may
-refuse): the script asserts **only** that the exit code is 0, 1 or 3 and that the outcome
-line matches the exit code, and prints a table. Plus the two decisive real cases:
-`guzzlehttp/guzzle:6.5.0` (findings or not-checked, never clean) and P06's source-only
-fixture through `add pip` (the marker file must not exist afterwards).
+and real managers; Composer, RubyGems and Yarn cases need Docker; installs nothing" —
+every case uses `--check-only`. One case per manager present on the machine (skipped with
+a printed line when absent). A package believed clean today is not asserted clean (the
+service may refuse): the script asserts **only** that the exit code is 0, 1 or 3 and that
+the outcome line matches the exit code, and prints a table. Plus the decisive real cases:
+`guzzlehttp/guzzle:6.5.0` (findings or not-checked, never clean); P06's source-only
+fixture through `add pip` (the marker file must not exist afterwards); **for npm, pnpm
+and bun, a temp project that pins an old vulnerable dependency (`lodash@4.17.4`) with its
+lockfile, then `add <manager> left-pad --check-only` from inside it: the outcome is not
+"findings … install stopped" (the old finding is in the dim line), and a checksum listing
+of the project is identical before and after**; `add pip` with `VIRTUAL_ENV` pointing at
+a throwaway environment: the where line names it.
 `tests/integration/README.md`: how to run, what a refusal by the service looks like.
 
 ### T10 — documents (sonnet)
 `README.md`: the command table line for `add`; the coverage table (every manager "whole
-tree", footnotes for the where-line limits; remove "coarse"); the `hiveguard add` section
+tree", and for npm, pnpm, yarn, bun, uv projects and Composer "in a copy of your
+project"; footnotes for the limits of D§10; remove "coarse"); the `hiveguard add` section
 (three outcomes, the two override flags, exit codes, the flag position rule, per-manager
-one-liners); "How `hiveguard add` resolves without installing" rewritten from D§5–§6;
-Limitations from D§10; the bumblebee sentence corrected. `CHANGELOG.md` `[Unreleased]`:
-Changed (three outcomes, `--allow-unchecked`, exit codes 3 and 4, pip installs prebuilt
-packages only, own flags must precede the package), Added (cargo, go, gem, Composer tree
-checks; Composer install step; several packages), Fixed (the D§7 table, one line each),
-Removed (the name-only lookup). Wording follows the design's output lines exactly.
-Acceptance: every output line quoted in the README exists verbatim in `bin/`.
+one-liners, the two uv forms, which Python `add pip` uses, "only what this add brings or
+changes can stop it"); "How `hiveguard add` resolves without installing" rewritten from
+D§4–§6; Limitations from D§10, **including, in these words, that for gem and pip "already
+installed packages were not checked" and that packages installed outside project folders
+are checked once, at install time, and not again (D§12)**; the bumblebee sentence
+corrected. `CHANGELOG.md` `[Unreleased]`: Changed (three outcomes, `--allow-unchecked`,
+exit codes 3 and 4, pip installs prebuilt packages only and uses the active virtual
+environment, npm / pnpm / yarn / bun are resolved by themselves in a copy of the project
+— `add yarn` now needs yarn, own flags must precede the package), Added (cargo, go, gem,
+Composer tree checks; Composer install step; `add uv add`; several packages), Fixed (the
+D§7 table, one line each), Removed (the name-only lookup). Wording follows the design's
+output lines exactly. Acceptance: every output line quoted in the README exists verbatim
+in `bin/`.
 
 ## 8. Wave 5 — final review and fix wave
 
-Fable, whole branch diff against `3aef8ca`, report ≤ 40 lines, three questions:
+Fable, whole branch diff against `3aef8ca`, report ≤ 40 lines, four questions:
 1. From `safe-add`'s entry to the install, is there any path that prints the clean line or
    installs without a gate acceptance (or the matching override)?
 2. Does every resolver fail toward "could not be checked" on every error path, and does
-   any resolver write outside `$TMP` or run a manager without its safety switches?
-3. Do the README and the output agree with what the code does, including the limits?
+   any resolver write outside `$TMP`, start a manager in the user's project, or run a
+   manager without its safety switches?
+3. For every manager that resolves in a project copy: is the tree that is scanned the
+   tree the install will produce, as far as the probe documents establish it — and where
+   they do not, does the output say so?
+4. Do the README and the output agree with what the code does, including the limits?
 
 Then one fix wave (opus) over the review's findings plus the log collected during the
 waves; re-review by sonnet, limited to the fixes. Then `bash tests/run.sh`, and T9's
@@ -468,21 +717,23 @@ script run once by the orchestrator with its table pasted into the hand-over.
 
 | Core (D§8) | Where | Seat |
 |---|---|---|
-| A — gate | `bin/add-gate.sh`: `hg_gate_scan` and the retry classification | fable after T1 |
+| A — gate | `bin/add-gate.sh`: `hg_gate_scan`, the baseline split, the retry classification | fable after T1 |
 | B — outcome decision | `bin/safe-add`: `hg_decide`, flag parsing, the install call | fable after T2 |
 | C — own transfers | `add-resolve-gem.sh` readings; `add-resolve-go.sh` mode B module list; `add-resolve-cargo.sh` published-lockfile states | one fable review after wave 3, three narrow diffs |
+| D — project detection and copy | `bin/add-project.sh`, whole file | fable after T11 |
 
-Not core: argument tables, command lines, wording, the Composer baseline *selection*
-(the split itself is in the gate), documents.
+D is new with decision D5, and D5 also moves the baseline split of A from one manager to
+six (D§8 explains why the gate cannot catch an error in D). Not core: argument tables,
+command lines, the pip interpreter choice, the lockfile counts, wording, documents — a
+mistake there ends in "could not be checked" or is visible in the where line.
 
-## 10. If the maintainer answers an open question differently
+## 10. What can still change the plan
 
-| Question (D§11) | Other answer | What changes |
-|---|---|---|
-| 1 old findings | count everything | T8 does not set a baseline; gate tests 14–15 stay (the mechanism remains for later); one output line dropped |
-| 2 gem / pip scope | full tree as on an empty machine | T4: `GEM_HOME`/`GEM_PATH` to an empty temp folder (already observed to work); T5: pip `--ignore-installed` in the dry run (new probe); where lines change |
-| 3 Go standard library | counts | T7 drops `stdlib` from `TREE_SKIP`; one line in T2 |
-| 4 Go without a version | outside: stop with a hint; inside: means `go get` | T7 mode C becomes a refusal (smaller); "inside = go get" is a new mode with a project-copy `go get` — new probe, roughly doubles T7 |
-| 5 npm in the project now | yes | new probes for pnpm, yarn, bun lock-only switches; T3 becomes four resolvers with project copies and a baseline — a wave of its own |
-| 6 pip prebuilt only | no | T5 keeps today's commands; `add pip` cannot promise that no package code runs during the check, and D§5.2 has to say so in the output |
-| flag name / retries | other | T1/T2 constants and T10 text only |
+| Trigger | What changes |
+|---|---|
+| open question 7 (D§13) answered **no** | T13 builds the tool form only; probes U1, U2 are dropped from P5; the uv row leaves `bin/add-project.sh`'s table; T10 says "uv: tools only" |
+| V1 or V3 contradicted (D6) | not an amendment: the maintainer decides before T5 / T13 start; every other task proceeds |
+| N2: `pnpm add` has no lockfile-only form | P3 amends D§5.1; until then T3 ships pnpm as "could not be checked" with the reason from D§9 |
+| N3: Yarn 1 runs a script or writes outside the temp folders | T12 ships Yarn 1 as "could not be checked" (D§5.1); no amendment needed |
+| N1–N4, U1: a manager needs a file that D§4.1 does not list | P3 adds it to the table by name **before T11 starts**; T11's test 7 follows the table |
+| a count rule of N5 / U2 / V4 does not match the scanner | the minimum for that lockfile is the number of specs; one line in the probe table, no amendment |
