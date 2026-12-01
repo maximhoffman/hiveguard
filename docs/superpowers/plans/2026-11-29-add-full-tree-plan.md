@@ -1,125 +1,342 @@
-# `hiveguard add`: full dependency tree for cargo, go and gem — implementation plan
+# `hiveguard add`: the whole tree for every manager — task plan
 
-Status: ready for execution once the maintainer has answered open questions 1–4 of the
-design (the plan is written for the recommended answers; §1.3 says what changes otherwise)
-Date: 2026-11-29
-Design: `docs/superpowers/specs/2026-11-29-add-full-tree-design.md`
-Fixtures (real tool output, captured in the design session): `tests/fixtures/add-tree/`
+Second version, rewritten 2026-12-01. Design:
+`docs/superpowers/specs/2026-11-29-add-full-tree-design.md` (sections are cited as D§n).
+Every task below is written to be handed to an agent that has not seen the design
+session: read the cited design sections first, they are the specification.
 
-## Conventions
+## 0. Answer first
 
-- `HG=/Users/mh/Projects/Develop/hiveguard/.claude/worktrees/report-dependency-origin`.
-  Built-in Read/Edit/Write with absolute paths under `$HG` only; the shared Serena symbolic
-  tools are bound to another checkout.
-- **Another build (dependency origin) is uncommitted in this worktree.** It owns
-  `bin/osv-daily`, `bin/doctor`, `tests/report-origin.test.sh`, `README.md`,
-  `CHANGELOG.md`. Wave 1 of this plan touches none of them. T4 (README, CHANGELOG) starts
-  only after that build is committed.
-- **Parallel tasks never write the same file.** Each **Owns** list is exhaustive; an agent
-  that needs a change elsewhere reports it instead of making it.
-- **Agents never run git.** The orchestrator commits (§4).
-- bash 3.2: no associative arrays, no namerefs, guarded empty arrays
-  (`"${arr[@]+"${arr[@]}"}"`), no `timeout`. `set -euo pipefail` stays on in `bin/safe-add`.
-- Tests: isolated `HOME=$(mktemp -d)`, stub tools first on `HIVEGUARD_TOOL_PATH`, **no
-  network, no real cargo / go / gem / curl / osv-scanner**, always from a temp working
-  directory. Tests never install anything.
-- Live probes (§4) are run by the orchestrator, `--check-only` only, isolated `HOME`.
-- Commit trailer: `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>`.
+Ten tasks in five waves. Wave 0 is probes only: ten facts about third-party tools the
+design could not back with a recorded run (D§9, V1–V11). Nothing that depends on a probe
+starts before its result is written down. Waves 1 and 2 build the critical core, one task
+at a time, each with a Fable review. Wave 3 is six resolver files that touch no common
+file and run in parallel. Wave 4 is the live checks and the documents. Then one Fable
+review of the whole branch.
 
-## Facts the plan relies on
+The branch is **not usable between wave 2 and the end of wave 3** (the new flow exists,
+the resolvers do not; `add` answers "could not be checked" for a manager without a
+resolver file). Nothing is merged before the final review.
 
-Verified by running (design §2): scanner exit codes 0 / 1 / 127 / 128 and its stdout on a
-refused request; `--all-packages` and two `-L` in one run; the scanner reads a minimal
-`Gemfile.lock`; `cargo generate-lockfile` on a temp manifest downloads no crate; the
-published lockfile is readable with `tar -xzOf`; `go get` in a temp module with a
-redirected cache; `gem install --explain` output and exit codes; the gem readings awk and
-the bounded-run helper under `/bin/bash` 3.2.57 (both reproduced in §2).
+| Wave | Task | What | Model | Files (owner) | Review |
+|---|---|---|---|---|---|
+| 0 | P1 | host probes V1–V7 (pip, uv, npm, scanner, go, gem on this machine) | sonnet | `docs/audit/2026-12-01-add-tree-probes.md` (part 1), new fixtures | read by the orchestrator |
+| 0 | P2 | Docker probes V7 (current RubyGems), V8, V9, V11 (Composer) | sonnet | same document (part 2), new fixtures | read by the orchestrator |
+| 0 | P3 | only if a probe contradicts the design: amend D§5/§9 | fable | the design file | — |
+| 1 | T1 | the gate, bounded run, retry, test helpers | opus | `bin/add-gate.sh`, `tests/add-helpers.sh`, `tests/add-gate.test.sh` | **fable** (core A) |
+| 2 | T2 | flow, outcome decision, flags, exit codes, install step | opus | `bin/safe-add`, `tests/add-flow.test.sh` | **fable** (core B) |
+| 3 | T3 | npm / pnpm / yarn / bun resolver | sonnet | `bin/add-resolve-node.sh`, `tests/add-node.test.sh` | opus |
+| 3 | T4 | gem resolver | sonnet | `bin/add-resolve-gem.sh`, `tests/add-gem.test.sh` | fable, readings only (core C) |
+| 3 | T5 | pip and uv resolver | opus | `bin/add-resolve-python.sh`, `tests/add-python.test.sh` | opus |
+| 3 | T6 | cargo resolver | opus | `bin/add-resolve-cargo.sh`, `tests/add-cargo.test.sh` | opus + fable, lockfile states only (core C) |
+| 3 | T7 | go resolver, three modes | opus | `bin/add-resolve-go.sh`, `tests/add-go.test.sh` | opus + fable, mode B transfer only (core C) |
+| 3 | T8 | Composer resolver and install | opus | `bin/add-resolve-composer.sh`, `tests/add-composer.test.sh` | opus |
+| 4 | T9 | labelled live checks (network, Docker) | sonnet | `tests/integration/add-live.sh`, `tests/integration/README.md` | final review only |
+| 4 | T10 | README, CHANGELOG | sonnet | `README.md`, `CHANGELOG.md` | final review only |
+| 5 | R | whole-branch review, then one fix wave | fable; fixes opus, re-review sonnet | — | — |
 
-Read, not run: RubyGems `master` explain branch; composer documentation.
+## 1. Rules for every task
 
-Not verified: design §8. None of it is needed by the tests.
+- **bash 3.2.** No associative arrays, no `mapfile`, no `${var,,}`, no `timeout`. An array
+  that may be empty is expanded as `"${arr[@]+"${arr[@]}"}"` — the missing guard is defect
+  P15 of this very file.
+- **Fail closed.** Any branch that does not positively establish "checked" must end in
+  "could not be checked". No `|| true` on a resolver or scanner call, no `2>/dev/null` on
+  one (capture to a file), no default value that reads as an empty result.
+- **Only `bin/safe-add` prints an outcome line and decides to install** (D§8 B). Resolver
+  files and the gate return status and set variables; they print nothing except through
+  the helpers of §2.3.
+- **Tests:** `tests/*.test.sh`, run by `bash tests/run.sh`; isolated `HOME=$(mktemp -d)`;
+  no network; no real manager and no real scanner — stubs on `HIVEGUARD_TOOL_PATH`
+  (§2.4). Assertions compare text with colour codes stripped. A test that needs the
+  network or Docker goes to T9, never into `tests/*.test.sh`.
+- **No real install on the host** in any test or probe. Probes that install run in Docker
+  or in a temp prefix that is deleted.
+- **One owner per file** (table above). A task that needs a change in a file it does not
+  own reports it to the orchestrator instead of editing.
+- Wave 3 agents work in the same worktree on disjoint files; **the orchestrator commits**,
+  one commit per task, conventional-commit subject, the repository's trailer. Before each
+  commit: `bash -n` on every changed script, `bash tests/run.sh` green.
+- Reviewer reports: at most 40 lines — verdict, blocking findings with file and line,
+  non-blocking findings as a list. Findings that touch neither the critical core nor
+  fail-closed behaviour go to the log for the single fix wave after R.
+- No TODO comments; an unresolved point goes into the task report.
 
-## 1. Design (resolved)
+## 2. Shared contracts (fixed here so wave 3 can run in parallel)
 
-1. `bin/safe-add` keeps the flow; resolution for the three managers lives in a new sourced
-   file `bin/add-resolve.sh` (ships automatically: the formula installs the whole `bin/`).
-2. One coverage state per run — `tree` / `top` / `none` — decided only by the gate (§2.3).
-3. Recommended answers assumed. If the maintainer decides otherwise:
-   - Q1 "install anyway when nothing was checked": in §2.4 `none` sets `VERDICT=warn`
-     instead of `block`, the cancel line is not printed; test section F expects rc 0.
-   - Q2 "stop on top-level only": `top` sets `VERDICT=block` unless `--force`; test
-     sections D, E expect rc 1.
-   - Q3 "Go's own advisories count": drop the `stdlib` exclusion in §2.3 and the dim line.
-   - Q4 "whole gem tree": `hg_resolve_gem` runs the explain with `GEM_HOME` and `GEM_PATH`
-     set to an empty temp folder; the coverage line drops "would be installed".
+### 2.1 Files and loading
 
-### Critical core (named, per the review-seat rule)
+`bin/safe-add` sources `bin/add-gate.sh` and exactly one resolver file, chosen by manager:
 
-1. `scan_tree` and `decide_coverage` in `bin/safe-add` (§2.3, §2.4) — T1.
-2. `hg_gem_readings` in `bin/add-resolve.sh` (§2.2, transferred verbatim) — T2.
-3. The published-lockfile states of `hg_resolve_cargo` (§2.2) — T2.
+| Manager | File | Family name in function names |
+|---|---|---|
+| npm, pnpm, yarn, bun | `add-resolve-node.sh` | `node` |
+| pip, uv | `add-resolve-python.sh` | `python` |
+| gem | `add-resolve-gem.sh` | `gem` |
+| cargo | `add-resolve-cargo.sh` | `cargo` |
+| go | `add-resolve-go.sh` | `go` |
+| composer | `add-resolve-composer.sh` | `composer` |
 
-Fable reviews T1 and T2 and the final branch. Everything else is ordinary.
+A resolver file that is missing or does not define both functions → "could not be
+checked", reason `internal: no resolver for <manager>`. The Homebrew formula installs the
+whole `bin/` folder, so new files ship without a formula change (T10 confirms by reading
+`packaging/hiveguard.rb`).
 
-## 2. Shared contracts
+### 2.2 Resolver interface
 
-### 2.1 Environment and seams
+Set by `safe-add` before any call: `MGR`, `USER_ARGS` (array: everything after the
+manager, hiveguard's own flags removed), `TMP` (the run's temp folder, removed by a trap),
+`HG_TIMEOUT`.
 
-| Name | Meaning |
+`hg_plan_<family>` — pure: no network, no manager call, no file outside `$TMP`.
+
+| Return | Must set |
 |---|---|
-| `HIVEGUARD_TOOL_PATH` | prepended to `PATH` at the top of `bin/safe-add`, exactly as `bin/osv-daily` line 109 does |
-| `HIVEGUARD_ADD_TIMEOUT` | seconds per resolution step and per scan; default 300; non-numeric → 300 |
-| `HIVEGUARD_OSV_API` | base URL of the top-level lookup; default `https://api.osv.dev` |
-| `HIVEGUARD_CRATES_DL` | base URL of crate archives; default `https://static.crates.io/crates` |
+| 0 | `PKG_LABEL` (comma-separated, for the first output line), `INSTALL_ARGV` (array, the exact install command), optionally `INSTALL_ARGV_UNCHECKED` (the command under `--allow-unchecked`; default = `INSTALL_ARGV`) |
+| 1 | `UNCHECKED_REASON` (one line, D§2.4), optionally `UNCHECKED_HINT`; `INSTALL_ARGV` still set when a plain install command exists, so that `--allow-unchecked` has something to run |
+| 2 | `USAGE_MSG` |
 
-### 2.2 `bin/add-resolve.sh` (sourced, no top-level side effects, no `set` changes)
+`hg_resolve_<family>` — runs the manager through `run_bounded`.
 
-Reads globals `PKG`, `EXTRA` (array), `TMP`, `ADD_TIMEOUT`. Never prints to stdout except
-the progress line of `hg_progress`. Each resolver is called directly (not in a subshell)
-and returns:
+| Return | Must set |
+|---|---|
+| 0 | `TREE_LOCKS` (array of absolute paths, each file named so the scanner recognises it), `TREE_MIN` (parallel array, integers ≥ 1), `TREE_BASE` (parallel array, a baseline lockfile path or empty), `TREE_NAMES` (array, may be empty), `TREE_FOLD` (`exact`, `lower` or `cargo`), `TREE_SKIP` (array, may be empty), `TREE_WHERE` (one line, D§5), optionally `TREE_COUNT_FMT` (cargo's two-number line) |
+| 1 | `UNCHECKED_REASON`, optionally `UNCHECKED_HINT` |
+| 3 | `NOTHING_TEXT` (D§2.6) |
 
-- `0` — tree resolved. Sets `TREE_LOCKS` (array of lockfile paths, 1 or 2), `TREE_MIN`
-  (array, same length: minimum distinct packages the scanner must list for that path),
-  `TREE_NAME` (a package name that must be listed; compared case-insensitively with `-`
-  and `_` folded for cargo, exact for go and gem), `TREE_DESC` (text after
-  `tree checked: `), `TREE_NOTES` (array, may be empty), `TREE_SKIP` (array of package
-  names to drop from counts and findings, e.g. `hiveguard-resolve`, `stdlib`).
-  Special case: `TREE_LOCKS` empty with `TREE_DESC` set = a valid tree of zero packages.
-- `1` — not resolvable; `TREE_REASON` set (one line). Caller falls back to the top-level
-  lookup.
-- `3` — cannot be checked at all; `TREE_REASON` set. Caller goes to `none`.
+Resolvers may replace `INSTALL_ARGV` in `hg_resolve_*` (go mode C adds `@latest`).
 
-Every resolver also sets `COARSE_NAMES` (array of names for the top-level lookup, version
-suffix removed; for go the path prefixes from the full target path down to three
-segments) before it does anything that can fail.
+### 2.3 Helpers in `bin/add-gate.sh` (T1), used by resolvers
 
-Functions:
+- `run_bounded <secs> <stdout-file> <stderr-file> <cmd…>` — returns the command's exit
+  code, 124 on the limit. Carried over verbatim from the first plan:
 
-    run_bounded <seconds> <stdout-file> <stderr-file> <command…>   # 124 on deadline
-    hg_progress <manager>           # prints the "resolving … can take a few minutes" line
-    hg_resolve_cargo | hg_resolve_go | hg_resolve_gem
-    hg_gem_readings                 # stdin: explain output; stdout: name<TAB>version
+      run_bounded() {
+        local secs="$1" out="$2" err="$3" pid t=0; shift 3
+        "$@" > "$out" 2> "$err" &
+        pid=$!
+        while kill -0 "$pid" 2>/dev/null; do
+          if [ "$t" -ge "$secs" ]; then
+            kill -TERM "$pid" 2>/dev/null; pkill -TERM -P "$pid" 2>/dev/null
+            sleep 1; kill -KILL "$pid" 2>/dev/null; pkill -KILL -P "$pid" 2>/dev/null
+            wait "$pid" 2>/dev/null; return 124
+          fi
+          sleep 1; t=$((t + 1))
+        done
+        wait "$pid"
+      }
 
-`run_bounded` (reference, run under bash 3.2; note the kill order):
+- `hg_need <tool> [<text>]` — returns 1 and sets `UNCHECKED_REASON` to
+  `<tool> is not installed` (or the given text) when the tool is not on `PATH`.
+- `hg_first_line <file> <ere>` — first line matching, trimmed, cut at 200 characters and
+  at the first `<`; the last non-empty line when nothing matches.
+- `hg_resolve_failed <manager> <exit> <message>` — sets the standard reason
+  `<manager> could not resolve the tree (exit N): <message>`; exit 124 becomes
+  `resolving took longer than <S>s`.
+- `hg_gate_scan` — reads the `TREE_*` variables. Returns 0 with `GATE_JSON` (path of the
+  filtered copy, D§3 last paragraph), `GATE_COUNT` (distinct packages counted),
+  `GATE_PREEXISTING` (packages with findings left out by the baseline), `GATE_STDLIB`
+  (advisories on the skipped Go standard library); returns 1 with `UNCHECKED_REASON`.
 
-    run_bounded() {
-      local secs="$1" out="$2" err="$3" pid t=0; shift 3
-      "$@" > "$out" 2> "$err" &
-      pid=$!
-      while kill -0 "$pid" 2>/dev/null; do
-        if [ "$t" -ge "$secs" ]; then
-          kill -TERM "$pid" 2>/dev/null; pkill -TERM -P "$pid" 2>/dev/null
-          sleep 1; kill -KILL "$pid" 2>/dev/null; pkill -KILL -P "$pid" 2>/dev/null
-          wait "$pid" 2>/dev/null; return 124
-        fi
-        sleep 1; t=$((t + 1))
-      done
-      wait "$pid"
-    }
+### 2.4 Test helpers in `tests/add-helpers.sh` (T1; not a `.test.sh`, sourced by tests)
 
-Under `set -e` every call site must be `run_bounded … || rc=$?`.
+- `add_sandbox` — temp dir with a copy of `bin/`, an isolated `HOME`, a `stubs/` folder
+  exported as `HIVEGUARD_TOOL_PATH`, cleanup trap; `jq` is taken from the real `PATH`.
+- `stub_tool <name> <exit> [<stdout-file>] [<stderr-file>]` — a stub that records its
+  argv (one argument per line) to `stubs/<name>.argv` and its cwd to `stubs/<name>.cwd`,
+  prints the files, exits with the code. `stub_script <name>` installs a here-doc body for
+  stubs that must write a lockfile.
+- `stub_osv <exit> <spec-file> [<stderr-file>]` — a stub `osv-scanner` that builds its
+  JSON from a spec (`<index of -L> <name> <version> [<advisory id> <cvss>]…` per line)
+  using the real paths of its `-L` arguments, so that gate rule 3 is exercised with true
+  paths. Fixtures with `@LOCK@` (`osv-failed-403.json`, `osv-composer-guzzle.json`,
+  `osv-cargo-time.json`) can be served the same way with the placeholder replaced.
+- `run_add <args…>` — runs the sandbox `safe-add`, captures stdout, stderr, exit code,
+  strips colours. `check <label> <condition>` as in the existing tests.
+- `assert_not_run <stub>` — fails if `stubs/<stub>.argv` exists (used for "nothing was
+  installed").
 
-`hg_gem_readings` (**verbatim**, critical core):
+## 3. Wave 0 — probes
+
+Both tasks write to `docs/audit/2026-12-01-add-tree-probes.md`: per probe the exact
+command, exit code, the relevant output (personal paths replaced by `$HOME`, `$TMP`), and
+a one-line verdict **confirmed / contradicted / different in detail** against the claim in
+D§9. Outputs worth keeping become fixtures under `tests/fixtures/add-tree/`. Each probe
+has a time box of 20 minutes; a probe that cannot be completed is reported as "not
+established", which counts as contradicted.
+
+### P1 — host probes (sonnet)
+
+No installs: every command is a dry run, a resolution in a temp folder, or a read.
+
+| Id | Do | Record |
+|---|---|---|
+| V1 | Rebuild audit probe P06's fixture (a local source package whose `setup.py` writes a marker file; see `docs/audit/2026-11-30-probe-results.md`, P06). Run `python3 -m pip install <it> --only-binary=:all: --dry-run --quiet --report F`, then the same for a registry package with wheels, and for one that depends on the local source package | marker absent or present; exit codes; the last `ERROR:` line |
+| V2 | The same command for: one package with dependencies; two packages; `-r reqs.txt`; a package already installed in a throwaway `python3 -m venv` (use that venv's python) | the report's `install[]` shape (`metadata.name`, `metadata.version`, `is_direct`); empty list or not; save a trimmed report as `pip-report-requests.json` |
+| V3 | `uv pip compile --help`, `uv tool install --help`: the no-build switch. Then P06's fixture through `uv pip compile` with it | switch name for both subcommands; marker absent or present |
+| V4 | In a temp folder: `npm init -y`, `npm install express left-pad --package-lock-only --ignore-scripts --no-audit --no-fund`; again with `--registry https://registry.npmjs.org`. Count with `jq` as in D§5.1 and compare with `osv-scanner scan source --all-packages --format json -L package-lock.json` | both counts for two trees; any difference with the names that differ |
+| V5 | Scanner: (a) stderr of a normal clean run and a normal findings run; (b) two `-L`, one of them unreadable: exit code, JSON, stderr; (c) `--all-packages` on `tests/fixtures/add-tree/composer-guzzle-6.5.0.lock.json` copied as `composer.lock`: number of packages listed; a lock with `packages-dev`; (d) a hand-written `go.mod` with only `module`, `go` and a `require` block: listed or not, and what the `stdlib` entry's version is; (e) two `Cargo.lock` in different folders in one run: two `results[]` or one | each answer; the service may refuse (403) — retry up to three times and say how many it took |
+| V6 | go, with `GOMODCACHE` in a temp folder, `GOFLAGS=-modcacherw GOTOOLCHAIN=local GOWORK=off`: in a temp module that requires `rsc.io/quote`, copy `go.mod` + `go.sum` elsewhere and run the D§5.6 mode B `go list` for (a) a package of a required module, (b) a package of no required module, (c) a target in the main module (needs source — expect failure in the copy), (d) a module with `replace … => ../local`. Also `go env GOMOD` and `go env GOWORK` inside and outside a module, and `go install rsc.io/quote` (no version) outside a module **with `GOBIN` set to a temp folder** | exit codes, messages, checksum of the copied `go.mod`/`go.sum` before and after, save `go-list-modb.txt` |
+| V7a | `gem install --explain rack sinatra`; `gem install --explain <a gem that is installed>`; with `GEM_HOME`/`GEM_PATH` pointing at an empty temp folder | output and exit codes |
+
+Acceptance: all seven sections present with a verdict line; no file outside the temp
+folders, the document and the fixtures folder changed (`git status` shown in the report).
+
+### P2 — Docker probes (sonnet)
+
+| Id | Do | Record |
+|---|---|---|
+| V7b | `ruby:3.3` image: `gem --version`, `gem install --explain sinatra`, two gems, an installed gem, a platform gem (`nokogiri`) | output; save as `gem-explain-current.txt`, `gem-explain-platform.txt` |
+| V8 | `composer:2.8` image, the probe-3 fixture of `docs/audit/2026-11-30-composer-docker-probes.md` (root scripts that write markers; a global plugin): the exact command of D§5.7. Then probe 4's project copied **without** `vendor/` and with it: compare the two `composer.lock`. Then two specs with `--dev` in one call. Then list the temp cache folder | markers; lock equality (hash); `packages-dev` content; cache contents |
+| V9 | `composer:latest` (record the version; it must be ≥ 2.9, otherwise install the newest in the container): `composer require guzzlehttp/guzzle:6.5.0 --no-install …` with the D§5.7 flags | resolves or refuses; exit code; message; any switch named in the message or in `composer require --help` |
+| V11 | `composer config --global --list --source` and `composer config --global home` in the image; from Composer's own help text or source in the image, the home-folder rule for macOS | the list of folders to check on macOS |
+
+Acceptance as P1.
+
+### P3 — design amendment (fable, only if needed)
+
+Triggered by any "contradicted" or "not established". Input: the probe document. Output:
+the changed design sections and the changed task text here. V1 or V3 contradicted is a
+maintainer question, not an amendment (D§9, right column).
+
+## 4. Wave 1 — T1: the gate (opus; critical core A)
+
+Read: D§2.4, §2.5, §3, §8; `bin/safe-add` as it is (for what is being replaced);
+`bin/osv-daily` for the `HIVEGUARD_TOOL_PATH` seam; fixtures `osv-failed-403.json`,
+`osv-cargo-time.json`, `osv-composer-guzzle.json`; the probe document, V5.
+
+Build `bin/add-gate.sh` (sourced, no top-level side effects, `set -u` safe) with the
+helpers of §2.3 and `tests/add-helpers.sh` (§2.4).
+
+`hg_gate_scan`, in this order:
+1. `hg_need jq`, `hg_need osv-scanner "osv-scanner is not installed (brew install osv-scanner)"`.
+2. Sanity of the input: at least one lock, every lock a non-empty file, every minimum an
+   integer ≥ 1, array lengths equal → otherwise `internal: resolver handed over an invalid tree`.
+3. Build the argv: `scan source --all-packages --format json`, one `-L` per lock and per
+   non-empty baseline. Run through `run_bounded`; attempt loop per D§2.5 (pauses from
+   `HIVEGUARD_ADD_RETRY_PAUSES`, default `5 15`; the "retrying" line goes to stderr).
+4. Rules 1–6 of D§3, each with its own reason text from D§2.4. Paths compared after
+   `pwd -P` of the lock's folder.
+5. Split per D§3 "new versus already in the project"; write the filtered copy; set the
+   `GATE_*` variables.
+
+Acceptance (each is a test in `tests/add-gate.test.sh`; stub scanner, no network):
+
+| # | Given | Expect |
+|---|---|---|
+| 1 | exit 0, all packages listed, no findings | accepted, count correct |
+| 2 | exit 1, one finding | accepted, filtered copy holds exactly that package |
+| 3 | fixture `osv-failed-403.json`, exit 127, stderr with `403 Forbidden` and an HTML tail, three times | rejected; reason is the D§2.4 "refused" line with `(3 attempts)`, no `<` in it; scanner called 3 times |
+| 4 | the same once, then a good answer | accepted; one "retrying (2 of 3)" line |
+| 5 | exit 127, stderr "no such file" (not service-looking) | rejected, **one** call, reason "the scanner could not check the tree (exit 127)…" |
+| 6 | exit 0, valid JSON, fewer packages than the minimum | rejected, "read fewer packages (X of Y)" |
+| 7 | exit 0, `results` holds the packages under a different path | rejected (rule 3) |
+| 8 | exit 0, required name absent; and present under the `lower` and `cargo` folding rules | rejected / accepted |
+| 9 | exit 0, stdout empty; stdout not JSON; JSON without `results` | rejected, three cases |
+| 10 | exit 0 with a finding in the JSON; exit 1 with none | rejected, "disagree" |
+| 11 | exit 1, valid JSON, stderr contains `Error during extraction` | rejected (rule 5) |
+| 12 | exit 128 | rejected |
+| 13 | scanner stub sleeps past `HG_TIMEOUT=2` | rejected, "the scan took longer than 2s", stub process gone |
+| 14 | baseline: package A in both with a finding, package B only in the new lock with a finding | filtered copy holds B only; `GATE_PREEXISTING=1` |
+| 15 | baseline: same name, different version in the new lock, finding on the new version | counted (changed = new) |
+| 16 | skipped name with a finding (`stdlib`, `hiveguard-resolve`) | not in the filtered copy; `GATE_STDLIB` counts the former |
+| 17 | a minimum of 0; a missing lock file; unequal array lengths | rejected, "internal" |
+| 18 | `osv-scanner` not on the stub path; `jq` hidden | the two "not installed" reasons |
+| 19 | `run_bounded`: exit code passed through; 124 on the limit; child of the child killed | as stated |
+
+Fable review seat: the diff of `bin/add-gate.sh` and the test file, against D§3. The
+question to answer: is there any input for which `hg_gate_scan` returns 0 without the
+scanner having listed the whole tree?
+
+## 5. Wave 2 — T2: flow and outcome (opus; critical core B)
+
+Read: D§2 (all), §7, §8; this plan §2; `bin/safe-add`; `bin/hiveguard` (dispatch of
+`add`); probes P15 and P05 in the audit results.
+
+Rewrite `bin/safe-add`:
+1. Header comment: what the command does now, the three outcomes, the flags, the exit
+   codes; the bumblebee sentence corrected to "npm, pnpm, bun" (D§10).
+2. Own flags `--force`, `--check-only`, `--allow-unchecked` accepted **only before the
+   manager name or immediately after it, before the first package argument**; everything
+   after goes to `USER_ARGS` untouched. (Today they are picked out anywhere, which makes
+   it impossible to pass `--force` to a manager; the position rule is stated in `--help`.)
+   No manager or no argument → usage, exit 2. Unknown manager → usage, exit 2.
+3. `HIVEGUARD_TOOL_PATH` prepended to `PATH` as in `bin/osv-daily`. `TMP=$(mktemp -d)`
+   with an `EXIT` trap that removes it (`chmod -R u+w` first — Go's module cache).
+4. Source the gate and the resolver (§2.1). Call `hg_plan_*`, print the first line, call
+   `hg_resolve_*`, print `TREE_WHERE`, call `hg_gate_scan`, print the count line.
+5. **One function, `hg_decide`,** is the only place that prints an outcome line, the
+   override lines and the "Nothing was installed" line, and the only place that returns
+   the decision. Its input is one state: `clean`, `warn`, `block-critical`, `block-mal`,
+   `unchecked`, `nothing`. Truth table (the acceptance tests are this table):
+
+   | State | no flag | `--force` | `--allow-unchecked` | both | `--check-only` (any flags) |
+   |---|---|---|---|---|---|
+   | clean | install, 0 | install, 0 | install, 0 | install, 0 | no install, 0 |
+   | warn | install, 0 | install, 0 | install, 0 | install, 0 | no install, 0 |
+   | block | stop, 1 | install, 0 | stop, 1 | install, 0 | no install, 1 |
+   | unchecked | stop, 3 | stop, 3 + "--force does not apply" | install unchecked, 0 | install unchecked, 0 | no install, 3 |
+   | nothing | install, 0 | install, 0 | install, 0 | install, 0 | no install, 0 |
+
+   "install unchecked" runs `INSTALL_ARGV_UNCHECKED`; when the plan step produced no
+   install command (usage-level refusal) it stops with 3.
+6. Verdict from `GATE_JSON`: today's counting (MAL ids, CVSS ≥ 9, high 7–9, total), the
+   finding rows, the dim lines for `GATE_PREEXISTING` and `GATE_STDLIB`.
+7. Install: print `→ installing: <command>`, source the bumblebee guard exactly as today,
+   run `"${INSTALL_ARGV[@]}"`, exit 4 with the D§2.4 line when it fails. The per-manager
+   `case` of today's `do_install` is deleted — the command comes from the resolver.
+8. Deleted outright: `print_findings_api`, every `curl` to `api.osv.dev`, the
+   `'{"results":[]}'` default, `resolve_lockfile`, the "coarse" branch.
+
+Tests `tests/add-flow.test.sh` use a **stub resolver file** dropped into the sandbox `bin/`
+(`add-resolve-node.sh` replaced by a file whose two functions return what an environment
+variable says) and the stub scanner:
+- every cell of the truth table (exit code, the outcome line, install stub run or not);
+- `--force` on unchecked prints the "does not apply" line; `--allow-unchecked` on a block
+  prints nothing about itself and stops;
+- install stub exits 7 → `✖ install failed (… exit 7)`, exit 4;
+- no extra arguments (probe P15): the install runs and its exit code is reported;
+- resolver file missing; resolver returns 0 with an empty `TREE_LOCKS` → unchecked;
+- plan returns 2 → usage text, exit 2, scanner and manager stubs not run;
+- `--check-only` never runs the install stub, in all states;
+- own flag after the package (`add npm left-pad --force`) is **not** hiveguard's: it is in
+  `USER_ARGS`;
+- no line containing `clean` is printed in any state but `clean` (checked over all cases);
+- temp folder removed after the run, also after a stop;
+- static check inside the test: `bin/safe-add` contains no `curl`, no `api.osv.dev`, no
+  `'{"results":[]}'`.
+
+Fable review seat: `bin/safe-add` whole file. Questions: can the install be reached
+without `hg_decide`? can any state other than `clean` print the clean line? does any flag
+combination cross the two overrides?
+
+## 6. Wave 3 — resolvers (parallel; disjoint files)
+
+Common to T3–T8: implement `hg_plan_<family>` and `hg_resolve_<family>` per §2.2 and the
+design section named; every refusal text is the one quoted in the design; tests use stub
+managers that record argv and write a fixture lockfile, plus the stub scanner, and always
+include these shared cases:
+
+- a clean tree → exit 0, the where line of D§5, install stub called with the exact argv;
+- manager missing → exit 3, reason `<manager> is not installed`, nothing run;
+- manager exits non-zero → exit 3, reason carries the stub's message, install not run;
+- an unknown flag (allowlist managers) → exit 3, the "not understood" reason, **manager
+  stub not run at all**;
+- several packages → all appear in the resolver's argv and in `PKG_LABEL`;
+- the resolver stub is called with the safety switches the design lists (assert each one
+  literally in the recorded argv);
+- nothing is written to the test's current folder (compare a listing before and after).
+
+### T3 — node (sonnet). D§5.1; probe V4.
+Extra tests: scoped spec with a range; `-D` and `-g` dropped from the resolution argv and
+kept in the install argv; `--registry URL` and `--registry=URL` carried; `git+https://…`,
+`./dir`, `user/repo`, `name@npm:other` → unchecked; the four install commands
+(`npm install`, `pnpm add`, `yarn add`, `bun add`); `add pnpm` with npm missing →
+`npm is not installed`; minimum computed from a fixture `package-lock.json` (add a small
+one, hand-reduced from the V4 output).
+
+### T4 — gem (sonnet; readings are core C). D§5.4; probes V7a, V7b.
+The readings transform is carried over **verbatim** — do not rewrite it:
 
     awk '
       /^Gems to install:/ { on = 1; next }
@@ -135,351 +352,137 @@ Under `set -e` every call site must be `run_bounded … || rc=$?`.
       on && NF { print "?\t" $0 }
     '
 
-Expected on `tests/fixtures/add-tree/gem-explain-ambiguous.txt`: `ruby2_keywords 0.0.5`,
-`http 2`, `http-2 1.3.0`, `nokogiri 1.19.7`, `sorbet-static 0.5.11000`,
-`sorbet-static-0.5.11000-universal-darwin 20`, `nokogiri 1.16.0`, `rack 2.2.26`,
-`google-protobuf 4.29.0`, `? weird`. Any `?` line, or no `Gems to install:` header → return 1.
+A `?` row, or no header line → unchecked. Extra tests: fixtures
+`gem-explain-sinatra.txt` (every gem present once), `gem-explain-ambiguous.txt`
+(`http-2-1.3.0` yields `http-2 1.3.0` among its readings; the platform line yields the
+true pair among its readings), the two fixtures from V7b; header with no gem lines →
+"nothing to check", no clean line, install still run; `foo.gem` and `./x/foo` →
+unchecked; minimum equals the number of explain lines (not of readings).
+Fable seat: the transform and the generated `Gemfile.lock` only — can a gem that is in the
+explain output be absent from the lockfile?
+
+### T5 — python (opus). D§5.2, §5.3; probes V1, V2, V3.
+Extra tests: check argv ends with `--only-binary=:all: --dry-run --quiet --report <file>`
+after all user arguments; install argv is the user's arguments plus `--only-binary=:all:`;
+unchecked install argv is the plain one; `--no-binary x` and `--no-binary=x` → unchecked;
+report with `is_direct: true` → unchecked; empty `install` → nothing to check; `-r file`
+passed through; pip stub fails with a "No matching distribution" line → reason plus the
+source-only hint. uv: one package only (two → unchecked), `--with` carried, the no-build
+switch from V3 in both the compile and the install argv, stdin content of the compile
+call (the stub records stdin).
+
+### T6 — cargo (opus; lockfile states are core C). D§5.5.
+Manifest template, the validation character sets and the `=X` version rule:
+
+    [package]
+    name = "hiveguard-resolve"
+    version = "0.0.0"
+    edition = "2021"
+    publish = false
+
+    [dependencies]
+    <crate> = { version = "<req>", default-features = <bool>, features = [<list>] }
+
+crate `^[A-Za-z0-9_-]+$`, version requirement `^[0-9A-Za-z.^~<>=*, +-]+$`, feature
+`^[A-Za-z0-9_+./-]+$`; a bare `N.N.N` becomes `=N.N.N`; no version → `*`.
+The published version is read from the fresh `Cargo.lock` (the `[[package]]` block of the
+crate), never from the user's text.
+Extra tests: the three rows of the D§5.5 state table, each with stub `curl` and stub `tar`
+(member present / archive listed without the member / curl fails / tar listing empty /
+extraction empty) — only the first two are "checked"; two crates → two folders, four
+locks; `--version` with two crates, `--all-features`, `--git`, `--path`, `--registry` →
+unchecked; a crate name with a quote character → unchecked, cargo stub not run; minimum
+from fixture `cargo-time.lock.toml`; the count line with two numbers.
+Fable seat: the state decision only — is there a path where a failed download or
+extraction reads as "no published lockfile"?
+
+### T7 — go (opus; mode B transfer is core C). D§5.6; probes V6, V5(d).
+Extra tests: mode selection (versioned / unversioned in a project / unversioned outside)
+from a stub `go env GOMOD`; mixed targets → exit 2; the four environment variables present
+in every stub call (the stub records its environment); mode A minimum from the stub's
+`go list` output; mode B with fixture `go-list-modb.txt`: synthetic `go.mod` contains
+exactly the distinct modules, a replaced module appears under its replacement, a local
+replace → unchecked, a main-module package → unchecked with the `hiveguard scan` hint,
+`GOWORK` set → unchecked; the project's `go.mod` and `go.sum` unchanged (checksums) and
+nothing else copied; mode C: resolver and install argv both carry `@latest`, the where
+line says so; `-tags x` in the `go list` argv; unknown flag → unchecked.
+Fable seat: the mode B transfer — can a module that provides a compiled package be absent
+from the synthetic file?
+
+### T8 — composer (opus). D§5.7; probes V8, V9, V11; fixtures `composer-*.lock.json`.
+Extra tests: stub `composer` argv contains `require`, `--no-install`, `--no-scripts`,
+`--no-plugins`, `--no-interaction`; its environment has `COMPOSER_HOME` and
+`COMPOSER_CACHE_DIR` under the temp folder and no `COMPOSER`; its cwd is under the temp
+folder, **not** the project; inside a project the temp copy holds exactly `composer.json`
+and `composer.lock`, the project's two files are byte-identical afterwards, a `vendor/`
+and an `auth.json` placed in the project are not copied; baseline set when the project
+lock lists packages (fixtures before/after: outcome counts `monolog/monolog` only), not
+set for a project without a lock; outside a project: the "empty project" where line;
+`--dev`, `-W` carried; `-d x`, `--working-dir=x`, `global`, an unknown flag → unchecked,
+stub not run; `COMPOSER=…` in the environment → unchecked; a global config with
+`repositories` (planted in the isolated `HOME` at the V11 locations) → unchecked; stub
+exits 1 / 2 / 100 with the probe-6 messages → the D§5.7 message selection; install argv is
+`composer require <user args>` and runs in the test's current folder; with fixture
+`osv-composer-guzzle.json` adapted to `--all-packages` form (five packages listed, two
+with findings) → findings outcome naming `guzzlehttp/guzzle` and `guzzlehttp/psr7`.
+
+## 7. Wave 4
+
+### T9 — live checks (sonnet)
+`tests/integration/add-live.sh`, not run by `tests/run.sh`; header states "needs network
+and real managers; Composer and RubyGems cases need Docker; installs nothing" — every case
+uses `--check-only`. One case per manager present on the machine (skipped with a printed
+line when absent). A package believed clean today is not asserted clean (the service may
+refuse): the script asserts **only** that the exit code is 0, 1 or 3 and that the outcome
+line matches the exit code, and prints a table. Plus the two decisive real cases:
+`guzzlehttp/guzzle:6.5.0` (findings or not-checked, never clean) and P06's source-only
+fixture through `add pip` (the marker file must not exist afterwards).
+`tests/integration/README.md`: how to run, what a refusal by the service looks like.
+
+### T10 — documents (sonnet)
+`README.md`: the command table line for `add`; the coverage table (every manager "whole
+tree", footnotes for the where-line limits; remove "coarse"); the `hiveguard add` section
+(three outcomes, the two override flags, exit codes, the flag position rule, per-manager
+one-liners); "How `hiveguard add` resolves without installing" rewritten from D§5–§6;
+Limitations from D§10; the bumblebee sentence corrected. `CHANGELOG.md` `[Unreleased]`:
+Changed (three outcomes, `--allow-unchecked`, exit codes 3 and 4, pip installs prebuilt
+packages only, own flags must precede the package), Added (cargo, go, gem, Composer tree
+checks; Composer install step; several packages), Fixed (the D§7 table, one line each),
+Removed (the name-only lookup). Wording follows the design's output lines exactly.
+Acceptance: every output line quoted in the README exists verbatim in `bin/`.
+
+## 8. Wave 5 — final review and fix wave
+
+Fable, whole branch diff against `3aef8ca`, report ≤ 40 lines, three questions:
+1. From `safe-add`'s entry to the install, is there any path that prints the clean line or
+   installs without a gate acceptance (or the matching override)?
+2. Does every resolver fail toward "could not be checked" on every error path, and does
+   any resolver write outside `$TMP` or run a manager without its safety switches?
+3. Do the README and the output agree with what the code does, including the limits?
 
-**`hg_resolve_gem`**
+Then one fix wave (opus) over the review's findings plus the log collected during the
+waves; re-review by sonnet, limited to the fixes. Then `bash tests/run.sh`, and T9's
+script run once by the orchestrator with its table pasted into the hand-over.
 
-- `PKG` contains `/` or ends in `.gem` → return 3, `local .gem files are not covered`.
-- `gem` missing → return 1, `gem is not installed`.
-- `run_bounded "$ADD_TIMEOUT" out err gem install --explain "$PKG" "${EXTRA[@]+"${EXTRA[@]}"}"`.
-  124 → `resolving took longer than ${ADD_TIMEOUT}s`; other non-zero →
-  `gem could not resolve the tree (exit N): <last non-empty stderr line, cut at 160 chars>`.
-- Readings → sorted unique → `$TMP/gem/Gemfile.lock`:
+## 9. Critical core, by file
 
-      GEM
-        remote: https://rubygems.org/
-        specs:
-          <name> (<version>)          # four spaces, one line per reading
-
-      PLATFORMS
-        ruby
-
-      DEPENDENCIES
-
-- `TREE_MIN` = number of explain lines; `TREE_NAME` = `PKG` up to the first `:`;
-  `TREE_DESC` = `N gems would be installed (gem, resolved without installing)`.
-- Zero explain lines under the header → `TREE_LOCKS=()`,
-  `TREE_DESC="nothing new would be installed (gem)"`, return 0.
-
-**`hg_resolve_cargo`**
-
-- Split `PKG` at the first `@` into name and version; scan `EXTRA` for
-  `--version|--vers X` (also `=X`), `--features|-F X` (also `=X`, repeatable, space or
-  comma separated), `--no-default-features`, `--all-features`, and for
-  `--git|--path|--registry|--index` (also `=…`) → return 3, `'<flag>' installs are not
-  covered`. `--locked` needs no handling.
-- Validate: name `^[A-Za-z0-9_-]+$`; version `^[0-9A-Za-z.*^~<>=, +-]+$`; each feature
-  `^[A-Za-z0-9_+./:-]+$`. Failure → return 1, `the crate name or version cannot be checked
-  as written`. A version matching `^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]*)?$` is
-  written as `=<version>`; none → `*`.
-- `cargo` missing → return 1, `cargo is not installed`.
-- `$TMP/cargo/Cargo.toml` (+ empty `src/lib.rs`):
-
-      [package]
-      name = "hiveguard-resolve"
-      version = "0.0.0"
-      edition = "2021"
-      publish = false
-
-      [dependencies]
-      <name> = { version = "<req>"[, default-features = false][, features = ["a", "b"]] }
-
-- `run_bounded … cargo generate-lockfile --manifest-path "$TMP/cargo/Cargo.toml"`; reasons
-  as for gem (`cargo could not resolve the tree (exit 101): …` — take the first stderr line
-  starting with `error:`). No `Cargo.lock` afterwards → return 1.
-- Lock 1: `$TMP/cargo/Cargo.lock`; `TREE_MIN[0]` = number of `[[package]]` blocks that have
-  a `source =` line; `TREE_SKIP=(hiveguard-resolve)`.
-- Resolved version of the crate: the `version` of the `[[package]]` block whose `name`
-  equals the crate name (with several, the one named in the root block's `dependencies`
-  entry `"<name> <version>"`). Not determinable → treat as "could not be read" below.
-- Published lockfile — `run_bounded` around
-  `curl -fsSL -o "$TMP/cargo/pub.crate" "$CRATES_DL/<name>/<name>-<ver>.crate"`, then
-  `tar -tzf` into a file:
-
-  | Observation | State |
-  |---|---|
-  | curl 0, listing 0, listing has the exact line `<name>-<ver>/Cargo.lock`, `tar -xzOf … > $TMP/cargo/published/Cargo.lock` 0 and the file is non-empty | **read** → second lock, `TREE_MIN[1]` = its `source =` block count |
-  | curl 0, listing 0 **and non-empty**, no such line | **absent** → nothing added, no note |
-  | anything else (curl non-zero, 124, listing fails or is empty, extraction fails or is empty) | **unreadable** → note `the crate's published lockfile could not be read; with --locked (or a cargo that uses it by default) other versions are installed` |
-
-- `--all-features` → note `dependencies of optional features are not covered`.
-- `TREE_DESC`: `N packages (cargo, resolved without installing)` or `N packages freshly
-  resolved + M from the crate's published lockfile (cargo)`. N, M = the `TREE_MIN` values.
-
-**`hg_resolve_go`**
-
-- `PKG` without `@` → return 1, `no @version: the tree comes from the current project's
-  go.mod (use: hiveguard scan)`. `go` missing → return 1, `go is not installed`.
-- `mkdir "$TMP/go/mod"`; every go call runs as
-  `( cd "$TMP/go/mod" && env GOMODCACHE="$TMP/go/modcache" GOFLAGS=-modcacherw GOTOOLCHAIN=local GOWORK=off go … )`
-  through `run_bounded` (wrap in a small function; `run_bounded` takes a command, so pass
-  `sh -c` or a function exported by name — implementer's choice, state it in the report).
-- `go mod init hiveguard.invalid/resolve`, then `go get "$PKG"`. Reasons as above, taking
-  the first stderr line starting with `go: ` that is not a `downloading` / `added` line.
-- `go list -deps -f '{{with .Module}}{{.Path}}{{end}}' "<target without @version>"` →
-  sorted unique non-empty lines = compiled modules; `TREE_MIN[0]` = their count (≥ 1, else
-  return 1). `TREE_NAME` = `go list -f '{{with .Module}}{{.Path}}{{end}}' "<target>"`.
-- `TREE_LOCKS=("$TMP/go/mod/go.mod")`, `TREE_SKIP=(stdlib)`,
-  `TREE_DESC="N modules (go, resolved without installing)"`.
-
-### 2.3 `scan_tree` in `bin/safe-add` (critical core)
-
-    scan_tree            # uses TREE_LOCKS, TREE_MIN, TREE_NAME, TREE_SKIP
-                         # 0 → SCAN_JSON holds the accepted JSON (file path)
-                         # 1 → SCAN_REASON set
-
-1. `run_bounded "$ADD_TIMEOUT" "$TMP/scan.json" "$TMP/scan.err" osv-scanner scan source
-   --all-packages --format json -L <lock> [-L <lock>]`; keep `rc`.
-2. Accept only if: `rc` is 0 or 1; `jq -e '.results | type == "array"'` succeeds; for
-   every lock `i`: the count of distinct `"\(.package.name)@\(.package.version)"` over
-   `.results[] | select(.source.path == <lock>)` (names in `TREE_SKIP` removed) is
-   `≥ TREE_MIN[i]`; and, when `TREE_NAME` is non-empty, it is among the listed names of
-   any lock. Compare `source.path` after resolving both sides with `pwd -P` — macOS temp
-   paths differ between `/var` and `/private/var`.
-3. Otherwise `SCAN_REASON`:
-   - `rc` 124 → `the scan took longer than ${ADD_TIMEOUT}s`;
-   - `rc` > 1 → `the scanner could not check the tree (exit N): <first stderr line that
-     contains "rror", cut at 160 chars, HTML stripped at the first '<'>`;
-   - count or name check failed → `the scanner read fewer packages than were resolved
-     (X of Y)` / `the scanner did not see '<name>' in the resolved tree`.
-
-`print_findings_lockfile` is fed a filtered copy: packages in `TREE_SKIP` removed and only
-packages with a non-empty `vulnerabilities` array kept, so its counting code stays as it
-is. For go, when the unfiltered JSON has findings on `stdlib`, print one dim line
-`your Go toolchain has N known advisories — update Go (not counted here)`.
-
-### 2.4 `decide_coverage` — the main flow of `bin/safe-add`
-
-    COVERAGE=""     # tree | top | none      COVERAGE_REASON=""
-
-    case MGR in
-      npm|pnpm|yarn|bun|pip|uv)  existing resolve_lockfile in its subshell; success →
-                                 TREE_LOCKS=("$lf") TREE_MIN=(1) TREE_NAME="" TREE_SKIP=()
-                                 TREE_DESC="(npm, resolved without installing)"; failure →
-                                 rc 1 with TREE_REASON="<mgr> could not resolve the tree";
-                                 COARSE_NAMES=() (no top-level lookup for these)
-      cargo|go|gem)              hg_progress; hg_resolve_<mgr>
-      composer)                  rc 1, TREE_REASON="composer trees are not supported yet",
-                                 COARSE_NAMES=("$PKG")
-      *)                         rc 3, TREE_REASON="'$MGR' is not a supported manager"
-    esac
-
-    rc 0, TREE_LOCKS empty  → COVERAGE=tree, VERDICT=clean, print TREE_DESC line
-    rc 0                    → scan_tree: ok  → COVERAGE=tree; print "tree checked: …",
-                                               findings, then each TREE_NOTES line in yellow;
-                                               notes present and VERDICT=clean → warn
-                                        fail → COVERAGE_REASON=$SCAN_REASON → top-level lookup
-    rc 1                    → COVERAGE_REASON=$TREE_REASON → top-level lookup
-    rc 3                    → COVERAGE=none
-
-    top-level lookup (COARSE_NAMES non-empty and an ecosystem exists):
-      for each name: curl -fsS --max-time 20 -X POST "$OSV_API/v1/query" … ; a name counts as
-      answered only if curl exits 0 and jq -e 'type == "object"' passes.
-      all answered → COVERAGE=top; MAL in any → block; any record → warn; none → warn
-                     (never clean); print the yellow "only the top-level package…" line
-      any failed, or no names → COVERAGE=none
-
-    none → print "✖ NOT CHECKED — $COVERAGE_REASON"; VERDICT=block; the cancel line reads
-           "Install cancelled: nothing was verified. Override deliberately with --force"
-
-Exact lines (tests assert substrings without colour codes):
-
-    tree checked: <TREE_DESC>
-    ⚠ only the top-level package '<name>' was checked, NOT its dependencies — <reason>
-    ✖ NOT CHECKED — <reason>
-    ⚠ <note>
-
-The end of the script (`block` → exit 1 unless `--force`; `--check-only` → exit 0 after the
-verdict; `do_install`) is unchanged apart from the cancel line for `none`.
-The `trap` becomes `chmod -R u+w "$TMP" 2>/dev/null; rm -rf "$TMP"`.
-
-### 2.5 Finding `bin/add-resolve.sh`
-
-Hoist the symlink-chain loop of `do_install` into a function `self_dir` near the top of
-`bin/safe-add` and use it both to source `add-resolve.sh` and, in `do_install`, the guard.
-A missing `add-resolve.sh` is a hard error (exit 1) — never a silent coarse mode.
-The guard is still sourced only inside `do_install`: the resolution steps must run the
-real `go` / `cargo`, before any wrapper exists.
-
-### 2.6 Fixtures (already in the worktree)
-
-`tests/fixtures/add-tree/`: `cargo-time.lock.toml` (7 packages, `time 0.1.45`),
-`go-quote.mod.txt`, `gem-explain-sinatra.txt`, `gem-explain-ambiguous.txt`,
-`osv-cargo-time.json` (real `--all-packages` output, exit 1, lock path replaced by
-`@LOCK@`), `osv-failed-403.json` (real stdout of a refused scan, exit 127: four packages,
-zero findings). Not named like lockfiles, so a scan of this repository ignores them.
-
-## 3. Tasks
-
-### Wave 1 (parallel: T1 ‖ T2 ‖ T3 — disjoint files)
-
-#### T1 — gate, coverage and flow — model: **opus** — critical core, Fable review
-
-Owns: `bin/safe-add`.
-
-Implement §2.1, §2.3, §2.4, §2.5; update the header comment (usage lines for gem / cargo /
-go, the two "Full-tree / Coarse" lines, the bumblebee sentence — design §7) since
-`--help` prints it. Do not change `resolve_lockfile`'s npm / pip / uv commands, the
-findings policy or `do_install`'s install commands.
-
-Acceptance:
-
-- `bash -n bin/safe-add`; `/bin/bash bin/safe-add --help` prints the new usage.
-- With a stub `osv-scanner` that prints `osv-failed-403.json` and exits 127, and a stub
-  `curl` that exits 22: `safe-add npm left-pad --check-only` (stub `npm` that writes a
-  `package-lock.json`) prints `✖ NOT CHECKED`, does **not** print `clean`, exits 1.
-- Same with the scanner stub exiting 0 on that JSON but `TREE_MIN` 5 (via a stub
-  resolver): `fewer packages than were resolved (4 of 5)`.
-- No `2>/dev/null` remains on an `osv-scanner` or `curl` call whose exit code or stderr
-  decides coverage. The agent lists every remaining `|| true` / `|| echo` in the file with
-  one line each on why it cannot hide a failed check.
-- `bash tests/run.sh` — all existing files pass.
-
-#### T2 — resolvers — model: **opus** — critical core (gem readings, cargo states), Fable review
-
-Owns: `bin/add-resolve.sh` (new).
-
-Implement §2.2. `hg_gem_readings` verbatim. No network in the agent's own checks beyond
-one live run per manager if the tool is installed, in a temp folder, reported with its
-output; never an install.
-
-Acceptance:
-
-- `bash -n`; sourcing the file in `/bin/bash` with `set -euo pipefail` prints nothing and
-  defines the six functions.
-- `hg_gem_readings < tests/fixtures/add-tree/gem-explain-ambiguous.txt` equals the list in
-  §2.2, in order.
-- With stub `curl` / `tar` inputs built in a temp folder (a real `.crate` made with
-  `tar -czf`): the three published-lockfile states of §2.2 each produce the stated
-  `TREE_LOCKS` length and `TREE_NOTES`; a zero-byte archive and a 404 both land in
-  *unreadable*.
-- `PKG='x"; evil = "1'` for cargo → return 1 and no file under `$TMP/cargo` contains `evil`.
-- `EXTRA=(--git https://example.invalid/r)` → return 3.
-- `run_bounded 1 … sh -c 'sleep 20'` returns 124 within 4 s and leaves no `sleep` child.
-
-#### T3 — tests — model: **opus** (written from the contract, before the code exists)
-
-Owns: `tests/add-tree.test.sh` (new).
-
-Scaffold in the style of `tests/osv-run.test.sh` (`check`, isolated `HOME`, stubs in
-`$T/stubs` on `HIVEGUARD_TOOL_PATH`, `cd "$T/cwd"`). Stubs: `osv-scanner` (replays
-`STUB_JSON` with `@LOCK@` replaced by the `-L` argument it received, exits `STUB_RC`,
-writes `STUB_ERR` to stderr), `curl` (serves `STUB_API_BODY` / a crate file, exits
-`STUB_CURL_RC`), `cargo` (copies `cargo-time.lock.toml` next to the manifest it is given,
-or exits `STUB_CARGO_RC` with an `error:` line), `go` (writes `go-quote.mod.txt` as
-`go.mod`, answers the two `go list` forms), `gem` (prints a fixture, exits `STUB_GEM_RC`,
-appends its arguments to a log), `npm`. Every run uses `--check-only` except section H.
-
-- **A cargo, tree** — `add cargo time@0.1.45`: line `tree checked:`, a finding row for
-  `time@0.1.45`, verdict warn, rc 0; the manifest the stub received contains
-  `version = "=0.1.45"`; `hiveguard-resolve` appears nowhere in the output.
-- **B cargo, two trees** — crate archive with a `Cargo.lock`: `+ … published lockfile`;
-  archive without one: no note; curl failing on the archive: the yellow note and verdict
-  at least warn even with no findings.
-- **C go and gem, tree** — go: `tree checked: 3 modules`; without `@version`: the
-  top-level line with `no @version`. gem with `gem-explain-sinatra.txt`: `6 gems would be
-  installed`, the lockfile handed to the scanner has 6 spec lines; with
-  `gem-explain-ambiguous.txt` minus its last line: both `http (2)` and `http-2 (1.3.0)`
-  are in it; an explain output with only the header: `nothing new would be installed`,
-  scanner never called.
-- **D degraded: tool missing or resolution failed** — no `cargo` stub on the path;
-  `STUB_CARGO_RC=101`; a `gem` stub that sleeps with `HIVEGUARD_ADD_TIMEOUT=1`: each prints
-  `only the top-level package`, the specific reason, never `tree checked`, never `clean`;
-  rc 0; the API stub was called with the name **without** its version suffix.
-- **E degraded: scanner failed** — scanner stub exit 127 with `osv-failed-403.json` and a
-  403 line on stderr, API stub answering `{}`: top-level line with `exit 127`, rc 0, no
-  `clean`. Scanner exit 128; scanner exit 0 with `{"results":[]}`; scanner output that is
-  not JSON: same.
-- **F not checked** — scanner 127 **and** API stub exit 22; API stub exit 0 with an HTML
-  body; `add cargo x --git https://example.invalid/r`; `add gem ./x.gem`: `✖ NOT CHECKED`,
-  the cancel line, rc 1; with `--force --check-only` rc 0.
-- **G npm path** — npm stub + scanner 127: `NOT CHECKED`, rc 1 (the bug of design §7);
-  scanner exit 1 with a critical finding: block as before; scanner exit 0 with one
-  package: `clean`, rc 0.
-- **H install** — `add gem sinatra -v 2.0.0` without `--check-only`: the gem stub's log
-  shows first `install --explain sinatra -v 2.0.0`, then `install sinatra -v 2.0.0`; with
-  a MAL finding in the stub JSON the second call never happens and rc is 1.
-- **I composer** — top-level line with `not supported yet`.
-
-Acceptance: `bash -n`; before T1/T2 land the scaffold runs and fails only on assertions;
-after wave 2 `bash tests/run.sh add-tree` passes. Where a test and §2 disagree, §2 wins.
-
-### Wave 2 (orchestrator; serialized per file)
-
-Run `bash tests/run.sh`. Each failure goes back to the owner of the file at fault (T1 →
-`bin/safe-add`, T2 → `bin/add-resolve.sh`, T3 → the test) as one fix dispatch per file,
-never two agents on one file. Then the Fable reviews of T1 and T2 (≤ 40 lines each), the
-live probes of §4, the fix wave.
-
-### Wave 3 (after the dependency-origin build is committed)
-
-#### T4 — README, CHANGELOG — model: **sonnet**
-
-Owns: `README.md`, `CHANGELOG.md`.
-
-- README command table and the `hiveguard add` section: gem / cargo / go examples without
-  "coarse"; a short paragraph "What was checked" with the three lines of §2.4 and what
-  each means.
-- README "How `hiveguard add` resolves without installing": add cargo (temp manifest →
-  lockfile, plus the crate's published lockfile), go (temp module with its own module
-  cache, needs `@version`), gem (`gem install --explain`, lists what would be added);
-  "others" → composer only.
-- README "Limitations": replace the coarse-mode bullet with: composer is top-level only;
-  `go install` without `@version`, cargo `--git` / `--path` / other registries and local
-  `.gem` files are not covered; cargo `--all-features` covers default features only.
-- CHANGELOG `## [Unreleased]`: `### Added` — full dependency tree for cargo, go and gem in
-  `hiveguard add`; `### Fixed` — a failed or refused OSV check is no longer reported as
-  clean (`hiveguard add` now says what was checked and stops when nothing was);
-  `### Changed` — the top-level check strips the version suffix and no longer reports
-  "no records" as clean.
-
-Acceptance: `grep -c 'Coarse mode' README.md` = 0; `grep -c 'NOT CHECKED' README.md` ≥ 1;
-the existing `[Unreleased]` entries of the other build are intact; no formula placeholder
-tokens in either file.
-
-Review seats: T1, T2 — Fable. T3 — Opus. T4 — none (final review). Fix re-reviews — Sonnet.
-Final whole-branch review — Fable, ≤ 40 lines, focus: the critical core of §1.
-
-## 4. Verification and commits
-
-Independent of the agents' reports:
-
-    cd "$HG"
-    bash -n bin/safe-add bin/add-resolve.sh tests/add-tree.test.sh
-    /bin/bash tests/run.sh
-    git status --short        # only owned files + this plan, the design, the fixtures
-
-Live probes (network; isolated `HOME`; a temp working directory; `--check-only` only;
-never `gem`/`cargo`/`go` `install` for real):
-
-    hiveguard add cargo ripgrep@14.1.0 --check-only     # two trees named in the line
-    hiveguard add cargo time@0.1.45 --check-only        # RUSTSEC-2020-0071 → warn
-    hiveguard add go rsc.io/quote@v1.5.2 --check-only   # 3 modules; user's ~/go/pkg/mod mtime unchanged
-    hiveguard add gem sinatra -v 2.0.0 --check-only     # 6 gems (slow on the system Ruby)
-    HTTPS_PROXY=http://127.0.0.1:9 hiveguard add cargo time@0.1.45 --check-only   # NOT CHECKED, rc 1
-
-If OSV answers 403 during the probes, the expected output is the top-level or NOT CHECKED
-line — record it as such, do not retry until it passes. After the go probe confirm the
-temp folder is gone (`ls "$TMPDIR" | grep -c hiveguard` unchanged) and that no
-`hiveguard-resolve` or `hiveguard.invalid` text appears in the output.
-
-| Commit | Contents | Gate |
+| Core (D§8) | Where | Seat |
 |---|---|---|
-| C1 `docs(add): full dependency tree for cargo, go and gem — design, plan and fixtures` | the spec, this plan, `tests/fixtures/add-tree/` | — |
-| C2 `fix(add): never report a failed or refused check as clean; say what was checked` | T1 + the parts of T3 that cover it (sections E, F, G, I) | tests; Fable review of T1 |
-| C3 `feat(add): full dependency tree for cargo, go and gem` | T2 + the rest of T3 | tests; Fable review of T2; live probes |
-| C4 `docs: README and CHANGELOG for the add tree check` | T4 | T4 greps |
+| A — gate | `bin/add-gate.sh`: `hg_gate_scan` and the retry classification | fable after T1 |
+| B — outcome decision | `bin/safe-add`: `hg_decide`, flag parsing, the install call | fable after T2 |
+| C — own transfers | `add-resolve-gem.sh` readings; `add-resolve-go.sh` mode B module list; `add-resolve-cargo.sh` published-lockfile states | one fable review after wave 3, three narrow diffs |
 
-If splitting C2 / C3 costs more than it gives (the test file is one file), commit them as
-one `feat(add)` commit and say so in the message body.
+Not core: argument tables, command lines, wording, the Composer baseline *selection*
+(the split itself is in the gate), documents.
 
-Out of scope (do not implement): composer resolution or install; the offline-database
-fallback; the pip / uv source-build issue and `hiveguard scan`'s discarded scanner errors
-(design §7 — report to the maintainer, separate work); project-context resolution.
+## 10. If the maintainer answers an open question differently
 
-## 5. Open product questions
-
-Listed with recommendations in the design, §9. Questions 1–4 affect this plan (§1.3).
+| Question (D§11) | Other answer | What changes |
+|---|---|---|
+| 1 old findings | count everything | T8 does not set a baseline; gate tests 14–15 stay (the mechanism remains for later); one output line dropped |
+| 2 gem / pip scope | full tree as on an empty machine | T4: `GEM_HOME`/`GEM_PATH` to an empty temp folder (already observed to work); T5: pip `--ignore-installed` in the dry run (new probe); where lines change |
+| 3 Go standard library | counts | T7 drops `stdlib` from `TREE_SKIP`; one line in T2 |
+| 4 Go without a version | outside: stop with a hint; inside: means `go get` | T7 mode C becomes a refusal (smaller); "inside = go get" is a new mode with a project-copy `go get` — new probe, roughly doubles T7 |
+| 5 npm in the project now | yes | new probes for pnpm, yarn, bun lock-only switches; T3 becomes four resolvers with project copies and a baseline — a wave of its own |
+| 6 pip prebuilt only | no | T5 keeps today's commands; `add pip` cannot promise that no package code runs during the check, and D§5.2 has to say so in the output |
+| flag name / retries | other | T1/T2 constants and T10 text only |
