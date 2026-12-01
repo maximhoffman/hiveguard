@@ -7,12 +7,53 @@ design, this version changes the design (0.1). Two results change what the user
 experiences and are **open questions 8 and 9** (section 14), each with a recommendation
 the plan is written for. Seven follow-up probes are named in 9.3, each with the task it
 blocks. The maintainer's decisions D1–D7 are in sections 11 and 13.
+**Amended 2026-12-01 (evening) after the review of task T11:** section 4.1 is rewritten —
+see 0.0; seven more probes are named in 9.4 (wave 0c, plan task P8). The results of probe
+P7 (N6, G2, C1, N7) are folded in the same pass — 0.0, second table. No new question for
+the maintainer.
 Tasks: `docs/superpowers/plans/2026-11-29-add-full-tree-plan.md`.
 Baseline: branch `worktree-report-dependency-origin` at `3aef8ca` (the dependency-origin
 build is committed; nothing in this design touches its files except `README.md` and
 `CHANGELOG.md`).
 
 ## 0. What changed
+
+### 0.0 Since the fourth version (the review of task T11, 2026-12-01)
+
+The project copy (4.1, critical core D) was built and reviewed. The review found three
+ways in which the check could answer for a tree nobody read, or refuse a common layout.
+Section 4.1 is rewritten; 2.4, 5.1, 5.3, 5.7, 8, 9.4, 10 and 11 follow it.
+
+| Fourth version | Now | Why (review finding) |
+|---|---|---|
+| hiveguard picks the project root: the highest folder with a manifest, a lockfile or a workspace file; the new lockfile is expected at that root | hiveguard copies the layout around the current folder and **observes which lockfile the manager wrote** (the settle step); the result is accepted only in the package folder or in a folder above it that declares a workspace | H1: a project nested in a repository whose top has its own manifest (`frontend/` with its own lockfile, no workspaces) — the old rule scanned the untouched top-level lockfile and could say "clean" |
+| settings files and lockfiles copied from the root only | copied from **every** folder of the copy area, relative path kept | H1, M2: a nested project's lockfile and `.npmrc`, a member's `.yarnrc.yml`, a per-folder `.python-version` were left out |
+| "a file above the project" stop: manifests, lockfiles, workspace files | also the manager's **settings files** above the copy area (user-level files in `$HOME` excepted); and the same test above hiveguard's own temp folder | H2: Yarn 2+ merges `.yarnrc.yml` from every parent folder; a private scope set there was lost and the package looked up publicly |
+| Composer with the current folder = `$HOME`: "no project" | the current folder is tested directly, `$HOME` included | H3 |
+| pnpm hook file stopped by its default names only | also when a copied `.npmrc` or `pnpm-workspace.yaml` names one (`pnpmfile`), and when the user's pnpm settings do (5.1) | M1: the check passes `--ignore-pnpmfile`, the install does not |
+| a symbolic link named like a manifest, or a member folder that is a link, below the root: skipped silently | stops the run | M3: a member that vanishes gives a complete, different tree |
+| uv: `dynamic` and `\u` escapes stop | also `\x`; and a `pyproject.toml` without a `[project]` table (with two stated exceptions) | M4 |
+| Yarn `plugins:` looked for on the path from the current folder to the root | in every copied `.yarnrc.yml` | review: surviving mutation |
+| after the run only the copied files of the real project are compared | also: no new lockfile or installed-packages folder may have appeared in the real project; and a run whose resolver skipped the settle step is refused | LOW; contract |
+| — | an add after which no lockfile changed is "could not be checked" with a hint (section 11) | cross-check asked for by the review |
+
+Adopted from the build as it stands (deviations the review found sound): an
+`npm-shrinkwrap.json` takes precedence over `package-lock.json`; `$HOME` itself is never
+part of the walk; the "above" stop also holds outside a project; a root settings, lock or
+workspace file that is a symbolic link stops the run; `bun.lockb` has its own reason; a
+`composer.lock` without packages gives no baseline.
+
+**Probe P7, folded in the same pass** (`docs/audit/2026-12-01-add-tree-probes-P7.md`;
+verdicts in 9.2):
+
+| Fourth version | Now | Probe |
+|---|---|---|
+| pnpm: `--store-dir` keeps everything under the temp folder (to verify) | not enough: pnpm also wrote its metadata cache and a state file into the home folder. The pnpm run gets `XDG_CACHE_HOME` and `XDG_STATE_HOME` under `$TMP`; with them the whole-filesystem comparison was empty. Measured on Linux only — the workspace path stays "could not be checked" until T3 has repeated the listing on a Mac (5.1) | N6 |
+| pnpm ignores `--lockfile-only` in a workspace | version dependent: 11.23.0 installs into the copy when `packages:` of `pnpm-workspace.yaml` matches a member; 11.29.0 only writes the lockfile. One command line serves both; the note line appears only when a `node_modules` appeared | N6 |
+| Yarn 2 and 3 "could not be checked" until probed | **Yarn 3 is covered** (same line as 4; 3.8.7 wrote nothing outside the temp folder and ran nothing). **Yarn 2 is not and cannot be with this line**: its `yarn add` has no `--mode` — its own reason text | N7 |
+| alias entries in a Yarn 4 lockfile: count rule to confirm | confirmed (2 against the scanner's 2) | N7 |
+| gem: whether an installed, un-named dependency is on the list — not observed | it is, at its installed version, and Ruby's default gems too: `add gem` checks every gem the install would use. New where line (5.4); a finding on an already installed gem counts (section 11) | G2 |
+| Composer: `$HOME/.subversion` created by `svn` is disclosed, not prevented | prevented: when that folder does not exist, the check hides `svn` from Composer for the resolution call; the folder appearing anyway ends the run (5.7). Whether Composer works the same with `svn` hidden is probe C2; until then a failure is "could not be checked" | C1 |
 
 ### 0.1 Since the third version (the wave 0 probes of 2026-12-01)
 
@@ -213,8 +254,9 @@ Reasons are one line, concrete, and carry the tool's own message. The complete l
 | named package not in the scanner's list | `the scanner did not see '<name>' in the resolved tree` |
 | exit code and output disagree | `the scanner's exit code and its output disagree (exit <N>, <M> packages with findings)` |
 | scanner or jq missing | `osv-scanner is not installed (brew install osv-scanner)` / `jq is not installed` |
-| project copy refused (4.1) | `a <file> above the project (<path>) may change what gets installed; not covered` / `this project changes resolution with <file>; the check does not run project code` / `the project has more than 2000 <manifest> files; not covered` / `the project could not be copied: <message>` / the two content stops of 4.1 (uv `dynamic`, Composer `path` repository) |
-| the real project changed during the check | `internal: <file> in your project changed during the check` |
+| project copy refused (4.1, stops 1–11) | `a <file> above the project (<path>) may change what gets installed; not covered` (also `above this folder`, `above hiveguard's temporary folder`, `in <folder> … no project here to copy it with`) / `this project changes resolution with <file>; the check does not run project code` / `this project names a pnpm hook file in <file> (pnpmfile); …` / `a node_modules folder without a package.json (<path>) may make npm install there instead of in this project; not covered` / `this project's lockfile is the binary bun.lockb, …` / `the project has more than 2000 <manifest> files; not covered` / `the project could not be copied: <message>` (also `… is a symbolic link or lies behind one`) / the content stops of 4.1 (uv `dynamic`, escaped characters, no `[project]` table; Composer `path` repository) |
+| the manager's result does not fit (4.1, settle step) | `<manager> reported success but did not change a lockfile; there is no tree from this add to check` / `<manager> changed more than one lockfile (<a>, <b>); the check cannot tell which tree gets installed` / `<manager> wrote its lockfile to <path>, not where this folder's project keeps it; the check cannot tell which project the package goes into` |
+| the real project changed during the check | `internal: <file> in your project changed during the check` / `internal: <path> appeared in your project during the check` |
 | a manager installed where it should only resolve (5.1) | `internal: <manager> installed packages into the copy instead of only resolving` |
 | pip argument that would run code (5.2) | `'<arg>' is a local path, archive or URL: pip runs its build code before anything can be checked` — inside a file: `'<line>' in <file> is a local path, …` |
 
@@ -377,94 +419,207 @@ manager's resolver.
 
 ### 4.1 The project copy (critical core D)
 
-One implementation for npm, pnpm, yarn, bun, uv and Composer (`go` without a version
-keeps its own two-file copy, 5.6). It answers three questions and nothing else: is there
-a project, which files are the project, and what was its lockfile before the add.
+Amended 2026-12-01 after the Fable review of task T11 (0.0 lists what changed and why).
 
-**Is there a project, and where is its top.** Start in the current folder and walk up.
-The walk ends at the *boundary*: the first folder that holds `.git`; when there is none
-on the way, the last folder below `$HOME` (below `/` outside `$HOME`).
+One implementation for npm, pnpm, yarn, bun, uv and Composer (`go` without a version
+keeps its own two-file copy, 5.6). It answers four questions and nothing else: is there
+a project, which files are copied, **which lockfile did the manager write**, and what
+was that lockfile before the add.
+
+**The principle.** hiveguard does not decide which folder is "the project" — the manager
+does, in the copy, exactly as it would in the real folder. The copy therefore holds the
+*layout around the current folder*: every manifest, lockfile, workspace file and
+settings file of this manager, each at its relative path. The manager is started in the
+copy's counterpart of the current folder, and afterwards hiveguard **looks at which
+lockfile it wrote**. That file is the tree that goes to the scanner; its state before
+the run is the baseline. What hiveguard knows about the managers is used for two things
+only: to stop before the run when the copy cannot reproduce what the manager would see
+(the stops below), and to refuse a result that does not fit (the settle step below). A
+wrong assumption about a manager therefore ends in "could not be checked", never in a
+"clean" about a lockfile nobody wrote.
+
+Why not a rule that picks the project root up front (the fourth version did: "the
+highest folder with a manifest, a lockfile or a workspace file"): a repository with
+`backend/` and `frontend/`, each with its own manifest and lockfile and no workspace
+around them, is a common layout. A second manifest at the repository top (tooling)
+made the old rule take the top as the project; the manager, started in `frontend/`,
+wrote `frontend/`'s lockfile, and the scanner was handed the untouched top-level one —
+"clean" for a tree nobody read (review finding H1). Telling "member of a workspace
+whose root is above" from "its own project nested in someone else's repository" needs
+the manager's own matching of workspace patterns; hiveguard does not re-implement it,
+it observes the outcome.
+
+**The walk.** Start in the current folder and walk up to the *boundary*: the first
+folder that holds `.git`; when there is none on the way, the last folder below `$HOME`
+(below `/` outside `$HOME`). `$HOME` itself is never part of the walk and never
+copied: a project file there is "above" (below).
 
 - *Package folder*: the nearest folder, from the current one up to the boundary, that
-  holds the manifest (`package.json`, `pyproject.toml`; Composer: the current folder
-  only, as before). None → **outside a project**.
-- *Copy root*: the **highest** folder between the package folder and the boundary that
-  holds the manifest, the manager's lockfile or its workspace file. Taking the highest
-  one means hiveguard never has to decide whether a folder is a workspace member: the
-  copy keeps the layout, and the manager in the copy makes the same decision it makes in
-  the real project.
-- A manifest, lockfile or workspace file of this manager in any folder **above** the copy
-  root (up to `/`) → NOT CHECKED, `a <file> above the project (<path>) may change what
-  gets installed; not covered`. Managers look upward; a copy that lacks what they would
-  find there resolves a different tree without saying so.
+  holds the manifest (`package.json`, `pyproject.toml`). None → **outside a project**.
+  Composer: the current folder only, as before — tested directly, also when the current
+  folder is `$HOME` itself (review finding H3: the walk is empty there, and the fourth
+  version answered "no project" although `composer.json` and `composer.lock` were in the
+  folder).
+- *Copy top*: the **highest** folder between the package folder and the boundary that
+  holds the manifest, a lockfile or the workspace file of this manager. Everything
+  below it is the *copy area*. It is deliberately wider than the project: the folders
+  around a nested project are copied too, so that the manager in the copy meets the same
+  neighbours it meets in the real folder and makes the same decision.
+- *Candidates* — the folders in which the helper accepts the manager's lockfile: the
+  package folder, and every folder above it, up to the copy top, that **declares a
+  workspace** (table below; a plain text test that errs toward "declares"). A lockfile
+  written anywhere else is refused by the settle step.
 
-Observed (N1, N2, N3, N4, U1): for npm, pnpm, bun, Yarn 1, Yarn 4 and uv an install
-started in a sub-folder without a manifest lands in the nearest folder above that has
-one, and nothing is created in the sub-folder; from a workspace member's folder all of
-them write the member's manifest and the **root** lockfile. The "nearest above" rule
-stands for all six; no manager needed the "current folder only" fallback. (Yarn 1 in a
-folder with no manifest anywhere above creates one in the current folder — that is the
-"outside a project" mode, which uses hiveguard's own empty project instead.)
+**Where each manager puts the package and its lockfile** — what is observed, and what is
+still from memory. The right-hand column does not weaken the check: whatever the manager
+really does there, the settle step either sees the lockfile in a candidate folder and
+scans that file, or stops. The probes of 9.4 only decide whether a layout is *supported*
+or ends in a stop.
 
-**Which files are the project** — the per-manager list, complete; nothing else is copied:
+| Manager | Observed | Not yet observed (probe, 9.4) |
+|---|---|---|
+| npm | from a folder without a manifest: the nearest folder above that has one (N1 #10). From a workspace member: the member's manifest, the root's lockfile (N1 #3–5) | a folder with its own manifest below another project that does not list it in `workspaces`: its own project, its own lockfile (R1). A `node_modules` folder without a manifest on the way up: npm may install there (R1) — stopped until probed |
+| pnpm | nearest manifest above (N2 #7); a member of a `pnpm-workspace.yaml` above: root lockfile (N2 #10) | a folder below a `pnpm-workspace.yaml` that does not list it (R2) |
+| Yarn 1 | nearest manifest above; member: root `yarn.lock` (N3) | a folder not matched by the `workspaces` of a manifest above: its own project (R3) |
+| Yarn 4 and later | nearest manifest above; member: root `yarn.lock` (N3) | a nested folder that is not a member: its own project only when it has its own `yarn.lock`, otherwise Yarn refuses the command (R3) |
+| bun | nearest manifest above (N4 #8); member: root `bun.lock` (N4 #3) | nested, not a member (R4) |
+| uv | from a member: the member's manifest, the root's `uv.lock` (U1); a member with `dynamic` anywhere in the workspace is built (U3) | from a folder without a manifest; a project below a `pyproject.toml` that has no `[tool.uv.workspace]` or does not list it: its own project (R5) |
+| Composer | the current folder only (5.7) | — |
 
-| Manager | At the copy root | In every folder (relative path kept) | Lockfile = baseline | Stops the run when present |
-|---|---|---|---|---|
-| npm | `.npmrc` | `package.json` | `package-lock.json`, else `npm-shrinkwrap.json` | — |
-| pnpm | `.npmrc`, `pnpm-workspace.yaml` | `package.json` | `pnpm-lock.yaml` | `.pnpmfile.cjs`, `.pnpmfile.mjs` (project code that rewrites the tree during resolution) |
-| yarn | `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.yarn/releases/*` (the project's own copy of Yarn) | `package.json` | `yarn.lock` | a `plugins:` entry in `.yarnrc.yml` |
-| bun | `.npmrc`, `bunfig.toml` | `package.json` | `bun.lock` | a `bun.lockb` without a `bun.lock` (binary lockfile the scanner cannot read) |
-| uv (project form) | `uv.toml`, `.python-version` | `pyproject.toml` | `uv.lock` | the word `dynamic` followed by `=` in any copied `pyproject.toml` (content stop, below) |
-| Composer | — | `composer.json` (current folder only) | `composer.lock` | a repository of type `path` or `artifact` in `composer.json` (content stop, below; 5.7 has further preconditions) |
+**What is copied** — per manager, complete; nothing else is copied:
+
+| Manager | Manifest | Settings and workspace files | Lockfiles the settle step watches | A folder declares a workspace when | Stops the run when present |
+|---|---|---|---|---|---|
+| npm | `package.json` | `.npmrc`; also `yarn.lock` in a folder that has neither npm lockfile (read by npm as a version hint — from memory, R1; copied so that the copy behaves as the folder does, never a baseline) | `npm-shrinkwrap.json`, `package-lock.json` (when a folder has both, npm uses the shrinkwrap; the baseline is whichever file npm rewrote) | its `package.json` contains `"workspaces"` | a `node_modules` folder without a `package.json` beside it, between the current folder and the package folder |
+| pnpm | `package.json` | `.npmrc`, `pnpm-workspace.yaml` | `pnpm-lock.yaml` | it holds `pnpm-workspace.yaml` | `.pnpmfile.cjs`, `.pnpmfile.mjs` anywhere in the copy area; the word `pnpmfile` in a copied `.npmrc` or `pnpm-workspace.yaml` (a hook file named by path — M1) |
+| yarn | `package.json` | `.npmrc`, `.yarnrc`, `.yarnrc.yml`; next to each copied `.yarnrc` / `.yarnrc.yml`, `.yarn/releases/*` (the project's own copy of Yarn) | `yarn.lock` | its `package.json` contains `"workspaces"` | a `plugins:` entry in **any** copied `.yarnrc.yml` |
+| bun | `package.json` | `.npmrc`, `bunfig.toml` | `bun.lock` | its `package.json` contains `"workspaces"` | a `bun.lockb` without a `bun.lock` in a candidate folder (binary lockfile the scanner cannot read — its own reason) |
+| uv (project form) | `pyproject.toml` | `uv.toml`, `.python-version` | `uv.lock` | its `pyproject.toml` contains the word `workspace` | the three content stops below |
+| Composer | `composer.json` (current folder only) | — | `composer.lock` (current folder only) | never | a repository of type `path` or `artifact` in `composer.json` (content stop, below; 5.7 has further preconditions) |
+
+All four file columns are taken **from every folder of the copy area, relative path
+kept** (Composer: the current folder only). The fourth version copied settings and
+lockfiles from the top folder alone; a member's `.npmrc`, a nested project's lockfile
+and a per-folder `.python-version` were silently left out (H1, M2). The choice between
+"copy them where they lie" and "stop when one lies below the top" was made for copying:
+a settings file beside a member or beside a nested project is an ordinary layout, a stop
+would refuse it, and a copy that keeps the layout lets the manager read each file from
+the place it reads it in the real folder — hiveguard does not have to know which folders
+a manager consults.
 
 Basis of the rows: npm N1 (a copy with only these files gives a lockfile byte-identical
 to a full copy with `node_modules`; a scoped registry from `.npmrc` is used and the
 public registry is not asked); pnpm N2; yarn N3; bun N4 (bun also honours scopes from
-`.npmrc`, which is in its row; a project with only `bun.lockb` keeps the binary format
-after an add, so the stop is right); uv U1 (the three files are enough, the project's
-source is not needed); Composer V8 (a copy without `vendor/` gives a byte-identical
-lockfile).
+`.npmrc`; a project with only `bun.lockb` keeps the binary format after an add); uv U1
+(the three files are enough, the project's source is not needed), U3; Composer V8 (a
+copy without `vendor/` gives a byte-identical lockfile).
 
-**Two content stops, both decided by reading a copied manifest before the manager
-starts.**
+"From every folder" is one search below the copy top that does not enter
+`node_modules`, `.git` or `.venv` and takes regular files only. More than 2000
+manifests → NOT CHECKED. **Never copied:** installed packages (`node_modules`,
+`vendor/`, `.venv`), source code, `auth.json`, anything not in the table. Settings
+files are copied because without them a private or scoped package would be looked up in
+the public registry and a different package of the same name could be called clean;
+they may hold a token, and the copy lives in the run's private temp folder, removed at
+exit. The user-level configuration (`~/.npmrc`, `~/.yarnrc`, `~/.yarnrc.yml`, uv's user
+settings) stays in effect — the check must see the registries the install will see.
+Composer is the exception: its home is emptied, because Composer loads plugins from it
+(5.7).
 
-- *uv — a project whose own metadata is computed at build time.* U1: for a project with
-  `dynamic = ["version"]`, `uv add --no-sync --no-build` did not refuse; it downloaded
-  the build backend the manifest names and ran it (5.3 has the details). So: any copied
-  `pyproject.toml` that contains `dynamic` followed by `=` → NOT CHECKED, `this project
-  computes its own metadata at build time ('dynamic' in <path>); uv would have to run the
-  project's build to resolve it`, hint `the check does not run build code. To look at the
-  project as it is: hiveguard scan`. The test is a plain text match on purpose: it also
-  fires for a `dynamic =` key in some other table, which costs a refused run, and cannot
-  miss a spelling that a TOML reader written in shell would.
-- *Composer — a local repository.* V8: a project whose `composer.json` has a repository
-  of type `path` with a relative address fails in the two-file copy (`The url supplied
-  for the path (pkgs/*) repository does not exist`, exit 1). The folders it points at
-  are project code and are not copied, so: a `repositories` entry (list or object form)
-  whose `type` is `path` or `artifact` → NOT CHECKED, `this project takes packages from a
-  local folder (<url>); the check copies only composer.json and composer.lock`.
+**Stops — what the copy cannot reproduce.** Each is decided before any manager starts
+and ends the run as NOT CHECKED with the quoted reason.
 
-"In every folder" is a search below the copy root that does not enter `node_modules`,
-`.git` or `.venv` and takes regular files only (no symbolic links). It is a superset of
-the workspace members and of local `file:` / path dependencies inside the project; a
-manifest that is not part of the project is ignored by the manager. More than 2000
-manifests → NOT CHECKED. **Never copied:** installed packages (`node_modules`, `vendor/`,
-`.venv`), source code, `auth.json`, anything not in the table. Registry settings
-(`.npmrc`, `bunfig.toml`, `.yarnrc*`, `uv.toml`) are copied because without them a
-private or scoped package would be looked up in the public registry and a different
-package of the same name could be called clean; they may hold a token, and the copy lives
-in the run's private temp folder, removed at exit. The user-level configuration
-(`~/.npmrc`, uv's and Yarn's user settings) stays in effect — the check must see the
-registries the install will see. Composer is the exception: its home is emptied, because
-Composer loads plugins from it (5.7).
+1. *A project file above the copy area* (unchanged). A manifest, lockfile or workspace
+   file of this manager in any folder above the copy top, up to `/` → `a <file> above
+   the project (<path>) may change what gets installed; not covered`. The copy area
+   ends at the boundary; what lies beyond it cannot be put into the copy, and a manager
+   that looks upward would resolve a different tree without saying so. This also fires
+   for a stray `package.json` in `$HOME`; whether a manifest that declares no workspace
+   can be ignored there is probe R1–R5 (it would lift the stop for that case, it is not
+   lifted on memory).
+2. *A settings file above the copy area* (new — H2). The same walk, for the settings
+   names of the table: `.npmrc` (npm, pnpm, yarn, bun), `.yarnrc`, `.yarnrc.yml` (yarn),
+   `bunfig.toml` (bun), `uv.toml` (uv) — same reason text. Yarn 2 and later merges
+   `.yarnrc.yml` files from every folder above the current one; a `~/work/.yarnrc.yml`
+   that sends a scope to a private registry is lost in the copy and the scoped package
+   would be looked up publicly. For the other managers the upward lookup is from memory
+   (R1–R5); the stop holds for all of them until a probe shows the file is not read.
+   Two exceptions: the user-level files `$HOME/.npmrc`, `$HOME/.yarnrc`,
+   `$HOME/.yarnrc.yml` are not "above" — the manager reads them from anywhere, in the
+   copy as well; and `.python-version` (uv) above stops the run only when no
+   `.python-version` lies between the current folder and the copy top (the nearer file
+   wins, and it is in the copy).
+3. *The same files when there is no project.* Outside a project the check uses an empty
+   project, which has no neighbours at all. A manifest, lockfile or workspace file above
+   the walk → `a <file> above this folder (<path>) may change what gets installed; not
+   covered` (already built). New: a settings file of this manager in the current folder
+   or any folder above it (user-level files excepted) → `a <file> in <folder> may change
+   what gets installed, and there is no project here to copy it with; not covered`.
+4. *The same files above hiveguard's own temp folder* (new). The manager in the copy
+   looks upward from the copy, not from the project. A manifest, lockfile, workspace or
+   settings file of this manager in the temp folder's parents (a stray
+   `/tmp/package.json`) → `a <file> above hiveguard's temporary folder (<path>) would
+   change what the check resolves; not covered`, hint `remove that file, or point TMPDIR
+   at another folder`. Applies to the empty project as well.
+5. *A symbolic link in the copy area* (new — M3). The search runs a second time
+   following links; a manifest, lockfile, workspace, settings or hook file that only the
+   second search finds — a link named like one of them, or a file behind a linked folder
+   (a workspace member that is a link) — → `the project could not be copied: <relative
+   path> is a symbolic link or lies behind one`. The fourth version skipped such files
+   silently; a member that vanishes from the copy gives a complete, different tree. The
+   same reason when `.yarn`, `.yarn/releases` or a file in it is a link. Whether the
+   managers follow links to members is R6; until then the stop is unconditional.
+6. *Project code that takes part in resolution* (extended — M1). pnpm: a
+   `.pnpmfile.cjs` / `.pnpmfile.mjs` anywhere in the copy area → `this project changes
+   resolution with <file>; the check does not run project code`; the word `pnpmfile`
+   (any case, not in a comment line) in a copied `.npmrc` or `pnpm-workspace.yaml` →
+   `this project names a pnpm hook file in <file> (pnpmfile); the check does not run
+   project code`. The check passes `--ignore-pnpmfile`; without the second stop a hook
+   file set by path would rewrite the tree at install and not in the check. A hook file
+   named in the **user's** pnpm settings or environment is the resolver's stop (5.1,
+   plan T3). Yarn: a `plugins:` entry in any copied `.yarnrc.yml` → the same reason with
+   `<file> (plugins)`. Both are observed: a `.pnpmfile.cjs` hook runs during `pnpm add`
+   unless `--ignore-pnpmfile` is given (N2, markers); a Yarn plugin named in
+   `.yarnrc.yml` runs during `yarn add` when its file is present (N3, marker).
+7. *npm: a `node_modules` folder that may move the install.* A folder between the
+   current folder and the package folder (or, outside a project, up to the boundary)
+   that holds `node_modules` and no `package.json` → `a node_modules folder without a
+   package.json (<path>) may make npm install there instead of in this project; not
+   covered`. From memory (R1); the copy has no `node_modules`, so the manager in the
+   copy could not show the difference.
+8. *bun: a binary lockfile.* `bun.lockb` without `bun.lock` in a candidate folder →
+   `this project's lockfile is the binary bun.lockb, which the scanner cannot read; not
+   covered`.
+9. *uv — a project whose metadata is not in the manifest* (three text tests on every
+   copied `pyproject.toml`, on purpose not a TOML reader):
+   - `dynamic` followed by `=` (bare or quoted key, any table) → `this project computes
+     its own metadata at build time ('dynamic' in <path>); uv would have to run the
+     project's build to resolve it`, hint `the check does not run build code. To look at
+     the project as it is: hiveguard scan`. U1, U3: `uv add --no-sync --no-build` does
+     not refuse such a project, it downloads and runs the build backend; one such member
+     anywhere in the workspace is enough.
+   - a backslash followed by `u`, `U` or `x` anywhere in the file → `<path> writes text
+     with escaped characters; the check cannot rule out that it declares 'dynamic' that
+     way`, same hint. A quoted TOML key can spell `dynamic` with escapes; which escapes
+     uv's reader accepts (`\x` is newer TOML) is R5 — all three stop.
+   - no `[project]` table header → `<path> has no [project] table: uv may have to run a
+     build to read its metadata; the check does not run build code`, same hint (M4: a
+     legacy `setup.py` member or path source; no probe says whether uv builds it — R5).
+     Not applied to a file that contains the word `workspace` (a workspace root without
+     a project of its own), nor to a file in a folder **above the package folder** that
+     has no `[build-system]` header either (a repository-level file that only holds
+     tool settings, above a nested project — the common case this exception exists
+     for; such a file names no build tooling, and the copy holds no `setup.py`, so
+     even if uv did build it no code of the project could run).
+10. *Composer — a local repository* (unchanged). V8: a `repositories` entry (list or
+    object form) whose `type` is `path` or `artifact` → `this project takes packages
+    from a local folder (<url>); the check copies only composer.json and composer.lock`.
+11. More than 2000 manifests; a file that cannot be read or copied → `the project could
+    not be copied: <message>`; the copy folder already existing → `internal`.
 
-A file in the "stops the run" column is project code that takes part in resolution. It is
-neither copied nor run — the same line as `--no-scripts` for Composer — and resolving
-without it would give a tree the install will not produce, so the run is NOT CHECKED:
-`this project changes resolution with <file>; the check does not run project code`.
-Both are now observed, not assumed: a `.pnpmfile.cjs` hook runs during `pnpm add` unless
-`--ignore-pnpmfile` is given (N2, markers), and a Yarn plugin named in `.yarnrc.yml` runs
-during `yarn add` when its file is present (N3, marker).
+A file that stops the run under 6 is neither copied nor run — the same line as
+`--no-scripts` for Composer — and resolving without it would give a tree the install
+will not produce.
 
 **One file in the table is code that does run, by decision: the project's own copy of
 Yarn** (`.yarn/releases/*`, selected by `yarnPath` / `yarn-path`). N3 confirmed that with
@@ -475,19 +630,52 @@ follows; the check does not run anything the install would not. Section 6 lists 
 
 **What is not in the copy and makes the manager fail, with its own message:** a patch
 file named by pnpm's `patchedDependencies` (N2: exit 254, `[ENOENT] … open
-'…/patches/….patch'`), a local package outside the copy root, a Yarn copy that
+'…/patches/….patch'`), a local package outside the copy area, a Yarn copy that
 `yarn-path` points at outside `.yarn/releases/`. These are NOT CHECKED through the
 ordinary "could not resolve the tree" reason (5.1).
 
-**The baseline.** Before any manager runs, the project's lockfile is copied a second
-time to `$TMP/<manager>/before/`, its checksum is recorded, and that file — never the one
-in the working copy — is the baseline of section 3. No lockfile → no baseline: every
-package counts and the output says so.
+**Before the manager runs.** Every watched lockfile in the copy is recorded (relative
+path and checksum) and copied a second time to `$TMP/<manager>/pre/<relative path>` —
+outside the folder the manager works in.
+
+**The settle step — which lockfile did the manager write.** Run by every resolver
+directly after the manager reported success, before anything is read. The watched
+lockfiles in the copy (not entering `node_modules`) are listed again and compared with
+the record:
+
+| What the comparison shows | Outcome |
+|---|---|
+| exactly one lockfile is new or has changed, and its folder is a candidate | that file is the new lockfile; its pre-run copy, if there was one, becomes the baseline of section 3 |
+| no lockfile is new or changed | NOT CHECKED, `<manager> reported success but did not change a lockfile; there is no tree from this add to check`, hint `if everything you named is already in the project there is nothing to add. To look at the project as it is: hiveguard scan` |
+| more than one | NOT CHECKED, `<manager> changed more than one lockfile (<a>, <b>); the check cannot tell which tree gets installed` |
+| one, in a folder that is not a candidate | NOT CHECKED, `<manager> wrote its lockfile to <path>, not where this folder's project keeps it; the check cannot tell which project the package goes into` |
+| a recorded lockfile is gone | NOT CHECKED, `internal: a lockfile disappeared from the copy (<path>)` |
+
+These are the two cross-checks the review asked for, made the mechanism instead of a
+tripwire: an unchanged lockfile is never scanned as if it were the result (in H1 it was
+the wrong folder's file; with `package-lock=false` in an `.npmrc` it would be a stale
+one), and a lockfile appearing somewhere unexpected ends the run. The price is stated
+in section 11: an add that names only packages the project already has, at versions
+that already match, changes nothing and is "could not be checked" with the hint above —
+the "named package always counts" rule of section 3 still holds whenever the add changes
+the lockfile at all.
+
+**The baseline.** The pre-run copy of the lockfile the settle step chose is placed at
+`$TMP/<manager>/before/<name>` (an `npm-shrinkwrap.json` under the name
+`package-lock.json`), and its checksum must equal the one recorded before the manager
+ran — that file, never one in the working copy, is the baseline. No lockfile there
+before → no baseline: every package counts and the output says so. A `composer.lock`
+that lists no package gives no baseline either (5.7).
 
 **The real project is not written.** No manager is ever started in the real project
-during the check. After resolution the checksums of the real manifest and lockfile are
+during the check. After resolution the checksums of every real file that was copied are
 compared with those taken before; a difference → NOT CHECKED, `internal: <file> in your
-project changed during the check`.
+project changed during the check`. New: a lockfile, or a `node_modules`, `.venv` or
+`vendor` folder, that was not in a candidate folder or the current folder before and is
+there afterwards → `internal: <path> appeared in your project during the check`. The
+same call refuses a run in which the settle step was skipped (`internal: the resolver
+did not confirm where the lockfile was written`), so no resolver can hand over a
+lockfile it merely expected.
 
 **The working folder.** The manager runs in the folder of the copy that corresponds to
 the user's current folder (created empty when it holds no copied file), so that "which
@@ -527,42 +715,65 @@ lockfile.
   | Manager | Command | Basis |
   |---|---|---|
   | npm | `npm install <specs> <flags> --package-lock-only --ignore-scripts --no-audit --no-fund` | N1, V4 — confirmed (npm 11.20) |
-  | pnpm | `pnpm add <specs> <flags> --lockfile-only --ignore-scripts --ignore-pnpmfile --store-dir $TMP/pnpm/store` | N2 (pnpm 11.23): the first three switches are accepted and honoured although `pnpm add --help` lists neither `--lockfile-only` nor `--ignore-pnpmfile`. **`--store-dir`: to verify by probe N6** |
-  | yarn 4 and later | `yarn add <specs> <flags> --mode=update-lockfile` with `YARN_ENABLE_SCRIPTS=false`, `YARN_ENABLE_IMMUTABLE_INSTALLS=false`, `YARN_ENABLE_GLOBAL_CACHE=false`, `YARN_CACHE_FOLDER=$TMP/yarn/cache`, `YARN_ENABLE_MIRROR=false`, `YARN_GLOBAL_FOLDER=$TMP/yarn/global` | N3 (Yarn 4.19.0, Docker). With the first four alone Yarn wrote 56 archives and package metadata under `$HOME/.yarn/berry`; with all six nothing outside `$TMP` and the copy, and the same `yarn.lock` byte for byte |
+  | pnpm | `pnpm add <specs> <flags> --lockfile-only --ignore-scripts --ignore-pnpmfile --store-dir $TMP/pnpm/store` with `XDG_CACHE_HOME=$TMP/pnpm/xdg/cache`, `XDG_STATE_HOME=$TMP/pnpm/xdg/state` | N2 (pnpm 11.23): the first three switches are accepted and honoured although `pnpm add --help` lists neither `--lockfile-only` nor `--ignore-pnpmfile`. N6 (11.23.0 and 11.29.0, Docker): without `--store-dir` 275 store entries were left in the home folder; with it and without the two variables, the metadata cache (`$HOME/.cache/pnpm`) and `$HOME/.local/state/pnpm/pnpm-state.json`; with all three **no difference in a listing of the whole filesystem**, in the root, with `-w` and in a member. The lockfile is byte-identical to the one a real `pnpm add` writes and to the one without the variables. `pnpm add` has no other resolve-only form (`--resolution-only` is an unknown option) |
+  | yarn 3 and later | `yarn add <specs> <flags> --mode=update-lockfile` with `YARN_ENABLE_SCRIPTS=false`, `YARN_ENABLE_IMMUTABLE_INSTALLS=false`, `YARN_ENABLE_GLOBAL_CACHE=false`, `YARN_CACHE_FOLDER=$TMP/yarn/cache`, `YARN_ENABLE_MIRROR=false`, `YARN_GLOBAL_FOLDER=$TMP/yarn/global` | N3 (Yarn 4.19.0, Docker), N7 (3.8.7). With the first four alone Yarn wrote 56 archives and package metadata under `$HOME/.yarn/berry`; with all six nothing outside `$TMP` and the copy, and the same `yarn.lock` byte for byte |
   | yarn 1 | `yarn add <specs> <flags> --ignore-scripts --non-interactive --modules-folder $TMP/yarn/modules --cache-folder $TMP/yarn/cache` | N3 (Yarn 1.22.22) — confirmed |
   | bun | `bun add <specs> <flags> --lockfile-only --ignore-scripts` | N4 (bun 1.4.4) — confirmed |
 
-- **pnpm in a workspace — open question 9.** Outside a workspace the pnpm line writes
-  the manifest and the lockfile and nothing else (N2 #1; the control without the switch
-  creates `node_modules`). **Inside a workspace pnpm ignores `--lockfile-only`**: in all
-  three workspace cases (root, root with `-w`, member folder) it performed a full
-  install *in the temp copy* — a `node_modules` with the packages linked — also when the
-  setting was given as a configuration value or an environment variable (N2 #11). No
-  script ran (`--ignore-scripts`; no marker in any case). The three ways out, and the one
-  this design takes:
-  1. *accept the install in the temp copy* — **the design, recommended in question 9.**
-     pnpm downloads the tree's archives and links them into the copy under `$TMP`; with
-     `--store-dir` pnpm's package store for this run is also under `$TMP`, so nothing of
-     an unchecked tree stays on the machine after the run (*N6: that nothing is written
-     outside `$TMP` and the copy with that switch, no script of a registry dependency
-     runs, and what in `pnpm-workspace.yaml` switches this behaviour on*). It is the same
-     class as Yarn 1 and Go below: archives unpacked in a temp folder, nothing from them
-     run. The output says so in a note line;
-  2. every pnpm workspace is "could not be checked" — taken if the maintainer answers
-     question 9 that way, or if N6 finds a write outside `$TMP` or a script that runs;
-  3. hiveguard writes the dependency into the manifest and runs `pnpm install
-     --lockfile-only` — rejected as before: hiveguard would be choosing the saved version
-     range instead of the manager.
-  Because one command line serves both cases, hiveguard does not have to recognise a
-  pnpm workspace to pick a command; it only looks, after the run, whether a
+- **pnpm in a workspace — decision D9, probe N6.** Outside a workspace the pnpm line
+  writes the manifest and the lockfile and nothing else (N2 #1). Inside a workspace it
+  depends on the pnpm version (N6): **11.23.0 ignores `--lockfile-only`** when the
+  `packages:` list of `pnpm-workspace.yaml` matches at least one member, and performs a
+  full install *in the temp copy* — a `node_modules` with the packages linked (root,
+  root with `-w`, member folder; the file alone, a file without that key or with an
+  empty list do not trigger it). **11.29.0 honours the switch** — no `node_modules`,
+  nothing downloaded. In neither did a script run: no marker, no `execve` of an install
+  script under `strace`, also with `esbuild` and `core-js` added and the workspace
+  explicitly allowing their builds; the control without `--ignore-scripts` showed the
+  scripts, so the absence is real (N6 c).
+  The design is unchanged in kind (D9: accept the install in the temp copy, say so in a
+  note line) and one command line serves both versions: hiveguard does not have to
+  recognise a pnpm workspace or a pnpm version; it only looks, after the run, whether a
   `node_modules` appeared in the copy, to print the note.
+  **The environment is part of the contract.** D9's condition — nothing left or written
+  outside the temp folders — holds only with `--store-dir` **and** the two `XDG_*`
+  variables of the table (N6 b). They are set for every pnpm run, workspace or not.
+  **Measured on Linux only.** pnpm's default locations on a Mac are
+  `~/Library/Caches/pnpm` and `~/Library/pnpm` (P4), and whether the two variables move
+  them was not run. Until T3 has repeated the before/after listing once on the macOS
+  host (pnpm 11, a workspace fixture in a temp folder, through the bumblebee guard as
+  P4 did; listing of `~/Library/Caches/pnpm`, `~/Library/pnpm`, `~/Library/Preferences/pnpm`,
+  `~/.cache`, `~/.local`, `~/.pnpm-state*` with checksums before and after) and it came
+  back empty, **a `node_modules` in the pnpm copy stays "could not be checked"**
+  (`internal: pnpm installed packages into the copy instead of only resolving`) — the
+  stop T3 starts with. If the listing is not empty: add `--cache-dir $TMP/pnpm/cache`
+  (N6: moves the cache on Linux) and whatever the listing names; if a write cannot be
+  moved, the workspace path stays the stop and the question returns to the maintainer
+  (D9's condition). Outside a workspace the same listing decides only the wording of
+  the "Written" row below.
+  Rejected as before: hiveguard writing the dependency into the manifest and running
+  `pnpm install --lockfile-only` — hiveguard would be choosing the saved version range
+  instead of the manager.
 - **Which Yarn is running (critical core E).** The generation is read from
   `yarn --version`, run in the working folder of the copy with the same environment as
   the command that follows — so the project's own choice of Yarn decides, exactly as in
-  the real project. First number `1` → the Yarn 1 line. `4` or more → the newer line.
-  `2` or `3` → NOT CHECKED, `Yarn <version> is not covered (verified: Yarn 1 and Yarn 4
-  or later)` — the newer line was run on 4.19.0 only (*N7 may widen this*). Anything
-  else → NOT CHECKED, `the Yarn version could not be read: <output>`.
+  the real project. First number `1` → the Yarn 1 line. `3` or more → the newer line
+  (run on 4.19.0, N3, and on 3.8.7, N7: resolution and fetch into `$TMP/yarn/cache`,
+  `YN0073 Skipped due to mode=update-lockfile` for the link step, nothing outside
+  `$TMP`, no marker). `2` → NOT CHECKED, `Yarn <version> is not covered: 'yarn add' of
+  Yarn 2 cannot resolve without installing` — N7: on 2.4.3 the newer line is a usage
+  error (`Unknown Syntax Error: Command not found`; its `yarn add` has no `--mode`),
+  and no other form was probed. Anything else → NOT CHECKED, `the Yarn version could
+  not be read: <output>`.
+  **The link step must never be reached.** N7's side finding: on 2.4.3 and 3.8.7 a full
+  `yarn install` with `YARN_ENABLE_SCRIPTS=false` still ran the **project's own**
+  `preinstall`, `install` and `postinstall` scripts. The setting therefore does not
+  protect a run that installs; only `--mode=update-lockfile` does, by skipping the link
+  step. The newer-line builder emits `add … --mode=update-lockfile` and nothing else:
+  no `yarn install`, no `add` without the mode, no retry without it when Yarn rejects
+  the option (a Yarn 3 release that does not know `--mode` answers with a usage error →
+  the ordinary "could not resolve" reason). The `node_modules` tripwire below stays as
+  the report if it happens anyway.
   **Why this is core:** N3 ran the newer-line command where Yarn 1 answered (a project
   without a `packageManager` entry — corepack then hands out Yarn 1, also in hiveguard's
   own empty project): Yarn 1 ignored `--mode=update-lockfile` and performed a **real
@@ -570,6 +781,13 @@ lockfile.
   generation therefore means the check itself runs the lifecycle scripts of the packages
   it is supposed to check. The version call and the command are built by one function
   from one answer; the Yarn 1 line and the newer line share no code path after it.
+- **A pnpm hook file named outside the project.** The project's own hook files are stop
+  6 of 4.1. The check passes `--ignore-pnpmfile`, the install does not; a hook file
+  named in the user's own pnpm settings (`pnpmfile` or `global-pnpmfile` in the output
+  of `pnpm config list`, read in the working folder of the copy) or in the environment
+  (a variable whose name, lower-cased, ends in `pnpmfile`) → NOT CHECKED, `your pnpm
+  settings name a hook file (<key>); the check does not run it and the install would`.
+  From memory until probe R2; the stop does not wait for it.
 - **Tripwire for all four.** After the manager returns, a `node_modules` folder anywhere
   in the copy → NOT CHECKED, `internal: <manager> installed packages into the copy
   instead of only resolving` — for npm, bun and both Yarn lines. It cannot undo what
@@ -580,9 +798,9 @@ lockfile.
   | Manager | In the copy | Under `$TMP` | Outside `$TMP` |
   |---|---|---|---|
   | npm | `package.json` (rewritten and reformatted), `package-lock.json`. A lockfile of version 1 is rewritten as version 3 with an extra metadata fetch (N1 #6) — the real install does the same | — | npm's cache |
-  | pnpm, no workspace | `package.json`, `pnpm-lock.yaml` | — | pnpm's metadata cache; when the project pins another pnpm version, pnpm 11 starts that version (N2 #6 — where it keeps the download was not located) |
-  | pnpm, workspace | the member's or the root `package.json`, the root `pnpm-lock.yaml`, **`node_modules` with the linked packages and `.modules.yaml`** | the package store (*N6*) | as above |
-  | yarn 4+ | `package.json`, `yarn.lock`, `.yarn/install-state.gz` | `yarn/cache` (the tree's archives, packed — 68 files, 2.5 MB for `express`), `yarn/global` (metadata) | with a `packageManager` pin, corepack downloads that Yarn into `$HOME/.cache/node/corepack` on first use — the same download any `yarn` command in the project triggers |
+  | pnpm, no workspace | `package.json`, `pnpm-lock.yaml` | `pnpm/xdg/cache` (registry metadata of the packages looked at, `lockfile-verified.jsonl`), `pnpm/xdg/state` (`pnpm-state.json`) | on Linux nothing (N6); on a Mac not yet listed (T3). When the project pins another pnpm version, pnpm 11 starts that version (N2 #6 — where it keeps the download was not located) |
+  | pnpm, workspace | the member's or the root `package.json`, the root `pnpm-lock.yaml`; on pnpm 11.23 also **`node_modules` with the linked packages and `.modules.yaml`**, on 11.29 not | as above, and `pnpm/store` (1.1 MB in N6) | as above |
+  | yarn 3+ | `package.json`, `yarn.lock`, `.yarn/install-state.gz` | `yarn/cache` (the tree's archives, packed — 68 files, 2.5 MB for `express`), `yarn/global` (metadata) | with a `packageManager` pin, corepack downloads that Yarn into `$HOME/.cache/node/corepack` on first use — the same download any `yarn` command in the project triggers |
   | yarn 1 | `package.json`, `yarn.lock`; **no `node_modules`** | `yarn/cache` (archives, 5.3 MB for `express`) and `yarn/modules` (the packages **unpacked**, 66 of them, 3.9 MB). Yarn 1 has no lockfile-only or resolve-only mode (its help lists none): unpacking is the only way it resolves | only Node's own compile cache for `yarn.js` under the system temp folder |
   | bun | `package.json`, `bun.lock` | — | bun's cache |
 
@@ -592,9 +810,10 @@ lockfile.
   dependency with an install script: no marker (N1–N4). A project that pins its own
   manager version (`packageManager`, Yarn's `yarnPath`) makes the manager start that
   version — the user's own tool, the same one the install starts (4.1).
-- **List:** the lockfile at the copy root (`npm-shrinkwrap.json` is handed to the scanner
-  under the name `package-lock.json`). A run after which that file is missing or
-  empty → NOT CHECKED. Baseline per 4.1. Required names = the spec names
+- **List:** the lockfile the settle step of 4.1 names — the one the manager wrote, never
+  one the resolver expected (`npm-shrinkwrap.json` is handed to the scanner under the
+  name `package-lock.json`). No such file, or an empty one → NOT CHECKED. Baseline per
+  4.1. Required names = the spec names
   (`exact`). Skipped name: `hiveguard-resolve`. Minimum:
 
   | Lockfile | Minimum = distinct `name@version` counted as | Observed (rule = scanner unless noted) |
@@ -602,7 +821,7 @@ lockfile.
   | `package-lock.json` | `packages` entries, key not `""`, not `link: true` (`jq`) | V4: 66 and 78; N5: 1, 65, workspace 5 |
   | `pnpm-lock.yaml` | keys of the top-level `packages:` block | N5: 1, 65, workspace 3 |
   | `yarn.lock`, Yarn 1 (first lines say `yarn lockfile v1`) | entry blocks that have a `version` line and whose head does **not** contain `@npm:` | N5: 1, 66. With an alias entry (`"b-dep-none@npm:left-pad@1.1.0"`) the scanner lists only the real package, so counting the alias block gave 67 against 66 — a false stop; alias blocks are left out |
-  | `yarn.lock`, Yarn 4+ (has a `__metadata:` block) | distinct values of the `resolution:` lines that contain `@npm:` | N5: 1, 69; workspace 3 against the scanner's 5 (it also lists the members). An alias entry in this format was not in the probe trees; counting by `resolution` names the real package once (*N7 confirms*) |
+  | `yarn.lock`, Yarn 3+ (has a `__metadata:` block) | distinct values of the `resolution:` lines that contain `@npm:` | N5: 1, 69; workspace 3 against the scanner's 5 (it also lists the members). An alias entry in this format was not in the probe trees; counting by `resolution` names the real package once — N7: an entry `"x@npm:left-pad@1.3.0"` with `resolution: "left-pad@npm:1.3.0"` plus `ms` counts 2, the scanner lists 2 |
   | `bun.lock` | entries of `packages` | N5: 1, 65, workspace 5 |
 
   The count is a floor (section 3): the scanner listing more is normal. If T3 / T12 find
@@ -619,7 +838,7 @@ lockfile.
   | npm | `npm error` | exit 1: `npm error code E404` (unknown package), `ERESOLVE` (peer conflict), `ECONNREFUSED` (N1) |
   | pnpm | `ERR_PNPM_`, then a line that starts with `[` and an upper-case code | exit 254: `[ENOENT] ENOENT: no such file or directory, open '…/patches/ms@2.0.0.patch'` (N2 #5) |
   | yarn 1 | a line that starts with `error ` | exit 1: `error Running this command will add the dependency to the workspace root rather than the workspace itself … use the -W flag` (N3) |
-  | yarn 4+ | `Usage Error`, `Internal Error`, `Unknown Syntax Error`, then a `YN` line that is not `YN0000` | `Internal Error: ENOENT … stat '.../.yarn/releases/yarn-x.cjs'`; `Usage Error: Missing source for the p plugin` (N3) |
+  | yarn 3+ | `Usage Error`, `Internal Error`, `Unknown Syntax Error`, then a `YN` line that is not `YN0000` | `Internal Error: ENOENT … stat '.../.yarn/releases/yarn-x.cjs'`; `Usage Error: Missing source for the p plugin` (N3) |
   | bun | `error:` | exit 1: `error: GET https://registry.npmjs.org/… - 404`, `error: ConnectionRefused downloading package manifest …` (N4) |
 
   What the install itself refuses is refused here by the same manager: Yarn 1 at a
@@ -627,7 +846,9 @@ lockfile.
   **not** refuse an add at the workspace root (N2 #8, N3); the package goes into the root
   manifest, as it does in the real install.
 - **Where lines:** inside `resolved by <manager> in a throwaway copy of this project
-  (<copy root, with ~ for the home folder>) — your project was not touched`; outside `no
+  (<project folder, with ~ for the home folder>) — your project was not touched`, where
+  the project folder is the real folder whose lockfile the manager rewrote in the copy
+  (the workspace root for a member, the nested project's own folder otherwise); outside `no
   package.json in this folder or above: resolved by <manager> in an empty project — the
   newest mutually compatible versions, as installing here would`; with `-g` `global
   install: resolved by <manager> in an empty project`. Without a lockfile also the "no
@@ -851,7 +1072,7 @@ the current folder).
 - **Written:** `pyproject.toml` and `uv.lock` in the copy; uv's cache. No environment.
   **Executed:** nothing from candidates (V3, U1); nothing of the project, by the
   `dynamic` stop (*U3 for the static case*).
-- **List:** the copy's `uv.lock`; baseline per 4.1. Minimum = number of `[[package]]`
+- **List:** the `uv.lock` the settle step of 4.1 names; baseline per 4.1. Minimum = number of `[[package]]`
   blocks whose `source` is a registry — a floor: the scanner listed that number or more
   on three lockfiles (U2: 5 against 6, 22 against 22, 2 against 3; the extra entries are
   the project installed in editable form and a workspace member — section 3). Required
@@ -860,8 +1081,8 @@ the current folder).
   was not found in the package registry …`; a real conflict exit 1, `Because
   requests>=2.34.0 depends on urllib3>=1.26,<3 and your project depends on
   urllib3<1.20 …`; outside a project exit 2 (stopped earlier, above).
-- **Where line:** `resolved by uv in a throwaway copy of this project (<copy root>) — your
-  project was not touched`; without a `uv.lock` also the "no lockfile" line.
+- **Where line:** `resolved by uv in a throwaway copy of this project (<project folder>,
+  as in 5.1) — your project was not touched`; without a `uv.lock` also the "no lockfile" line.
 - **Install:** `uv add <args> --no-build` in the current folder; plain `uv add <args>`
   under `--allow-unchecked`.
 
@@ -901,20 +1122,20 @@ add uv <package>; a project dependency: hiveguard add uv add <package>` (section
 - **Failures:** non-zero exit → `gem could not resolve the tree (exit N): <message>`,
   the message being the first line that starts with `ERROR:`, else the last non-empty
   stderr line.
-- **Where line — what `add gem` can honestly say.** Two things were observed, one was
-  not. Observed: the list contains the named gems (installed or not) and the gems
-  RubyGems would install for them. Not observed: whether a dependency that is already
-  installed and that nobody named appears on the list (in every probe case the installed
-  gem was also a named one). The line therefore claims only the list:
-  `checked: the gems RubyGems lists for this install. Gems already on this machine are
-  checked only where that list names them.`
-  It is true under either answer and still tells the user what D2 asked for — that
-  installed gems are not looked up as such. *Probe **G2** (Docker) settles the open
-  half: an installed, un-named dependency at the version the install would pick, and at
-  an older version that still satisfies — listed or not, and what the real install
-  does. Its result sharpens the README paragraph (T10); it does not block T4.* For pip
-  the D2 wording stays as it is (5.2): there the report was observed to leave out what
-  is installed and untouched (Y2: `certifi`).
+- **Where line — what `add gem` checks (G2).** The list RubyGems prints is every gem
+  the install would **use**, not only what it would install: with `rack` 3.2.9 already
+  installed, `gem install --explain sinatra` still lists `rack-3.2.9`; with only an
+  older satisfying `rack` 3.0.0 installed it lists `rack-3.0.0` — the installed
+  version, which the real install then leaves in place; Ruby's default gems the tree
+  uses (`base64`, `logger`) are listed too. The line says so:
+  `checked: every gem this install would use — also the ones already installed, at the
+  version that is installed.`
+  **Consequence, stated because it differs from the project managers:** gem has no
+  "before" list, so a finding on a gem that is already installed and that the new gem
+  will run on counts like any other and stops the add (section 11). The finding names
+  gem and version, which is the installed one. For pip the D2 wording stays as it is
+  (5.2): there the report was observed to leave out what is installed and untouched
+  (Y2: `certifi`).
 - **Install:** `gem install <args>`.
 
 ### 5.5 cargo
@@ -1113,9 +1334,10 @@ unless marked.
 - **A local repository in the project** stops the run before Composer starts (the
   content stop of 4.1; V8 B).
 - **Throwaway project** `$TMP/composer/proj/`, made by the shared project copy of 4.1
-  (Composer's row: the current folder only; the "file above the project" stop does not
-  apply, because Composer does not use a `composer.json` from a folder above without
-  asking):
+  (Composer's row: the current folder only — also when that folder is `$HOME`; the
+  "file above the project" stops do not apply, because Composer does not use a
+  `composer.json` from a folder above without asking; the settle step applies with the
+  current folder as the only candidate):
   - inside a project: a copy of `composer.json` and, if present, `composer.lock`. **Nothing
     else** — no `vendor/`, no `auth.json`, no project code. The original lockfile is also
     kept as the baseline (`$TMP/composer/before/composer.lock`) when it lists at least one
@@ -1141,14 +1363,28 @@ unless marked.
   | two specs with `--dev` in one call land in `packages-dev` | V8 D |
   | the temp cache holds `repo/` only; the temp home holds `.htaccess` only | V8 E |
 
-- **Written:** the temp folder — and one thing outside it that the design does not
-  control: when Subversion is installed, Composer's probing of version-control tools
-  makes `svn` create `$HOME/.subversion/` (V8 E: nine entries in the Docker image, on
-  2.8.12 and 2.11.3; recreated after deletion). It is `svn`'s own first-run
-  configuration, not package content; the install step creates it just the same. It is
-  named here and in the README instead of being designed around (redirecting `HOME` for
-  the check would also hide the user's credentials and proxy settings from Composer).
-  *Optional probe C1: whether this happens on a Mac with `svn` installed.*
+- **Written:** the temp folder only. One write outside it was observed and is now
+  prevented: when Subversion is installed, Composer's probing of version-control tools
+  makes `svn` create `$HOME/.subversion/` (V8 E; C1: with `svn` on `PATH` the folder
+  appears — `README.txt auth config servers` —, with `svn` removed it does not, exit 0
+  both times). It is `svn`'s own first-run configuration, not package content, but the
+  check must not write into the home folder. Redirecting `HOME` is still rejected (it
+  would hide the user's credentials and proxy settings from Composer). Instead:
+  - `$HOME/.subversion` **exists** before the run → nothing to prevent; Composer runs
+    with the user's `PATH` (a project with Subversion repositories keeps working);
+  - it does **not** exist and `svn` is on `PATH` → for the resolution call only, a
+    folder `$TMP/composer/nosvn/` holding an `svn` that prints nothing and exits 127 is
+    put first in `PATH`, so the real `svn` is never started by the check. This is not a
+    way around the bumblebee guard — `composer` itself is reached exactly as before
+    (6.1). A project that really needs Subversion then fails in Composer → the ordinary
+    "could not resolve" reason, with the hint `the check hid svn from Composer so that
+    it would not create ~/.subversion; run svn once yourself, then repeat`;
+  - after the run, the folder exists and did not before → NOT CHECKED, `internal: the
+    check created <path>` (it cannot undo; it guarantees the run is not called clean).
+  *Probe C2 (9.4): that Composer with the hidden `svn` resolves as it does without
+  Subversion (same lockfile, exit 0), that an existing `~/.subversion` is not changed by
+  the command, and both on a Mac. It does not block T8: whatever it shows, the three
+  rules above end in a correct tree or in "could not be checked".*
   **Executed:** PHP runs Composer itself; no script, no plugin, no package code.
 - **List:** `$TMP/composer/proj/composer.lock`. Minimum = number of entries in `packages`
   plus `packages-dev` (`jq`). Required names = the spec names, lower-cased. Baseline as
@@ -1204,9 +1440,9 @@ unless marked.
 | Manager | Downloaded during the check | Written outside the temp folder | Candidate code executed? | Basis |
 |---|---|---|---|---|
 | npm | registry metadata | npm's cache | no (`--ignore-scripts`, lock only) | N1, V4 |
-| pnpm, no workspace | registry metadata | pnpm's metadata cache | no (`--ignore-scripts`, lock only, project hook file refused) | N2 |
-| pnpm, workspace | metadata **and the tree's package archives, linked into the temp copy** | pnpm's metadata cache; the package store unless `--store-dir` holds (**to verify N6**) | no script ran (N2); a dependency's install script: **to verify N6** | N2; open question 9 |
-| yarn 4 and later | metadata and package archives (kept packed, in the temp cache) | nothing with the six settings; a pinned Yarn version is downloaded by corepack into the user's cache | no (scripts off, no link step) | N3 (4.19.0); Yarn 2 and 3 not covered |
+| pnpm, no workspace | registry metadata | nothing on Linux with the two `XDG_*` variables (N6); on a Mac to be listed by T3 | no (`--ignore-scripts`, lock only, project hook file refused) | N2 |
+| pnpm, workspace | metadata; on pnpm 11.23 **also the tree's package archives, linked into the temp copy** (11.29: lockfile only) | nothing on Linux with `--store-dir` and the two `XDG_*` variables (N6); on a Mac to be listed by T3 — the workspace path is "could not be checked" until then | no: no script of the project, of a local or of a registry dependency ran, also when the workspace allowed the builds (N6 c, `strace`) | N2, N6; D9 |
+| yarn 3 and later | metadata and package archives (kept packed, in the temp cache) | nothing with the six settings; a pinned Yarn version is downloaded by corepack into the user's cache | no — the link step is never reached (`--mode=update-lockfile`); the scripts setting alone would not stop the project's own scripts in a full install (N7) | N3 (4.19.0), N7 (3.8.7); Yarn 2 not covered |
 | yarn 1 | metadata and package archives, unpacked into the temp modules folder | nothing but Node's compile cache | no (`--ignore-scripts`) | N3 (1.22.22) |
 | bun | registry metadata | bun's cache | no (`--ignore-scripts`, lock only) | N4 |
 | pip | metadata, wheels when needed for metadata | pip's cache; nothing in the target environment | no for index packages (`--only-binary=:all:`, V1 b d e); a local path, archive or URL **would** run and is refused before pip starts | V1, Y1; the argument reader is core E; settings from configuration **to verify Y4** |
@@ -1215,7 +1451,7 @@ unless marked.
 | gem | spec metadata | RubyGems' spec cache | no | V7a (3.0.3.1), V7b (3.5.22) |
 | cargo | index entries; one `.crate` per crate, listed, never unpacked | index cache in cargo home | no | run 2026-11-29 |
 | go | `go.mod` files and source archives into the temp module cache | nothing | no — Go has no install hooks, nothing is built | run 2026-11-29 (mode A); V6 (mode B) |
-| Composer | package metadata | `$HOME/.subversion/` when `svn` is installed (svn's own first-run files) | no — scripts and plugins off, empty home | Docker probes 1, 3; V8 |
+| Composer | package metadata | nothing: `svn` is hidden from Composer when `~/.subversion` does not exist yet (C1; 5.7) | no — scripts and plugins off, empty home | Docker probes 1, 3; V8 |
 
 Project code is not executed either: lifecycle scripts of the root project are off for
 every manager, and a project file that hooks into resolution stops the run (4.1).
@@ -1286,9 +1522,12 @@ seats.
   scanner as the manager produced it: the gem readings (5.4), the Go module list of mode B
   (5.6), the three states of the published cargo lockfile (5.5).
 - **D — project detection and copy** (4.1), one implementation: the answer to "is there a
-  project and where is its top", the per-manager list of files that are the project, the
-  stops (a file above the project, a project hook file, the two content stops), and the
-  baseline taken before any manager runs.
+  project", the per-manager list of files that are copied from every folder, the eleven
+  stops, the record taken before any manager runs, and the **settle step** that names
+  the lockfile the manager wrote and its baseline. The core's promise after the T11
+  review: hiveguard never decides on its own which lockfile is the result — a lockfile
+  is scanned only if the manager changed it, in a folder where this folder's project can
+  keep it.
 - **E — the two decisions that keep package code from running during the check itself**
   (new in the fourth version):
   1. *which Yarn is running* (5.1): the reading of `yarn --version` and the choice of
@@ -1369,6 +1608,10 @@ Documents: `docs/audit/2026-12-01-add-tree-probes-P1.md` (V1–V7a, host),
 | Y3 | confirmed | — |
 | U1 | confirmed, except: **contradicted** for a project with `dynamic` metadata (the build backend ran); different in detail for a spec naming an existing dependency | content stop before uv starts; the replaced requirement counts as changed (4.1, 5.3) |
 | U2 | different in detail | the count is a floor; the editable root and members are listed (3, 5.3) |
+| N6 (P7) | different in detail: **contradicted** for the line with `--store-dir` alone (cache and state file in the home folder); confirmed with the two `XDG_*` variables; no script ran; lockfile identical to a real add; the workspace install is version dependent | two variables in the pnpm line; Linux only → T3 repeats the listing on a Mac, workspace path closed until then (5.1, 6) |
+| G2 (P7) | confirmed: an installed, un-named dependency is listed at its installed version; default gems too | new where line; findings on installed gems count (5.4, 11) |
+| C1 (P7) | confirmed: `$HOME/.subversion` is created when `svn` is on `PATH` | `svn` hidden from Composer when the folder does not exist; follow-up C2 (5.7, 9.4) |
+| N7 (P7) | Yarn 3.8.7 confirmed; Yarn 2.4.3 **contradicted** (no `yarn add --mode`); alias count confirmed; side finding: the scripts setting does not stop the project's own scripts in a full install | Yarn 3 covered, Yarn 2 its own stop; "the link step must never be reached" (5.1, 8 E) |
 
 ### 9.3 Still to verify by probe (wave 0b)
 
@@ -1382,10 +1625,28 @@ the bumblebee guard (6.1).
 | **Y4** | `pip config list` shows settings from configuration files and `PIP_*` variables under the key names of 5.2; a constraint or requirement file set there reaches `pip install --dry-run`; the dry run honours `PIP_ONLY_BINARY` / the switch together with them | **T5** | read the variables and the files hiveguard can name itself; a setting that cannot be seen → every pip run NOT CHECKED when a pip configuration file exists |
 | **U3** | `uv add --no-sync --no-build` for a project with fully static metadata and a marker build backend in `[build-system]`: no backend is started; the same for a workspace member; a member with `dynamic`; whether `--no-build-package`, `--no-editable` or `tool.uv.package = false` changes any of it | **T13, project form** (the tool form does not wait) | a backend starts for static projects → the project form is NOT CHECKED for every project with a `[build-system]` table, or the form is dropped — back to the maintainer |
 | **G1** | `go mod edit -json` in a project prints the module path (`.Module.Path`), writes nothing, and works with `GOFLAGS=-mod=mod` and inside a workspace | **T7** | read the `module` line of `go.mod` with a text match (first `module` directive) |
-| **N6** | pnpm (Docker): what makes pnpm treat a folder as a workspace (the file alone, or its `packages:` key); with `--store-dir $TMP/pnpm/store` nothing is written outside `$TMP` and the copy; a registry dependency with an install script does not run it in a workspace add; the lockfile equals the one from the real `pnpm add`; whether `pnpm add --resolution-only` or another form resolves without installing | **T3, pnpm workspace part** (npm and pnpm outside a workspace do not wait) | a write outside `$TMP` or a script that runs → every pnpm workspace NOT CHECKED (option 2 of 5.1) |
-| **G2** | gem (Docker): a dependency that is installed and not named — at the version the install would pick, and at an older satisfying version — is or is not on the `--explain` list; what `gem install` then does | nothing; sharpens the README paragraph of **T10** | — |
-| **C1** | Composer on a Mac with `svn` installed: is `$HOME/.subversion` created by `composer require --no-install` | nothing; README wording | — |
-| **N7** | Yarn 2 and 3 with the six settings: writes and scripts as for 4; a `yarn.lock` of the newer format with an alias entry: the count rule against the scanner | nothing (Yarn 2 and 3 stay NOT CHECKED until it is run) | — |
+| **N6** — run, see 9.2 | pnpm (Docker): what makes pnpm treat a folder as a workspace (the file alone, or its `packages:` key); with `--store-dir $TMP/pnpm/store` nothing is written outside `$TMP` and the copy; a registry dependency with an install script does not run it in a workspace add; the lockfile equals the one from the real `pnpm add`; whether `pnpm add --resolution-only` or another form resolves without installing | **T3, pnpm workspace part** (npm and pnpm outside a workspace do not wait) | a write outside `$TMP` or a script that runs → every pnpm workspace NOT CHECKED (option 2 of 5.1) |
+| **G2** — run, see 9.2 | gem (Docker): a dependency that is installed and not named — at the version the install would pick, and at an older satisfying version — is or is not on the `--explain` list; what `gem install` then does | nothing; sharpens the README paragraph of **T10** | — |
+| **C1** — run in Docker, see 9.2; the Mac half is C2 (9.4) | Composer on a Mac with `svn` installed: is `$HOME/.subversion` created by `composer require --no-install` | nothing; README wording | — |
+| **N7** — run, see 9.2 | Yarn 2 and 3 with the six settings: writes and scripts as for 4; a `yarn.lock` of the newer format with an alias entry: the count rule against the scanner | nothing (Yarn 2 and 3 stay NOT CHECKED until it is run) | — |
+
+### 9.4 Still to verify by probe (wave 0c — plan task P8, from the T11 review)
+
+Everything in 4.1 that rests on memory. **None of these blocks the T11 fix**: for each
+one the rule built now is a stop, or the settle step decides from what the manager did.
+A probe can only lift a stop or turn a layout from "stops" into "supported". Docker, as
+in wave 0; the bumblebee guard is never bypassed.
+
+| Id | Claim to settle | The rule until then | A probe result lifts / changes |
+|---|---|---|---|
+| **R1** | npm: (a) `npm install --package-lock-only` in `repo/frontend` (own manifest and lockfile) below `repo/package.json` without `workspaces`, and with `workspaces` that do not list it: writes `frontend/package-lock.json` only; (b) the same without a lockfile in `frontend`; (c) a `node_modules` folder without manifest between the current folder and the package folder; (d) `.npmrc` in a folder above the project root is not read; `.npmrc` in a member folder is / is not read; (e) with no npm lockfile and a `yarn.lock` present, npm reads it; (f) `package-lock=false` in `.npmrc` together with `--package-lock-only` | settle step; stop 7; stop 2; `yarn.lock` copied | (c) lifts stop 7; (d) lifts stop 2 for npm; (e) decides whether `yarn.lock` stays in npm's copy list; the README sentence "nested projects are supported" for npm (**T10**) |
+| **R2** | pnpm: (a) `pnpm add --lockfile-only` in a folder below a `pnpm-workspace.yaml` whose `packages:` does not match it — with and without an own `pnpm-lock.yaml`; (b) `pnpmfile:` in `pnpm-workspace.yaml`, `pnpmfile=` / `global-pnpmfile=` in `.npmrc`, user config and environment: runs at install, is / is not switched off by `--ignore-pnpmfile`; where `pnpm config list` shows it; (c) `.npmrc` above the workspace root | settle step; stop 6 and the 5.1 stop; stop 2 | (b) may lift the `pnpmfile` stops if the switch covers them; (c) lifts stop 2 for pnpm; README (**T10**) |
+| **R3** | Yarn 1 and Yarn 4: (a) `yarn add` in a nested folder with its own manifest below a manifest whose `workspaces` do not match it — with and without its own `yarn.lock` (Yarn 4 is expected to refuse without one); (b) Yarn 1: `.yarnrc` and `.npmrc` in folders above the project; Yarn 4: `.yarnrc.yml` above (expected: merged — confirms H2), in a member folder (read or not when the command runs there); (c) `plugins:` in a member-folder `.yarnrc.yml` | settle step; stop 2; stop 6 | (b) lifts stop 2 for Yarn 1 if not read; README (**T10**) |
+| **R4** | bun: nested non-member as R1 (a), (b); `bunfig.toml` and `.npmrc` above the project root and in a member folder | settle step; stop 2 | lifts stop 2 for bun; README (**T10**) |
+| **R5** | uv: (a) `uv add --no-sync --no-build` from a sub-folder without `pyproject.toml`; (b) in a project below a `pyproject.toml` with no `[tool.uv.workspace]`, one that lists it, one that excludes it: which `uv.lock` is written; (c) `uv.toml` and `[tool.uv]` above the project root: read or not; `.python-version` above; (d) a workspace member or path source whose `pyproject.toml` has no `[project]` table (`setup.py` only): does uv start a build with `--no-build`; (e) which escapes uv's TOML reader accepts in a key (`\u`, `\U`, `\x`) | settle step; stop 2; stop 9 | (c) lifts stop 2 for uv; (d) lifts the "no `[project]` table" stop if nothing is built; (e) may drop `\x`; README (**T10**) |
+| **R6** | all six: a workspace member folder that is a symbolic link, and a manifest that is a link: followed by the manager or not | stop 5 | if followed, a later amendment may copy through links inside the copy area; if not, the stop text stays |
+| **C2** | Composer: with an `svn` first in `PATH` that exits 127, `composer require --no-install …` resolves as in the image without Subversion (exit 0, same lockfile); with an existing `~/.subversion`, no file in it changes; both again on a Mac with Subversion from Homebrew (through the guard, as P4) | 5.7: hide `svn` when the folder is absent; the folder appearing → NOT CHECKED | if Composer fails with the hidden `svn`: replace the hiding by a stop before Composer (`svn is installed and has not been set up here; Composer would start it and it would create ~/.subversion`) — one branch in T8 |
+| **R7** | all six: adding a package that is already present at a matching version (and moving one to dev dependencies): is any lockfile byte-changed; what `package-lock=false` (npm), `lockfile=false` (pnpm) and their kin do to the lockfile-only run | settle: "did not change a lockfile" → NOT CHECKED | may turn the unchanged case into "nothing to check" (2.6) where a setting that disables the lockfile is ruled out |
 
 The answers to open questions 8 and 9 (section 14) are also inputs: T5 is written for
 the recommendation of question 8, the pnpm part of T3 for the recommendation of
@@ -1396,24 +1657,32 @@ question 9.
 - pip checks what the install would add or upgrade. A package that is already
   installed — including one the new package will use — is not looked up, in a virtual
   environment as well. The output says "already installed packages were not checked"
-  (decision D2). gem checks the list RubyGems prints for the install, which names the
-  requested gems even when installed; whether it names installed dependencies is not
-  established (probe G2), and the output claims only the list. The follow-up is
-  section 12.
+  (decision D2). gem checks the list RubyGems prints for the install, which names every
+  gem the install would use — also installed ones, at the installed version, and Ruby's
+  default gems (G2); gems on the machine that this install does not use are not looked
+  up. The follow-up is section 12.
 - A project without a lockfile has no "before": every package of the resolved tree
   counts, also those the project already depended on. The output says so. In that case
   the project's own workspace members (and a uv project installed in editable form) are
   in the scanner's list too; one whose name and version equal a published vulnerable
   package would show a finding that is not real.
 - Not resolvable in a copy, each a NOT CHECKED stop with its reason: a project with a
-  resolution hook file (`.pnpmfile.cjs`) or Yarn plugins; a manifest above the project
-  top; a binary `bun.lockb` without `bun.lock`; more than 2000 manifests; a uv project
-  that declares `dynamic` metadata; a Composer project with a local `path` or `artifact`
-  repository; whatever a manager needs that is not in the list of 4.1 (patch files,
+  resolution hook file (`.pnpmfile.cjs`, or one named by a `pnpmfile` setting) or Yarn
+  plugins; a manifest, lockfile, workspace or settings file of the manager above the
+  repository (or, without a repository, above the project's top folder) or above
+  hiveguard's temp folder; a manifest, lockfile, workspace file or member folder that is
+  a symbolic link; a binary `bun.lockb` without `bun.lock`; more than 2000 manifests; a
+  uv project that declares `dynamic` metadata, writes escaped characters in
+  `pyproject.toml`, or has a member without a `[project]` table; a Composer project
+  with a local `path` or `artifact` repository; an add after which the manager changed
+  no lockfile (everything named is already there), more than one, or one in a folder
+  that is not this project's; whatever a manager needs that is not in the list of 4.1 (patch files,
   local packages outside the project) — the manager fails and its message is shown.
 - Two managers cannot resolve without unpacking packages, and the check lets them, in a
-  temp folder, with scripts off: Yarn 1 always; pnpm inside a workspace (open
-  question 9). Yarn 2 and 3 are not covered at all until probed.
+  temp folder, with scripts off: Yarn 1 always; pnpm inside a workspace on the versions
+  that install there (11.23; D9) — and that pnpm path is "could not be checked" on a
+  Mac until T3 has shown that nothing is written outside the temp folder. Yarn 2 is
+  not covered: its `yarn add` cannot resolve without installing.
 - pip: only requirements by name are covered. A local folder, an archive, a URL, an
   editable install, and a requirement file that contains one of them are "could not be
   checked" (open question 8); so is a pip configuration that adds such things by itself.
@@ -1472,6 +1741,34 @@ Decided in this design without a question — say if you disagree:
 - for pip, "the current project" is the Python environment the install writes to; files
   in the current folder that pip itself does not read are not consulted (5.2).
 
+Decided on 2026-12-01 from the review of T11, without a question (4.1) — say if you
+disagree:
+
+- **A project nested in someone else's repository is supported, not refused**
+  (`backend/` and `frontend/` each with their own manifest and lockfile, no workspace):
+  the manager decides in the copy which project the package goes into, and hiveguard
+  scans the lockfile it wrote. hiveguard does not work out workspace membership itself.
+- **An add that changes no lockfile is "could not be checked"**, with the hint that
+  there is nothing to add. This narrows "a named package always counts" (above): it
+  holds whenever the add changes the lockfile. Cost: re-adding a package the project
+  already has at a matching version (or `yarn add -D` to move one) stops with exit 3
+  instead of re-checking it; `hiveguard scan` covers that case. Chosen because an
+  unchanged lockfile is exactly what a wrongly identified project looks like, and
+  because a manager set up to write no lockfile would otherwise pass every add. Probe
+  R7 may turn the provably harmless part of this into "nothing to check" (2.6).
+- **Settings files below the top are copied where they lie** (not stopped): a member's
+  `.npmrc` or `.yarnrc.yml` is ordinary; they may hold a token and stay in the private
+  temp folder like the root's.
+- **Settings files above the repository stop the run** for every manager, although the
+  upward lookup is observed for Yarn 2+ only; R1–R5 can lift it per manager. User-level
+  files in the home folder are not affected. Cost until then: a `.npmrc` in `~/work`
+  above `~/work/app/.git` means "could not be checked" for npm, pnpm and bun too.
+- **A symbolic link where a manifest, lockfile, settings file or member folder is
+  expected stops the run** (R6 may lift it for member folders).
+- **uv: a `pyproject.toml` without a `[project]` table stops the run**, except a
+  workspace root and a tool-settings file above the project (R5 may lift it).
+- **Composer in the home folder itself** is a project when `composer.json` is there.
+
 Added by the fourth version, from the probes — each changes something the user can see;
 say if you disagree:
 
@@ -1490,8 +1787,21 @@ say if you disagree:
   Composer's advisory ids instead of hiveguard's severity table.
 - **A project that computes its own metadata** (uv, `dynamic`) and **a Composer project
   with a local repository** are "could not be checked" before the manager starts.
-- **Yarn 2 and 3** are "could not be checked" until a probe has run them; **`-W`** is
+- **Yarn 2** is "could not be checked" (no way to resolve without installing — N7);
+  **Yarn 3** is covered like Yarn 4 (N7: one version, one fixture); **`-W`** is
   accepted for Yarn 1 only.
+- **gem: a finding on a gem that is already installed counts** and stops the add, when
+  the gem being installed would use it (G2: the list names such gems at the installed
+  version). Reason: the new gem will run on it, and gem has no "before" list to split
+  by without hiveguard reading the installed set itself — another transfer of its own
+  (core C). Cost: `add gem` can stop because of a gem installed long ago; the finding
+  names it. Say if these should be shown dimmed instead, as D1 does for projects.
+- **Composer: the check hides `svn` from Composer** when `~/.subversion` does not exist,
+  instead of letting `svn` create it (C1). Cost: in exactly that state a project with
+  Subversion repositories is "could not be checked" with a hint.
+- **pnpm on a Mac inside a workspace** stays "could not be checked" until the listing
+  of T3 shows nothing is written outside the temp folder (D9's own condition; N6
+  measured Linux).
 - **A global Composer setting** outside a short harmless list stops the run, not only
   `repositories`.
 
@@ -1597,6 +1907,9 @@ believed was only a check.
 > check accepts that pnpm downloads the tree into the temporary copy, keeps everything in
 > the temp folder and says so in one line — on condition that probe N6 confirms nothing is
 > left outside it; if N6 fails, the question returns to the maintainer. Kept below as asked.
+> **N6, run 2026-12-01:** the condition holds on Linux once two environment variables are
+> added to the pnpm line (5.1); no script ran. It was not measured on a Mac: the workspace
+> path stays "could not be checked" there until T3 has repeated the listing. No new question.
 
 **Terms**
 
