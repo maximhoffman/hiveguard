@@ -18,7 +18,7 @@ temp module cache.
 | V4 | confirmed | `jq` count = scanner's `--all-packages` count on both trees (66 and 78), no name differs; `--registry` gives the identical lock. |
 | V5 | **different in detail**, one part **contradicted** | (a) clean/findings stderr hold no gate pattern; (b) one bad `-L` → exit 127 and **empty stdout**; (c) composer incl. `packages-dev` listed; (d) a synthetic `go.mod` is read, **but a tree with no findings exits 127** (govulncheck line) unless `--no-call-analysis=go`, and `stdlib` is not in the JSON at all; (e) two `Cargo.lock` → two `results[]`; (f) a lockfile with no dependency alone → exit 128, empty stdout. |
 | V6 | confirmed, with four differences in detail | Mode B command works and writes nothing; but `go env GOWORK` prints `off` when the user's own `GOWORK=off` is set, messages differ from the design's guesses, and a `replace` to a local folder only fails when the target needs it. |
-| V7a | not given by the probe agent — raw log in section V7a | one `Gems to install:` block per named gem; installed gems are listed too; unknown gem exits 2 |
+| V7a | **different in detail** (verdict given by the design amendment P3; raw log in section V7a) | one `Gems to install:` block per named gem; installed gems are listed too; unknown gem exits 2 |
 
 Fixtures kept under `tests/fixtures/add-tree/`: `pip-report-requests.json` (trimmed),
 `go-list-modb.txt`, `composer-guzzle-6.5.0-dev.lock.json` (guzzle moved to `packages-dev`),
@@ -284,6 +284,14 @@ an empty temp folder). No verdict was written by the probe agent: **verdict to b
 the design amendment (P3)** together with V7b (Docker, RubyGems 3.5.22), which observed the
 same shape: one `Gems to install:` header per named gem, repeated lines across blocks, an
 already installed gem still listed, an unknown gem exits 2.
+
+**Verdict (given by P3, 2026-12-01): different in detail.** The claim "the `--explain`
+list can be transferred into a lockfile" holds; the details differ from the design's
+third version: one header per named gem (not one per run), lines repeated across
+blocks, a named gem that is already installed is still listed (so there is no empty
+list for a named gem), an unknown gem exits 2 with an `ERROR:` line. Consequences are
+in the design, section 5.4. Not established by this probe or by V7b: whether an
+installed gem that is *not* named is listed — follow-up probe G2.
 
 ```
 [a_two] start 21:03:13: gem install --explain rack sinatra
