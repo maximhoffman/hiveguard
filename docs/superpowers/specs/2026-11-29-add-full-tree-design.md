@@ -982,9 +982,10 @@ new package will use. A regular scan of what is installed on the machine would c
 both. It is separate work after this build; until then the `add` output and the README
 name the limit.
 
-## 13. Open question for the maintainer
+## 13. Question 7 — answered 2026-12-01: YES (decision D7)
 
-One new question; the plan is written for the recommendation.
+The maintainer accepted the recommendation: `hiveguard add uv add <package>` is built in
+this build (plan T13, project form; probes U1, U2). The question is kept below as asked.
 
 7. **Adding a dependency to a uv project.** Today `hiveguard add uv <package>` always
    means "install a command-line tool" (`uv tool install`): the tool gets its own
