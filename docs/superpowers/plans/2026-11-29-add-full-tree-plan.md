@@ -8,6 +8,8 @@ D§14).
 Every task below is written to be handed to an agent that has not seen the design
 session: read the cited design sections first, they are the specification.
 **Amended 2026-12-01 (evening) after the Fable review of T11** — 0.0.
+**Amended 2026-12-02 after probe round P8** — 0.0, second table; new section "T11 —
+delta after P8" in §4.
 
 ## 0. Answer first
 
@@ -24,6 +26,19 @@ rule itself, not only in the code (D§0.0). D§4.1 is rewritten. In this plan:
 | — | contract changes for T1, T2, T3, T12, T13, T8, T10: the paragraph "Contract changes from the T11 review" at the end of §2.5, and one line at the head of each task |
 | P7 results (N6, G2, C1, N7) | folded in — D§0.0 second table; the lines "After probe P7" at the head of T3, T12, T4, T8, T10 below; §10 |
 | wave 0b: P6, P7 | plus **wave 0c: P8** (sonnet, Docker), probes R1–R7 and C2 of D§9.4. **P8 blocks no build task** — every rule it concerns is built as a stop or decided by the settle step; a result can only lift a stop (§10) |
+
+**After probe round P8 (2026-12-02; D§0.0 third table, D§4.1, D§11).** R1–R7 are run;
+C2 is not.
+
+| Was | Now |
+|---|---|
+| P8 "can only lift a stop" | it lifted some (stop 2 for npm, pnpm, bun; part of stop 1 for the same three; uv "no `[project]` table"), kept others with evidence (5, 6, 7, uv `dynamic` and escapes), and changed two rules: settings above the project are **copied above the copy** for Yarn and uv, and an add that changes nothing is **checked against the lockfile the project has** |
+| T11: the fix brief is the whole task | the fix brief stands as written and is being executed; what P8 changes comes **afterwards** as its own small task, **"T11 — delta after P8"** (§4), opus, with a Fable look at the changed functions (critical core D). T3, T12, T13 project form and T8 wait for the delta, not only for the fix brief |
+| `PROJ_COPY` is always `$TMP/<manager>/proj` | it may lie deeper (`$TMP/<manager>/up/…/proj`); resolvers use the variable only (§2.5) |
+| settle: five reasons | six reasons and one new good outcome, `PROJ_NOCHANGE=1` (§2.5) |
+| C2 inside P8, "blocks nothing" | **C2 is T8's first step**, in Docker; T8 builds the fail-closed stop first and the hiding of `svn` only on a recorded C2 (T8 head) |
+| T13 project form waits for probe U3 | U3 is run (P6): it does not wait any more |
+| contract lines "After the T11 review" at T3, T12, T13, T8, T10 | plus a line "After probe P8" at each; the table "Contract changes after P8" at the end of §2.5 |
 
 ### 0.1 What changed since the third version (wave 0 results)
 
@@ -85,7 +100,8 @@ yet — after wave 3 that is still yarn and bun. Nothing is merged before the fi
 | 0b | P7 | Docker follow-up probes N6 (pnpm workspace), G2 (gem, installed dependency), C1, N7 (optional) | sonnet | `…-probes-P7.md`, fixtures | read by the orchestrator; **N6 blocks the pnpm workspace part of T3** |
 | 1 | T1 | the gate, bounded run, retry, test helpers | opus | `bin/add-gate.sh`, `tests/add-helpers.sh`, `tests/add-gate.test.sh` | **fable** (core A) |
 | 1 | T11 | project detection and copy — **reopened: fix brief** (§4) | opus | `bin/add-project.sh`, `tests/add-project.test.sh` | **fable** (core D), whole file again |
-| 0c | P8 | Docker probes R1–R7 and C2 (Composer with `svn` hidden): nested projects, settings files above and below, pnpm hook file by path, symbolic links, uv without a `[project]` table, an add that changes nothing | sonnet | `docs/audit/2026-12-01-add-tree-probes-P8.md`, fixtures | read by the orchestrator; **blocks nothing** — lifts stops (§10) |
+| 1 | T11 delta | **"T11 — delta after P8"** (§4): what probe round P8 changes, after the fix brief is committed | opus | the same two files | **fable** (core D), the changed functions |
+| 0c | P8 | Docker probes R1–R7 and C2 (Composer with `svn` hidden): nested projects, settings files above and below, pnpm hook file by path, symbolic links, uv without a `[project]` table, an add that changes nothing | sonnet | `docs/audit/2026-12-01-add-tree-probes-P8.md`, fixtures | **R1–R7 done 2026-12-01 and folded in (0.0); C2 not run — moved to T8 as its first step** |
 | 2 | T2 | flow, outcome decision, flags, exit codes, install step | opus | `bin/safe-add`, `tests/add-flow.test.sh` | **fable** (core B) |
 | 3 | T3 | node resolver: shared part, npm, pnpm | opus | `bin/add-resolve-node.sh`, `tests/add-node.test.sh` | opus |
 | 3 | T4 | gem resolver | sonnet | `bin/add-resolve-gem.sh`, `tests/add-gem.test.sh` | fable, readings only (core C) |
@@ -116,12 +132,13 @@ file. Wave 0b is sonnet: running commands and recording output.
 | Task | Waits for |
 |---|---|
 | T5 | the answer to Q8 (D§14) and probe Y4 |
-| T13, project form | probe U3 (the tool form starts with wave 3) |
+| T13, project form | nothing from the probes any more (U3 is run, P6); the T11 delta, as below |
 | T7 | probe G1 |
 | T3, pnpm inside a workspace | Q9 is answered (D9) and N6 is run. What remains is **T3's own macOS listing** (T3 head): until it is recorded empty, a `node_modules` in the pnpm copy is "could not be checked". npm, and pnpm outside a workspace, do not wait |
 | T10, the gem paragraph | nothing any more (G2 is run; the where line of D§5.4 is final) |
-| T2, T3, T12, T13 project form, T8 | the T11 fix brief committed and its Fable review passed (they use `hg_project_settle`) |
-| T10, the sentence on nested projects and on settings files above the repository | P8 (wording only: "supported" is written per manager only where R1–R5 showed it) |
+| T2 | the T11 fix brief committed and its Fable review passed |
+| T3, T12, T13 project form, T8 | the T11 fix brief **and the T11 delta after P8** committed and reviewed (they use `hg_project_settle`, `PROJ_COPY` and `PROJ_NOCHANGE`). T8 additionally starts with probe C2 |
+| T10, the sentence on nested projects and on settings files above the repository | nothing any more (P8 is run; the wording is in the T10 head) |
 
 File serialization: every file has one owner per wave. The only file with two owners is
 `bin/add-resolve-node.sh` — T3 in wave 3, T12 in wave 3b, never at the same time.
@@ -285,12 +302,16 @@ puts the chosen Python in front).
 
 ### 2.5 Project helper in `bin/add-project.sh` (T11), used by node, uv, Composer
 
-Amended after the T11 review (D§4.1). Four functions; every failure is return 1 with
-`UNCHECKED_REASON` (and `UNCHECKED_HINT` where D§4.1 gives one).
+Amended after the T11 review (D§4.1), and after probe P8 — the P8 changes are marked
+"(P8)" and are built by the task "T11 — delta after P8", not by the fix brief. Four
+functions; every failure is return 1 with `UNCHECKED_REASON` (and `UNCHECKED_HINT`
+where D§4.1 gives one).
 
 - `hg_project_prepare <manager>` — from `HG_CWD`: the walk, the stops 1–11 of D§4.1,
   the copy, the record. Returns 0 with `PROJ_MODE` = `project` or `none`. For `project`
-  it sets `PROJ_TOP` (the real copy top), `PROJ_COPY` (`$TMP/<manager>/proj`),
+  it sets `PROJ_TOP` (the real copy top), `PROJ_COPY` (`$TMP/<manager>/proj`; (P8)
+  for yarn and uv `$TMP/<manager>/up/…/proj` when settings files of folders above the
+  top were copied — D§4.1 stop 2; nobody but the helper builds this path),
   `PROJ_COPY_CWD` (the folder of the copy that corresponds to `HG_CWD`), `PROJ_PKG`
   (the package folder, relative to the top, `.` for the top) and `PROJ_CANDS` (the
   candidate folders, relative, one per line). It does **not** set `PROJ_ROOT`,
@@ -308,7 +329,10 @@ Amended after the T11 review (D§4.1). Four functions; every failure is return 1
   the name `package-lock.json` as before), `PROJ_ROOT` (project mode: the real folder
   that corresponds to the lockfile's folder — the path of the where line),
   `PROJ_BASE` (`$TMP/<manager>/before/<name>` or empty), `PROJ_BASE_SUM`, and
-  `PROJ_SETTLED=1`. Returns 1 with one of the five reasons of the table.
+  `PROJ_SETTLED=1`. (P8) `PROJ_NOCHANGE` is `1` when the add changed nothing and the
+  lockfile the project has is handed over as it is (then `PROJ_NEW_LOCK` is that
+  unchanged file in the copy and `PROJ_BASE` its pre-run copy), otherwise empty.
+  Returns 1 with one of the six reasons of the table.
 - `hg_project_verify` — after resolution, **called by `safe-add` itself after every
   successful `hg_resolve_*` of a resolver that set `PROJ_MODE`** (`project` or `none`),
   so that no resolver can forget it. Returns 1 with `internal: the resolver did not
@@ -330,6 +354,18 @@ Amended after the T11 review (D§4.1). Four functions; every failure is return 1
 | T13 (uv) | the project form outside a project stays stopped before uv runs (D§5.3); it never calls `hg_project_empty` |
 | T8 (Composer) | `$HOME` as the current folder is a project when `composer.json` is there; the settle applies in both modes (current folder = only candidate) |
 | T10 (documents) | README: the new stops of D§10; "an add that changes nothing is not checked — use `hiveguard scan`"; nested projects described as supported only for the managers P8 has shown |
+
+**Contract changes after P8 — what the other tasks must honour** (in addition):
+
+| Task | Change |
+|---|---|
+| T1 (gate), T2 (flow) | none. A baseline that is byte-identical to the lockfile is an ordinary input: nothing is new, the required names count |
+| T3, T12, T13 project form, T8 | (1) never build `$TMP/<manager>/proj` — the copy's place is `PROJ_COPY`, the working folder `PROJ_COPY_CWD`; every temp path of the resolver's own (cache, store, modules folder) stays directly under `$TMP/<manager>/`, never inside or beside the copy's parents; (2) after a settle with `PROJ_NOCHANGE=1` go on exactly as after any settle — same lockfile variables, same minimum count, **the named packages as required names** — and add to `TREE_NOTES` the line `this add changes nothing: <names> already in <PROJ_LOCK_NAME>; checked as the lockfile has it`; never return 3 (`NOTHING_TEXT`) from a project-copy resolver; (3) the two new reasons (stop 12; "changed <manifest> and wrote no lockfile") arrive through the helper and are passed on unchanged; (4) stub managers in tests: one test per resolver in which the stub exits 0 and touches nothing, in a single project with a lockfile that holds the named package → the usual outcome line plus the note; and one in which the stub changes only the manifest → exit 3 with the new reason |
+| T3 (pnpm) | the user-level hook-file stop reads the routes of D§5.1 as rewritten (environment names, pnpm's `config.yaml`, `~/.npmrc`) itself; the `pnpm config list` call for this purpose is dropped |
+| T12 (yarn) | the generation call and the add run in `PROJ_COPY_CWD` of a copy that may have settings files above it; nothing else changes. A Yarn 4 refusal (`doesn't seem to be part of the project`, `already listed as a regular dependency`) is the ordinary "could not resolve" reason with Yarn's sentence |
+| T13 (uv) | `--no-build` is in every resolution argv the project form can produce (D§5.3: it replaces the lifted "no `[project]` table" stop) |
+| T8 (Composer) | probe C2 first; the fail-closed `svn` stop of D§5.7 until it is recorded |
+| T10 (documents) | the sentences in the T10 head |
 
 The manifest limit is `HIVEGUARD_ADD_MAX_MANIFESTS` (default 2000; tests lower it).
 
@@ -442,7 +478,14 @@ to a short Fable amendment before the task it blocks starts.
 | C1 | optional. A `composer` image where `svn` is removed, and one where it is present: is `$HOME/.subversion` created by the D§5.7 command | yes / no per image | nothing |
 | N7 | optional. `node:22`, fixtures pinned to `yarn@2.4.3` and `yarn@3.8.7`: the six-setting line of D§5.1 — the five things of wave 0, and a listing of `$HOME` before and after. A Yarn 4 project with an alias dependency (`"x": "npm:left-pad@1.3.0"`): the `yarn.lock` entry and the D§5.1 count against the scanner | per generation: writes, markers; the alias count | nothing — until it has run Yarn 2 and 3 stay "could not be checked" |
 
-### Wave 0c — P8: probes from the T11 review (sonnet; Docker; blocks nothing)
+### Wave 0c — P8: probes from the T11 review (sonnet; Docker) — R1–R7 done 2026-12-01, C2 not run
+
+**Status.** R1–R7 are recorded in the file named below; the verdicts are in D§9.2 and
+folded into D§4.1 (D§0.0, third table) and into "T11 — delta after P8" (§4). **C2 was
+not run. It leaves this wave and becomes the first step of T8** (T8 head; D§5.7, D§9.4):
+T8 runs the C2 row below in Docker and records it before it builds the hiding of
+`svn`. The text below is kept as the record of what was asked.
+
 
 `docs/audit/2026-12-01-add-tree-probes-P8.md`. Same form and rules as wave 0b (exact
 command, exit code, output, a verdict line per claim of D§9.4, fixtures worth keeping,
@@ -719,6 +762,130 @@ single-project and the plain workspace layout (tests 1–3 must stay green witho
 accepts, get past stop 9? Re-run the mutations of the first review (the list in D of
 this brief) and say which still survive.
 
+### T11 — delta after P8 (opus; critical core D)
+
+**What this is.** A second, small task on `bin/add-project.sh` and
+`tests/add-project.test.sh`, started **after** the fix brief above is committed and its
+review has passed. It contains only what probe round P8 changes relative to the fix
+brief as written; where the two disagree, this section wins. Rules as for the fix
+brief (change only those two files; bash 3.2; `set -u` safe; no manager is ever
+started by this file).
+
+**Read first:** D§0.0 third table; D§4.1 — stops 1, 2, 4, 9, 12, "Also recorded before
+the manager runs", the settle table and "An add that changes nothing"; this plan §2.5.
+The evidence is `docs/audit/2026-12-01-add-tree-probes-P8.md` (ids in brackets).
+
+#### What changes
+
+1. **Stop 2 lifted for npm, pnpm, bun** [R1 e, R2 c, R4]. Their settings names leave the
+   "above the copy top" test and the "above the temp folder" test (stop 4). `.npmrc`,
+   `bunfig.toml` in a folder above the top: no stop, not copied.
+2. **uv `.python-version` above the top** [R5 c]: no stop at all (the "none between the
+   current folder and the top" rule of step 6 goes).
+3. **Stop 3 (no project) keeps every settings name** — `_HGP_SET` without
+   `.python-version` — for all managers, as built. It must not shrink with item 1: give
+   the no-project scan its own name list instead of `_HGP_ABOVESET`.
+4. **Stop 1, one case passed over, for npm, pnpm and bun only** [R1 a b, R2 a, R4 a], in
+   the scan above the top and the scan above the temp folder, **not** in the
+   no-project scan: a `package.json` that does not contain the text `"workspaces"`
+   (pnpm: and whose folder has no `pnpm-workspace.yaml` — that file is a stop by
+   itself) is skipped, and so is a watched lockfile in the same folder as such a
+   manifest. A lockfile with no manifest beside it, a manifest with `"workspaces"`, a
+   symbolic link named like the manifest (cannot be read as "declares none") → stop as
+   built. yarn, uv: unchanged.
+5. **Yarn and uv: settings above the top are copied above the copy** [R3 b, R5 c]
+   instead of stopping. Names: yarn `.npmrc .yarnrc .yarnrc.yml`, uv `uv.toml` (this is
+   what `_HGP_ABOVESET` now means; empty for the other managers). For every folder
+   above `PROJ_TOP` up to `/`, each such file — skipping the user-level names when the
+   folder is exactly `$HOME`, as built — is copied to the matching folder above the
+   copy. If the highest file lies *k* folders above the top: `PROJ_COPY` =
+   `$TMP/<manager>/up/` + (*k* − 1) × `u/` + `proj`; the file from *j* folders above
+   lies *j* folders above `proj`. No such file → `$TMP/<manager>/proj` as built. Per
+   file, the rules of a file inside the area: a symbolic link → `the project could not
+   be copied: <absolute path> is a symbolic link`; not a regular file → `… is not a
+   regular file`; `plugins:` in a `.yarnrc.yml` → the stop 6 reason naming the absolute
+   path; next to a copied `.yarnrc` / `.yarnrc.yml`, `.yarn/releases/*` with the
+   existing link guards; the real file goes into `real.sums`. `$TMP/<manager>/up`
+   existing before prepare → the `internal: … exists before the copy` reason.
+   `hg_project_empty` is not touched (no copying above in no-project mode; stop 3
+   still refuses those files there). Stop 4 for yarn and uv still tests their settings
+   names above the temp folder.
+6. **uv: the "no `[project]` table" test and both its exceptions are removed** [R5 d]
+   (step 10 (iii) of the fix brief). `dynamic` and `\\[uUx]` stay exactly as built
+   [R5 e].
+7. **Stop 12, new** [R7]. bun: any copied `bunfig.toml` with a line whose first
+   non-blank character is not `#` and that matches
+   `(^|[^A-Za-z0-9_])save[[:space:]]*=[[:space:]]*false` → `this project tells bun not
+   to write a lockfile (save = false in <rel>); the check has no tree to read`.
+   Composer: `jq -e '.config.lock == false or .config.lock == "false"'` on the copied
+   `composer.json` → `this project tells Composer not to write a lockfile (config.lock
+   in composer.json); the check has no tree to read`. Both before the record step.
+8. **Record** (step 12): also save the package folder's manifest to
+   `pre/<PROJ_PKG>/<manifest>` (it is in `real.sums` already).
+9. **Settle, the "no lockfile changed" branch** [R7] — replaces the single reason:
+   - manifest test: the copy's package-folder manifest equals its `pre/` copy byte for
+     byte, or after `tr -d '[:space:]'` and removing every `,` that directly precedes
+     `]` or `}` on both sides. Missing `pre/` copy (no-project mode) → "changed".
+   - manifest **changed** → `<manager> changed <manifest> and wrote no lockfile; the
+     check cannot tell what this add would install`, hint `a setting may be telling
+     <manager> not to write a lockfile`.
+   - manifest unchanged, `PROJ_CANDS` is exactly the package folder, and exactly one
+     watched lockfile is recorded in `pre.sums` for that folder: `bun.lockb` → the
+     `bun.lockb` reason; otherwise **return 0** with `PROJ_NEW_LOCK` = that file in the
+     copy, `PROJ_LOCK_NAME`, `PROJ_ROOT`, `PROJ_BASE` / `PROJ_BASE_SUM` from the `pre/`
+     copy exactly as in the changed case (same checksum check, same Composer "no
+     packages → no baseline" rule), `PROJ_NOCHANGE=1`, `PROJ_SETTLED=1`.
+   - manifest unchanged, anything else (more than one candidate; no lockfile in the
+     package folder; two watched lockfiles there) → the reason and hint as built
+     (`… reported success but did not change a lockfile; …`).
+   `PROJ_NOCHANGE` is reset to empty by prepare, empty and at the start of settle.
+10. Nothing else: the walk, the copy area, stops 5, 6, 7, 8, 10, 11, candidates, the
+    other settle rows and `hg_project_verify` stay as the fix brief has them (verify
+    covers the files copied above through `real.sums`).
+
+#### Tests
+
+Existing groups that change:
+
+| # | Change |
+|---|---|
+| 22 | split: (a) a single project **with** a lockfile, settle without touching anything → settle **0**, `PROJ_NOCHANGE=1`, `PROJ_NEW_LOCK` is the copy's lockfile, `PROJ_BASE` under `before/` with the original bytes; (b) a workspace member (root declares the workspace, lockfile at the root) → settle 1, "did not change a lockfile", hint present; (c) a single project **without** a lockfile → the same reason |
+| 25 | `.npmrc` above the top under npm, pnpm, bun; `bunfig.toml` under bun → **no stop**, and the file is **not** in the copy nor above it. The yarn and uv rows move to test 43. The `$HOME` rows stay |
+| 26 | uv `.python-version` above the top, none inside → **no stop**, not copied |
+| 28 | the `.npmrc` half: stops for yarn (and `uv.toml` for uv), does **not** stop for npm, pnpm, bun; a `package.json` without `"workspaces"` above the temp folder: no stop for npm, pnpm, bun, stop for yarn; with `"workspaces"`: stop for all |
+| 30 | every row → **copies, no stop** (the reason text is gone from the file); the `dynamic` and escape rows of test 17 must still stop |
+
+New groups:
+
+| # | Given | Expect |
+|---|---|---|
+| 43 | **Copied above.** yarn: `repo/.git`, `repo/.yarnrc.yml` (a scope line), `repo/app/package.json` + `yarn.lock`; cwd `app`. The same with `.yarnrc` and `.npmrc`; uv with `repo/uv.toml` and `repo/svc/pyproject.toml` | `project`; `PROJ_COPY` ends in `/up/proj`; the file lies in the parent of `PROJ_COPY`, bytes equal; `PROJ_COPY_CWD` = `PROJ_COPY`; nothing else in `up/` |
+| 44 | two levels: `~/work/.yarnrc.yml` and `~/work/co/.yarnrc`, project `~/work/co/app` (its `.git` there) | `PROJ_COPY` ends in `/up/u/proj`; `.yarnrc` one above `proj`, `.yarnrc.yml` two above; `$HOME/.yarnrc.yml` planted too → not copied, no stop |
+| 45 | the file above is a symbolic link; is a folder; `.yarnrc.yml` above with `plugins:`; `.yarnrc.yml` above with `.yarn/releases/yarn-4.cjs` beside it | stop "symbolic link" naming the absolute path / "not a regular file" / the stop 6 reason / the release file is copied beside the copied settings file |
+| 46 | verify after test 43's prepare + simulated lockfile change + settle: then alter the real `repo/.yarnrc.yml` | `internal: … changed during the check` naming it |
+| 47 | whole-tree checksum listing (as test 42) for the test 44 layout | real tree and `$HOME` identical; nothing created outside `$TMP` |
+| 48 | **Stop 1 passed over.** `$HOME/package.json` (no `"workspaces"`) + `$HOME/package-lock.json`, project `~/p/app` with `.git`: npm; pnpm with `pnpm-lock.yaml`; bun with `bun.lock` | `project`, no stop, neither file in the copy |
+| 49 | the same manifest **with** `"workspaces"`; a `package-lock.json` above with no manifest beside it; `pnpm-workspace.yaml` above; the manifest above is a symbolic link; the test 48 layout under yarn; `pyproject.toml` above under uv | each stops with the "above the project" reason |
+| 50 | no-project mode with `package.json` (no `"workspaces"`) above the walk, npm | still stops, "above this folder" (the lift must not reach stop 3) |
+| 51 | **Stop 12.** bun: `[install.lockfile]` / `save = false`; `save=false` in a member-folder `bunfig.toml`; `# save = false`; `saveTextLockfile = false`; `save = true`. Composer: `"config": {"lock": false}`; `"lock": true`; no `config` | stop / stop / no stop / no stop / no stop; stop / no stop / no stop — reasons verbatim |
+| 52 | **Manifest changed, no lockfile.** Single project with lockfile; simulate the manager appending a dependency to the manifest only | settle 1, "changed package.json and wrote no lockfile", hint present, `PROJ_NOCHANGE` empty |
+| 53 | **Manifest rewritten in another layout.** uv: `dependencies = ["idna>=3"]` rewritten as a multi-line array with a trailing comma; Yarn: `package.json` re-indented | settle 0, `PROJ_NOCHANGE=1`. Control: one character changed inside a requirement string → test 52's reason |
+| 54 | no-change with two watched lockfiles in the package folder (`npm-shrinkwrap.json` and `package-lock.json`); with `bun.lockb` alone; Composer project with `composer.lock`, nothing touched; no-project mode, nothing written | "did not change a lockfile" / the `bun.lockb` reason / settle 0 with `PROJ_NOCHANGE=1` / "did not change a lockfile" |
+| 55 | npm: project with `yarn.lock` and no npm lockfile; simulate npm writing `package-lock.json` **and** rewriting the copied `yarn.lock` [R1 f] | settle 0, `PROJ_NEW_LOCK` = `package-lock.json`, no baseline, `PROJ_NOCHANGE` empty (a changed file outside the watch list is not counted) |
+| 56 | H1 layout (test 20), nothing touched | settle 0, `PROJ_NOCHANGE=1`, `PROJ_NEW_LOCK` is **`frontend`'s** lockfile, never the root's (assert the path) |
+
+Mutations the tests must kill (name them in the report): the pass-over of item 4
+applied in no-project mode; applied to yarn; a lockfile without a manifest beside it
+passed over; the manifest test removed from item 9; the "only candidate" condition
+removed; `PROJ_NOCHANGE` left set from an earlier call; the copy-above loop reading
+`$HOME`'s user-level names; the depth off by one (test 44).
+
+**Fable look** (the changed functions only): can an unchanged lockfile reach
+`PROJ_NEW_LOCK` in any layout other than "one candidate, one lockfile in it, manifest
+unchanged"? Is there a manifest change that the white-space comparison calls
+"unchanged"? Can a file copied above end up inside `PROJ_COPY`, or a file of the copy
+area above it? Does any plain layout of tests 1–3 now behave differently?
+
 ## 5. Wave 2 — T2: flow and outcome (opus; critical core B)
 
 Read: D§2 (all), §7, §8; this plan §2; `bin/safe-add`; `bin/hiveguard` (dispatch of
@@ -847,6 +1014,7 @@ addition:
   root.
 
 ### T3 — node: shared part, npm, pnpm (opus). D§4.1, D§5.1; probes V4, N1, N2, N5; Q9.
+**After probe P8 — in addition to everything below; where it disagrees, this holds:** starts when "T11 — delta after P8" is committed. Honour "Contract changes after P8" (§2.5): `PROJ_COPY` only; the `PROJ_NOCHANGE` note line (for npm and pnpm it does not occur with the real managers — R7: both rewrite the lockfile on every add — but the stub tests of the contract are built all the same, the branch is shared with T12). **pnpm user-level hook stop, rewritten (D§5.1, R2 b):** before the add, hiveguard itself tests (a) the environment for a name that, lower-cased, is `pnpm_config_pnpmfile`, `pnpm_config_global_pnpmfile`, `npm_config_pnpmfile` or `npm_config_global_pnpmfile`; (b) `${XDG_CONFIG_HOME:-$HOME/.config}/pnpm/config.yaml` and `$HOME/Library/Preferences/pnpm/config.yaml` and (c) `$HOME/.npmrc` for the word `pnpmfile` on a non-comment line → the D§5.1 reason naming the variable or file. The `pnpm config list` call for this purpose and its stub tests are dropped; tests instead: each of the four variable names (one in upper case), each of the three files, a comment line (no stop), `PNPM_PNPMFILE` (no stop). The project-side stops stay in T11. `--ignore-pnpmfile` stays in the pnpm line. npm: a copied `yarn.lock` may be rewritten by npm in the copy (R1 f) — never read it, never treat it as a result; one stub test in which the npm stub also rewrites `yarn.lock`.
 **After probe P7 (N6) — replaces "waits for Q9 and N6" below:** (1) every pnpm call (the version call, `pnpm config list`, the add) gets `XDG_CACHE_HOME=$TMP/pnpm/xdg/cache` and `XDG_STATE_HOME=$TMP/pnpm/xdg/state` next to `--store-dir`; tests assert both in the stub's recorded environment. (2) The workspace branch is **built** (a `node_modules` in the copy → the note line of D§5.1) **behind one switch that ships closed**: until the macOS listing below is recorded empty in `docs/audit/2026-12-01-add-tree-probes-T3-macos.md`, a `node_modules` in the pnpm copy is `internal: pnpm installed packages into the copy instead of only resolving`. Tests cover both positions of the switch. (3) **Obligation before the pnpm-workspace path is declared done:** on the macOS host, pnpm 11 through the bumblebee guard (never around it), the P7 workspace fixture copied to a temp folder: checksum listing of `~/Library/Caches/pnpm`, `~/Library/pnpm`, `~/Library/Preferences/pnpm`, `~/.cache`, `~/.local`, `~/.config/pnpm` and any `~/.pnpm*` before the D§5.1 line, after it, and after the temp folder is removed — root, `-w`, member. Empty → open the switch, one commit. Not empty → try `--cache-dir $TMP/pnpm/cache` and what the listing names; a write that cannot be moved → the switch stays closed and the orchestrator takes it to the maintainer (D9's condition). (4) No version test: 11.29 writes only the lockfile, 11.23 installs into the copy; the same code serves both.
 **After the T11 review:** honour the contract table at the end of §2.5 (settle call, lockfile and baseline only from its variables, where line from `PROJ_ROOT`, stubs must change the lockfile) and the three extra shared cases of this wave.
 pnpm also gets the user-level hook-file stop of D§5.1.
@@ -976,6 +1144,7 @@ is there an argument, a requirement-file line or a pip setting with which a loca
 folder, an archive, a URL or an editable install reaches the dry run?
 
 ### T13 — uv (opus). D§5.3, D§4.1 (the uv content stop); probes V3, U1, U2, U3.
+**After probe P8 — in addition; where it disagrees, this holds:** U3 is run (P6): the project form no longer waits for a probe; it starts when "T11 — delta after P8" is committed. Honour "Contract changes after P8" (§2.5). (1) `--no-build` is in **every** resolution argv of the project form — one builder test asserts it over all flag combinations (R5 d: it is now the only thing that makes uv refuse a member or path source without a `[project]` table; the helper's own stop is gone). (2) uv refusing such a project (`No project table found`, `Building source distributions for … is disabled`, `is missing a pyproject.toml`) → the ordinary "could not resolve" reason with uv's first error line; stub tests for the three sentences. (3) `PROJ_COPY` may have a `uv.toml` above it (R5 c): the stub records its cwd; assert it equals `PROJ_COPY_CWD`, and `UV_PROJECT_ENVIRONMENT` and the cache stay directly under `$TMP/uv/`. (4) The no-change case is real for uv (`uv add idna` when it is already a dependency — R7): the stub test of the contract, plus one **live** check in T9's list: `uv add` of an existing dependency in a copy ends in the note line, not in exit 3 (it proves the layout comparison of the delta's item 9 on a real uv).
 **After the T11 review:** honour the contract table at the end of §2.5 (settle call, lockfile and baseline only from its variables, where line from `PROJ_ROOT`, stubs must change the lockfile) and the three extra shared cases of this wave.
 Both forms are built (D7). **The tool form starts with wave 3; the project form does
 not start before probe U3 is recorded** — the two forms are separate branches of the
@@ -1063,6 +1232,7 @@ from the synthetic file? can a package of the project itself or of a local folde
 the scanner as if it were checked?
 
 ### T8 — composer (opus). D§5.7, D§4.1 (the Composer content stop); probes V8, V9, V11; fixtures `composer-*.lock.json`.
+**After probe P8 — in addition; where it disagrees with the P7 line below, this holds:** starts when "T11 — delta after P8" is committed. **Step 0, before any code: run probe C2 in Docker** (the C2 row of wave 0c, §3; image `composer:2.8.12`) and record it in `docs/audit/` (exact commands, exit codes, lockfile checksums, listing of `~/.subversion`); the macOS half only through the guard, otherwise "not run". **Build order:** first the fail-closed rule of D§5.7 — `svn` on `PATH` and no `$HOME/.subversion` → unchecked before Composer starts, `svn is installed and has not been set up here; Composer would start it and it would create ~/.subversion`, hint `run svn once yourself, then repeat` — with its tests (stub `composer` not run). Only if C2 is recorded as holding (exit 0 and the same lockfile with `svn` hidden; an existing `~/.subversion` unchanged) is that stop replaced by the hiding of the P7 line; if not, the stop stays and the hiding tests of the P7 line are not written. Report which of the two was built. The "folder appeared → `internal: the check created <path>`" rule is built either way. Honour "Contract changes after P8" (§2.5): the no-change case is real for Composer (`composer require psr/log` when it is already required — R7); `config.lock: false` arrives as a stop from the helper (stub not run).
 **After probe P7 (C1):** D§5.7 "Written" — before the resolution call: if `$HOME/.subversion` does not exist and `svn` is found on `PATH`, prepend `$TMP/composer/nosvn/` holding an `svn` script that exits 127 (resolution call only, never the install); after the call, the folder existing where it did not → unchecked, `internal: the check created <path>`. A Composer failure in the hidden state carries the D§5.7 hint. Tests: folder absent + `svn` stub on `PATH` → the composer stub sees the hiding folder first in `PATH` and the real `svn` stub is never run; folder present → `PATH` unchanged; composer stub creates `$HOME/.subversion` → exit 3 with the internal reason; the install argv and environment never contain the hiding folder. Probe C2 (P8) may turn the hiding into a stop; it does not block this task.
 **After the T11 review:** honour the contract table at the end of §2.5 (settle call, lockfile and baseline only from its variables, where line from `PROJ_ROOT`, stubs must change the lockfile) and the three extra shared cases of this wave.
 The throwaway project and the baseline come from `hg_project_prepare composer` /
@@ -1094,6 +1264,7 @@ hint, exit 3, never "findings" and never a retry with a switch**; install argv i
 with findings) → findings outcome naming `guzzlehttp/guzzle` and `guzzlehttp/psr7`.
 
 ### Wave 3b — T12: node, yarn and bun (opus; the Yarn generation choice is core E). D§4.1, D§5.1, D§8 E; probes N3, N4, N5.
+**After probe P8 — in addition; where it disagrees, this holds:** starts when T3 and "T11 — delta after P8" are committed. Honour "Contract changes after P8" (§2.5). (1) The copy may lie at `$TMP/yarn/up/…/proj` with `.yarnrc`, `.yarnrc.yml`, `.npmrc` above it (R3 b): the version call and the add both run in `PROJ_COPY_CWD`; the Yarn 1 `--modules-folder` and `--cache-folder` and every folder of the six settings stay directly under `$TMP/yarn/`; one test with a helper fixture that has a `.yarnrc.yml` above the top asserts the stub's cwd and that no resolver temp folder lies under `$TMP/yarn/up`. (2) The no-change case is real for Yarn 1, Yarn 4 and bun (same range; Yarn 1 `-D` — R7): the stub tests of the contract for each of the three lines. (3) Yarn 4 answering exit 1 with `doesn't seem to be part of the project declared in` (a nested project without its own `yarn.lock`, R3 a-2) or `already listed as a regular dependency` (`-D`, R7) → "could not resolve" carrying that sentence; no retry. (4) bun: `save = false` in a project `bunfig.toml` arrives as a stop from the helper (stub not run); the same setting where the copy cannot see it shows as the helper's "changed package.json and wrote no lockfile" reason — one stub test (stub adds to the manifest only). (5) The `plugins:` stop is the helper's and unchanged.
 **After probe P7 (N7) — replaces "2 and 3 unchecked" wherever it appears below:** `hg_yarn_generation`: first number `1` → Yarn 1 line; `3` or more → the newer line; `2` → unchecked with the D§5.1 reason `Yarn <version> is not covered: 'yarn add' of Yarn 2 cannot resolve without installing`. Tests: `3.8.7` → the newer line with all six settings; `2.4.3` → unchecked, **stub not called again after the version call**; `3.8.7` whose stub answers the add with a usage error → "could not resolve", **no second call** (no retry without `--mode`). One builder test asserts that every argv the newer-line builder can produce contains `add` and `--mode=update-lockfile` and that no code path calls `yarn install` (D§5.1 "the link step must never be reached" — on Yarn 2 and 3 the scripts setting does not stop the project's own scripts in a full install). The alias count rule is confirmed; use fixture `yarn4-alias.yarn.lock` (count 2). The Fable seat on core E reads this change.
 **After the T11 review:** honour the contract table at the end of §2.5 (settle call, lockfile and baseline only from its variables, where line from `PROJ_ROOT`, stubs must change the lockfile) and the three extra shared cases of this wave.
 Starts when T3 is committed; adds the yarn and bun branches to `bin/add-resolve-node.sh`
@@ -1161,6 +1332,8 @@ reaches the install step or the guard; a case that could only be made by getting
 the guard is not written — report it.
 
 ### T10 — documents (sonnet)
+
+**After probe P8 — where the text below says otherwise, this holds:** (1) nested projects: "a project inside a larger repository is checked as its own project" for npm, pnpm, Yarn 1, bun and uv; for Yarn 4 add "if it has its own `yarn.lock` — otherwise Yarn itself refuses the command". (2) settings files above the project: "npm, pnpm and bun do not read them, and neither does the check; Yarn and uv do, and the check copies them next to its copy of the project" — no "could not be checked" for this any more. (3) an add of something the project already has: "if the add would change nothing, hiveguard checks the package in the lockfile you already have and says so; inside a workspace member it cannot and tells you to use `hiveguard scan`" — replaces "an add that changes nothing is not checked". (4) Limitations, new or reworded from D§10: a project that tells bun or Composer to write no lockfile; a manifest that changed while no lockfile did; a stray `package.json` above the project no longer matters for npm, pnpm, bun, still stops yarn and uv; pnpm hook files and Yarn plugins stay "could not be checked" (say why in one sentence: the install runs them, the check must not); symbolic links to workspace members; uv projects with `dynamic` metadata. (5) Remove: the uv "no `[project]` table" limit. (6) Composer and `svn`: write the sentence only after T8 has reported which rule it built.
 
 **After probe P7:** gem — "checks every gem the install would use, including installed ones at the installed version; a finding on one of them stops the add"; Yarn — 1 and 3+ covered, 2 not; pnpm — nothing is left outside the temp folder (say "on a Mac" only after T3's listing; until then the workspace case is listed under "could not be checked"); Composer — the `~/.subversion` sentence is replaced by "the check does not let Composer start svn for the first time". Where the text below says otherwise, this paragraph holds.
 `README.md`: the command table line for `add`; the coverage table (every manager "whole
@@ -1244,16 +1417,15 @@ core either: it is a disclosed property (the note line), not a decision the code
 | Q8 answered "refuse every `add pip` with a requirement file" (option 3) | T5: `-r` / `-c` become refused arguments, the file-reading part of the reader and its tests are dropped; the rest stands |
 | Q9 (D§14) answered "stop inside a pnpm workspace" | the pnpm workspace branch of T3 stays the stop it starts as; probe N6 is dropped; T10 says so |
 | Y4: `pip config list` does not show a setting, or shows other key names | D§9.3 fallback: T5 reads the variables and the files it can name; if a setting can stay invisible, every `add pip` run with a pip configuration file is "could not be checked". Short Fable amendment, then T5 |
-| U3: uv starts a build backend for a static project | the uv project form is "could not be checked" for every project with a `[build-system]` table, or is dropped — a maintainer question (it narrows D7); the tool form is not affected |
+| U3 — run (P6): no backend for a static project | done in D§5.3; T13 project form no longer waits |
 | G1: `go mod edit -json` writes, fails under a workspace or lacks the path | T7 reads the first `module` directive of `go.mod` with a text match; no amendment |
 | N6 — run: clean on Linux with two added variables | done in D§5.1 and T3. Remaining trigger: **T3's macOS listing not empty and not fixable** → pnpm inside a workspace stays "could not be checked" on a Mac; back to the maintainer (D9's condition) |
 | N7 — run: 3.8.7 clean, 2.4.3 has no `--mode` | done in D§5.1 and T12: Yarn 3 opened, Yarn 2 its own stop |
-| C2 (P8): Composer fails when `svn` is hidden | T8: the hiding branch becomes a stop before Composer with the D§9.4 reason; one test changes |
+| C2 (run by T8 as its first step): Composer fails or resolves differently when `svn` is hidden | T8 keeps the fail-closed stop of D§5.7 and does not build the hiding; T10 words the Composer sentence accordingly. C2 holds → the hiding replaces the stop |
 | the maintainer wants findings on already installed gems dimmed (D§11) | T4 gains a reading of the installed set (`gem list`), core C grows by it, a probe for its output format first |
-| P8, R1–R5: a settings file above the project root is shown not to be read by a manager | that manager's names leave `_HGP_ABOVESET` (stop 2) — one table line and its test in T11's files, Fable look (core D) |
-| P8, R1–R5: a manager, started in a nested project, writes somewhere the settle step does not accept, or refuses | nothing to build: the run already ends in "could not be checked" with the reason; T10 names the layout as not covered for that manager |
-| P8, R1 (c), R2 (b), R5 (d), (e), R6 | lifts stop 7 / the `pnpmfile` stops / the "no `[project]` table" stop / the `\x` half / (R6: a later amendment) — each a small change in T11's files with a Fable look |
-| P8, R7: an add of something already present leaves every lockfile unchanged, and no setting can switch the lockfile off unnoticed | Fable amendment of D§4.1: that case becomes "nothing to check" (D§2.6); a change in `hg_project_settle` and T2's flow |
-| P8, R3: Yarn 4 does **not** merge `.yarnrc.yml` from folders above | contradicts H2's premise; stop 2 can be lifted for yarn as for the others |
+| P8 — run: R1–R7 | done: D§4.1 amended, "T11 — delta after P8" (§4), the "After probe P8" heads of T3, T12, T13, T8, T10. Nothing of it is open |
+| T9's live check for uv (T13 head) shows that an unchanged `uv add` leaves a manifest the layout comparison calls "changed" | the run is "could not be checked" with the "changed pyproject.toml and wrote no lockfile" reason — safe, but wrong for a common re-run: Fable amendment of the comparison in D§4.1, one change in `hg_project_settle` |
+| probe R8 (D§9.4, optional) is run: an unchanged add from a workspace member is observed | Fable amendment: the second settle row may accept the root's lockfile for a member; until then that case stays "could not be checked" |
+| a resolver needs to know where the copy is and builds the path itself | contract breach (§2.5, P8 table); caught by the test "no resolver temp folder under `$TMP/<manager>/up`" and by the Fable final review |
 | N1–N4, U1: a manager needs a file that D§4.1 does not list | P3 adds it to the table by name **before T11 starts**; T11's test 7 follows the table |
 | a count rule of D§5.1 / D§5.3 gives more than the scanner lists for a real lockfile | the rule is wrong for that format (counts are floors): the minimum for that lockfile becomes the number of named packages; one line in D§5, no amendment |
