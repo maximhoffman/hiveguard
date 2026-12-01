@@ -1593,6 +1593,11 @@ believed was only a check.
 
 ### Question 9 — `add pnpm` inside a pnpm workspace
 
+> **Answered 2026-12-01: YES, the recommendation (decision D9).** In a pnpm workspace the
+> check accepts that pnpm downloads the tree into the temporary copy, keeps everything in
+> the temp folder and says so in one line — on condition that probe N6 confirms nothing is
+> left outside it; if N6 fails, the question returns to the maintainer. Kept below as asked.
+
 **Terms**
 
 - *Workspace* — one repository that holds several packages which share one lockfile
