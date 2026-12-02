@@ -1,0 +1,30 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      '@types/node':
+        specifier: ^20.1.0
+        version: 20.1.0
+      left-pad:
+        specifier: ^1.3.0
+        version: 1.3.0(react@18.2.0)
+
+packages:
+
+  '@types/node@20.1.0':
+    resolution: {integrity: sha512-AAAA}
+
+  left-pad@1.3.0:
+    resolution: {integrity: sha512-BBBB}
+
+snapshots:
+
+  '@types/node@20.1.0': {}
+
+  left-pad@1.3.0(react@18.2.0): {}
