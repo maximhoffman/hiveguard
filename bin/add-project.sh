@@ -205,6 +205,19 @@ _hgp_env() {
       case "$n" in
         *[!A-Za-z0-9_]*) _hgp_stop "$rf could not be read; the check cannot tell whether bun takes settings from it"; return 1 ;;
       esac
+      # (a2, final wave A9) the folder bun keeps its cache in.
+      if [ -z "$n" ]; then
+        n="$(LC_ALL=C grep -E "$def"'BUN_INSTALL(_CACHE_DIR)?[[:space:]]*=' "$p" 2>/dev/null \
+             | sed -E 's/^[[:space:]]*(export[[:space:]]+)?//; s/[[:space:]]*=.*$//' | sed -n '1p')"
+        case "$n" in
+          ''|BUN_INSTALL|BUN_INSTALL_CACHE_DIR) ;;
+          *) _hgp_stop "$rf could not be read; the check cannot tell whether bun takes settings from it"; return 1 ;;
+        esac
+        if [ -n "$n" ]; then
+          _hgp_stop "$rf sets $n, which moves what bun reads or writes where the check does not look; not covered"
+          return 1
+        fi
+      fi
       # (b) a name the copied settings files use, defined here.
       if [ -z "$n" ]; then
         for v in $refs; do

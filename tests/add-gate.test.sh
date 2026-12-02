@@ -390,7 +390,7 @@ check "x2 unknown source rejected" \
   "the scanner could not check the tree (exit 1): it listed a file it was not given (/elsewhere/package-lock.json)" "$G_WHY"
 
 # x3: the same source.path twice (two extractors) is merged.
-new_run; printf '{"results":[{"source":{"path":"@LOCK@"},"packages":[{"package":{"name":"a","version":"1"}},{"package":{"name":"b","version":"1"}}]},{"source":{"path":"@LOCK@"},"packages":[{"package":{"name":"b","version":"1"}},{"package":{"name":"c","version":"1"}}]}]}\n' > "$SB/dup.json"
+new_run; printf '{"results":[{"source":{"path":"@LOCK@"},"packages":[{"package":{"name":"a","version":"1","ecosystem":"npm"}},{"package":{"name":"b","version":"1","ecosystem":"npm"}}]},{"source":{"path":"@LOCK@"},"packages":[{"package":{"name":"b","version":"1","ecosystem":"npm"}},{"package":{"name":"c","version":"1","ecosystem":"npm"}}]}]}\n' > "$SB/dup.json"
 stub_osv 0 "$SB/dup.json"; gate
 check "x3 two entries for one path merged" 0 "$G_RC"
 check "x3 count is distinct" 3 "$G_COUNT"
@@ -584,5 +584,39 @@ stub_osv_seq 127 "$FIX/osv-failed-403.json" "$REFUSED_ERR" 1 "$SPEC" "$REFUSED_E
 check "x20b exit 1 rejected" 1 "$G_RC"
 check "x20b three calls" 3 "$G_CALLS"
 check "x20b reason" "the vulnerability service (OSV) refused the request: HTTP 403 Forbidden (3 attempts)" "$G_WHY"
+
+# x21 (final wave A2): a package the scanner lists as a git source (ecosystem
+# GIT or empty, or a commit instead of a version) cannot be looked up by
+# version: not covered, whatever the exit code.
+git_case() {  # label package-json expected-name
+  new_run; TREE_MIN=(2)
+  printf '{"results":[{"source":{"path":"@LOCK@"},"packages":[{"package":{"name":"a","version":"1.0.0","ecosystem":"npm"}},%s]}]}\n' "$2" > "$SB/git.json"
+  stub_osv 0 "$SB/git.json"; gate
+  check "$1 rejected" 1 "$G_RC"
+  check "$1 reason" "the scanner listed $3 as a git source, which it cannot look up by version; not covered" "$G_WHY"
+}
+git_case "x21a ecosystem GIT" '{"package":{"name":"github.com/x/evil","version":"","commit":"0123abc","ecosystem":"GIT"}}' "github.com/x/evil"
+git_case "x21b ecosystem empty" '{"package":{"name":"evil","version":"1.0.0","ecosystem":""}}' "evil"
+git_case "x21c ecosystem missing" '{"package":{"name":"evil","version":"1.0.0"}}' "evil"
+git_case "x21d commit instead of a version" '{"package":{"name":"evil","commit":"0123abc","ecosystem":"npm"}}' "evil"
+git_case "x21e lower-case git" '{"package":{"name":"evil","version":"","commit":"0123abc","ecosystem":"git"}}' "evil"
+# Control: a commit beside a version in a real ecosystem is an ordinary package.
+new_run; TREE_MIN=(2)
+printf '{"results":[{"source":{"path":"@LOCK@"},"packages":[{"package":{"name":"a","version":"1.0.0","ecosystem":"npm"}},{"package":{"name":"b","version":"2.0.0","commit":"0123abc","ecosystem":"npm"}}]}]}\n' > "$SB/git.json"
+stub_osv 0 "$SB/git.json"; gate
+check "x21f commit beside a version accepted" 0 "$G_RC"
+# An entry the hand-over skips (the gate's own empty project) is not looked at.
+new_run; TREE_MIN=(1); TREE_SKIP=(hiveguard-resolve)
+printf '{"results":[{"source":{"path":"@LOCK@"},"packages":[{"package":{"name":"a","version":"1.0.0","ecosystem":"npm"}},{"package":{"name":"hiveguard-resolve","version":"","ecosystem":""}}]}]}\n' > "$SB/git.json"
+stub_osv 0 "$SB/git.json"; gate
+check "x21g a skipped entry is not looked at" 0 "$G_RC"
+
+# x22 (final wave A3): the scanner never resolves a requirements list itself.
+new_run; spec "1 a 1.0.0" "1 b 2.0.0" "1 c 3.0.0"; stub_osv 0 "$SPEC"; gate
+check "x22 accepted" 0 "$G_RC"
+check "x22 --no-resolve passed as one word" 1 "$(grep -c -x -- '--no-resolve' "$STUBS/osv-scanner.argv")"
+NR_AT="$(grep -n -x -- '--no-resolve' "$STUBS/osv-scanner.argv" | head -n 1 | cut -d: -f1)"
+L_AT="$(grep -n -x -- '-L' "$STUBS/osv-scanner.argv" | head -n 1 | cut -d: -f1)"
+check "x22 --no-resolve before the first -L" '[ "${NR_AT:-99}" -lt "${L_AT:-0}" ]'
 
 add_done

@@ -267,6 +267,10 @@ def key: [(.package.ecosystem // "" | tostring), .package.name, (.package.versio
     unknown: ($unknown | unique),
     findings: ([ $res[] | .path as $p | .packages[] | select(hasfind) | [$p, key] ] | unique | length),
     count: ($ck | length),
+    gitsrc: ([ $per[].counted[] | .package
+               | select(((.ecosystem // "") | tostring | ascii_upcase) as $e | $e == "" or $e == "GIT"
+                        or (((.commit // "") | tostring) != "" and ((.version // "") | tostring) == ""))
+               | .name ] | .[0]),
     preexisting: (([ $per[].kept[] | select(hasfind) | key ] | unique) - $ck | length),
     stdlib: (if ($skip | any(. == "stdlib")) and ($sl | length) > 0
              then ([ $sl[] | ((.vulnerabilities // [])[] | .id), ((.groups // [])[] | (.ids // [])[]) ] | unique | length)
@@ -343,6 +347,15 @@ _hg_gate_eval() {
     _HG_WHY="the scanner could not check the tree (exit $rc): it listed a file it was not given ($(_hg_clean_line "$unknown"))"
     return 0
   fi
+  # (A2) A package the scanner lists as a git source (ecosystem GIT or none, or
+  # a commit instead of a version) has no version to look advisories up by.
+  local gitsrc
+  gitsrc="$(jq -r '.gitsrc // empty' "$g/summary.json")" || return 1
+  if [ -n "$gitsrc" ]; then
+    _HG_KIND=content
+    _HG_WHY="the scanner listed $(_hg_clean_line "$gitsrc") as a git source, which it cannot look up by version; not covered"
+    return 0
+  fi
   findings="$(jq -r '.findings' "$g/summary.json")" || return 1
   if { [ "$rc" = 0 ] && [ "$findings" != 0 ]; } || { [ "$rc" = 1 ] && [ "$findings" = 0 ]; }; then
     _HG_KIND=content
@@ -404,7 +417,9 @@ hg_gate_scan() {
   # applies any osv-scanner.toml lying beside a -L file (ignored advisories,
   # ignored packages) and a filtered answer would read as clean.
   _HG_CFG="$g/no-filters.toml"
-  argv=(scan source --all-packages --format json --config "$_HG_CFG")
+  # --no-resolve (A3): a requirements list is scanned as written; the scanner's
+  # own resolution asks api.deps.dev and can add packages pip will not install.
+  argv=(scan source --all-packages --format json --config "$_HG_CFG" --no-resolve)
   [ "$go" = 1 ] && argv+=(--no-call-analysis=go)
   i=0
   while [ "$i" -lt "$n" ]; do argv+=(-L "${TREE_LOCKS[$i]}"); i=$((i + 1)); done
