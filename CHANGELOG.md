@@ -7,6 +7,21 @@ adhere to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`hiveguard add` checks the whole dependency tree for ten managers.** npm, pnpm, yarn,
+  bun, pip, uv, gem, cargo, go and Composer each resolve the tree with their own resolver,
+  without installing and without running code from the candidate packages, and OSV scans
+  all of it. Before, gem, cargo, go and Composer looked only at the package you named.
+- **A third outcome: "could not be checked".** Every run now ends as *checked and clean*,
+  *findings*, or `✖ NOT CHECKED — <reason>`; a check that could not run is never reported
+  as clean, and nothing is installed. `--allow-unchecked` installs anyway, deliberately
+  and with a visible warning; `--force` still overrides findings only and says it does not
+  apply to an unchecked run.
+- **Install pinned to what was checked.** A package typed without a version (npm, pnpm,
+  yarn, bun, cargo, go), or the whole tree (pip), is installed at exactly the version that
+  was scanned, and the output says so. Managers that resolve again at install (uv, gem,
+  Composer) say that instead.
+- **New exit codes.** `3` for "could not be checked" and `4` for "the check passed but the
+  install failed"; `1` stays for a malicious or critical finding.
 - **The report says where a vulnerable package comes from.** Where the origin is known, a
   second line under the package name reads *direct dependency* or *via boto3 → botocore*,
   read from the lockfile at scan time. Covers `uv.lock` and `package-lock.json` (lockfileVersion 2 and 3); other
@@ -20,6 +35,27 @@ adhere to [Semantic Versioning](https://semver.org/).
 ### Changed
 - `hiveguard doctor` notes when the python the daily scan uses is older than 3.11, which
   cannot read `uv.lock` for the new origin lines.
+- **`hiveguard add` now stops where it used to guess.** Arguments the check does not
+  understand (an unknown flag, a git, URL, file or alias spec, a local path), a project
+  setup it cannot copy safely, and a missing tool each end as "could not be checked"
+  instead of being passed through unread. Command forms are read strictly per manager;
+  see the README for what each accepts. `uv pip …` and `uv tool …` are refused, and
+  `uv` takes `hiveguard add uv <tool>` or `hiveguard add uv add <package>`.
+- **Installs run exactly the command that was checked.** pip installs use
+  `--only-binary=:all:` with every checked version pinned; uv installs add `--no-build`;
+  cargo installs add `--locked` when the crate's published lockfile was the one checked.
+  The install runs in your own environment from the folder you typed it in, through the
+  bumblebee guard where it is found.
+- hiveguard's own flags count only before the first package; after it, every word goes to
+  the manager (`hiveguard add npm left-pad --force` hands `--force` to npm).
+- The coverage table in the README no longer calls gem, cargo, go and Composer "coarse".
+
+### Known limits
+- A clean answer does not cover everything an install does. Some managers resolve the
+  dependencies again at install, scripts and build code run at install, and OSV knows only
+  known issues. The README section "What a clean answer does not cover" lists the limits
+  per manager; a few setups (for example pip below Python 3.11 in a folder with importable
+  files) stop with "could not be checked" rather than guess.
 
 ## [1.9.1] - 2026-10-22
 

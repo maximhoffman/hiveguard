@@ -39,7 +39,7 @@ Blind spot for **both**: a true zero-day not yet in any database.
 
 | Subcommand | What it does |
 |---|---|
-| `hiveguard add <mgr> <pkg>` | Install a package **only after** OSV clears it. Resolves the dependency tree *without installing*, scans it, then installs if clean. Layers on top of bumblebee. |
+| `hiveguard add <mgr> <pkg…>` | Install packages **only after** the whole dependency tree has been checked against OSV. The manager's own resolver works out the tree *without installing*, OSV scans it, and the run ends as **checked and clean**, **findings**, or **could not be checked** — never "clean" for something that was not checked. Ten managers (npm, pnpm, yarn, bun, pip, uv, gem, cargo, go, Composer). The install that follows goes through the bumblebee guard where the guard covers the manager. |
 | `hiveguard scan [path]` | On-demand scan of a project (or global installs) for known vulnerabilities. Refreshes the bumblebee catalog too. |
 | `hiveguard daily <folder>…` | The scan behind the daily report: one pass over the folders you name → compact HTML report + macOS notification on findings. Compares against the previous scan to flag what's **new**. |
 | `hiveguard schedule on\|off\|status` | Schedule the daily scan — you pick the time and folders. Catches up on the next wake/startup if the Mac was asleep. Not automatic; you turn it on. |
@@ -60,17 +60,19 @@ install time.
 
 | Ecosystem / manager | bumblebee (install-gate) | OSV (scan) | add mode |
 |---|:---:|:---:|---|
-| Node — npm / pnpm / yarn / bun | ✅ | ✅ | full tree |
-| Python — pip | ✅ | ✅ | full tree |
-| Python — uv / uv tool | ❌ | ✅ | full tree |
-| Rust — cargo | ✅¹ | ✅ | coarse² |
-| Go — go install | ✅ | ✅ | coarse² |
-| Ruby — gem | ❌ | ✅ | coarse² |
-| PHP — composer | ❌ | ✅ | coarse² |
+| Node — npm / pnpm / yarn / bun | ✅ | ✅ | full tree² |
+| Python — pip | ✅ | ✅ | full tree (what the install would add or upgrade)² |
+| Python — uv / uv tool | ❌ | ✅ | full tree² |
+| Rust — cargo | ✅¹ | ✅ | full tree² |
+| Go — go install | ✅ | ✅ | full tree² |
+| Ruby — gem | ❌ | ✅ | full tree² |
+| PHP — composer | ❌ | ✅ | full tree² |
 | Homebrew — brew | ❌ | ❌ | use `hiveguard brew` |
 
-¹ via `cargo audit`.  ² coarse = checks the named package via the OSV API (no full
-dependency tree). Blocks on malicious (`MAL-`), warns on CVEs.
+¹ via `cargo audit`.  ² "full tree" = the manager's own resolver works out everything
+the install would bring and OSV scans all of it, not only the package you named. What a
+clean answer still does not cover is listed under
+[What a clean answer does not cover](#what-a-clean-answer-does-not-cover).
 
 ---
 
@@ -190,7 +192,8 @@ Everything below is **optional but recommended**:
   ```
 
   Without it, `hiveguard add`/`scan` still work (OSV layer only) — you just lose the
-  install-moment gating on npm/pip/go/cargo.
+  install-moment gating on the managers the guard wraps. `hiveguard add` says so
+  (`bumblebee guard not found — installing without it`) when it cannot find the guard.
 
 Run `hiveguard doctor` at any time to see which of these are present and whether your
 install is healthy.
@@ -211,36 +214,167 @@ hvg brew                             # same thing, short alias
 
 ### `hiveguard add` — gated install
 
+`hiveguard add` checks the **whole dependency tree** of what you are about to install —
+the packages you name and everything they pull in — and installs only if that check
+passed. The manager's own resolver works out the tree without installing and without
+running code that comes with the candidate packages; osv-scanner then scans that tree;
+a gate confirms the scanner really answered for all of it.
+
 ```bash
-hiveguard add npm  react-router     # extra args pass through: hiveguard add npm react-router -g
+hiveguard add npm  react-router         # extra words go to the manager: hiveguard add npm react-router -D
+hiveguard add npm  left-pad express -D  # every package named is checked, not only the first
 hiveguard add pip  requests
-hiveguard add uv   serena-agent     # uv tool install — covers the bumblebee gap
-hiveguard add gem  nokogiri         # coarse (name-only) check
+hiveguard add uv   serena-agent         # uv tool install — covers the bumblebee gap
+hiveguard add uv   add httpx            # a dependency of the uv project in this folder
+hiveguard add gem  nokogiri
+hiveguard add cargo ripgrep
+hiveguard add go   github.com/rakyll/hey
+hiveguard add composer monolog/monolog
 
-hiveguard add npm  lodash@4.17.4 --check-only   # scan only, don't install
-hiveguard add npm  something --force            # install despite critical/MAL (deliberate)
+hiveguard add --check-only npm lodash@4.17.4   # run the check, print the outcome, never install
+hiveguard add --force npm something            # install despite a malicious or critical finding (deliberate)
+hiveguard add --allow-unchecked cargo ripgrep  # install although the check could not run (deliberate)
 ```
 
-Policy:
+Managers: `npm pnpm yarn bun pip uv gem cargo go composer`.
 
-- **`MAL-` (malicious package)** → hard stop.
-- **critical (CVSS ≥ 9)** → stop (override with `--force`).
-- other CVEs → warn, install proceeds.
+#### Three outcomes
 
-Example — a package with high-but-not-critical issues installs with a warning; one with
-a critical CVE is blocked:
+Every run ends in exactly one of three outcomes. There is no fourth, and no outcome
+says "clean" for something that was not checked.
+
+| Outcome | Line printed | What happens | Exit |
+|---|---|---|:---:|
+| **Checked and clean** | `✓ checked and clean — no known vulnerabilities in the tree` | installs | 0 |
+| **Findings below the stop line** (known vulnerabilities, none malicious, none critical) | `⚠ findings: <n> known vulnerabilities in <p> packages (high: <h>), none critical — proceeding` | installs | 0 |
+| **Findings: malicious (`MAL-`) or critical (CVSS ≥ 9)** | `✖ findings: MALICIOUS packages (MAL): <n> — install stopped. Override deliberately with --force` or `✖ findings: critical (CVSS≥9): <n> — install stopped. Override deliberately with --force` | stops; `--force` installs anyway | 1 |
+| **Could not be checked** | `✖ NOT CHECKED — <reason>`, then a hint line where there is one | stops, nothing installed; `--allow-unchecked` installs anyway | 3 |
+
+"Could not be checked" is anything that stops the check from answering for the whole
+tree: the manager is not installed, the resolver failed, an argument the check does not
+understand, a package form it does not cover (git, URL, file, alias), a project setup it
+cannot copy safely, the scanner or the OSV service not answering for the whole tree, or
+the time limit. The reason is one concrete line carrying the tool's own message. The
+default limit is 300 seconds per resolver call and per scan (`HIVEGUARD_ADD_TIMEOUT`).
+
+#### Flags
+
+| Flag | When it applies |
+|---|---|
+| `--check-only` | Run the check, print the outcome, never install. The exit code is the outcome's (0, 1 or 3), whatever other flags are present. |
+| `--force` | **Only for findings.** Installs despite a malicious or critical finding. On "could not be checked" it does nothing and says so: `--force does not apply: it overrides findings, not a check that could not run`. |
+| `--allow-unchecked` | **Only for "could not be checked".** Installs your command as you typed it, without a vulnerability check, and says so: `⚠ --allow-unchecked: installing WITHOUT a vulnerability check`. It has no effect on findings. When the request never reached an install command it says `--allow-unchecked does not apply: there is no install command for this request` and installs nothing. |
+
+hiveguard's own flags go **before the first package** (before the manager name or right
+after it); everything after the first package belongs to the manager.
+`hiveguard add npm --force left-pad` is hiveguard's `--force`;
+`hiveguard add npm left-pad --force` hands `--force` to npm — and since the check does
+not know that npm flag, the run is "could not be checked" rather than a silent override.
+
+#### Exit codes
+
+| Exit | Meaning |
+|:---:|---|
+| 0 | Checked (clean, findings below the stop line, or a stop you overrode with its own flag) and, without `--check-only`, installed. Also "nothing to check" (pip: everything named is already present). |
+| 1 | Stopped: malicious or critical finding. |
+| 2 | Usage error (no package given, unknown manager) — printed on stderr. |
+| 3 | Stopped: could not be checked (nothing installed). |
+| 4 | The check passed but the manager's install command failed; the line `✖ install failed (<command> exit <N>)` shows its exit code. |
+
+An interrupted run (Ctrl-C, terminate, hang-up) stops the manager and the scanner it
+started, removes its temp folder, prints `✖ NOT CHECKED — hiveguard add was interrupted`
+and `Nothing was installed.`, and exits 128 plus the signal number.
+
+#### Examples
+
+The counts and package lists below are illustrative; the lines around them are the real
+ones.
+
+A clean tree. `npm` was asked for `left-pad` with no version, so the install is pinned
+to the version that was checked:
 
 ```
-$ hiveguard add npm react-router@7.13.0 --check-only
-vulnerable packages in tree: 1
-  CVE   react-router@7.13.0   GHSA-2j2x-hqr9-3h42,GHSA-337j-9hxr-rhxg,…
-⚠ vulnerabilities present (12; high: 6), none critical — proceeding
+$ hiveguard add npm left-pad
+hiveguard add: checking left-pad (npm) before installing
+resolving the dependency tree without installing (npm; can take a few minutes)…
+resolved by npm in a throwaway copy of this project (~/Projects/app) — your project was not touched
+checked left-pad@latest = 1.3.0; installing exactly that
+tree checked: 1 packages (npm)
 
-$ hiveguard add npm lodash@4.17.4 --check-only
-  CRIT  lodash@4.17.4         GHSA-jf85-cpcp-j695,…
-✖ critical (CVSS≥9): 1
-Install cancelled. Override deliberately with --force
+✓ checked and clean — no known vulnerabilities in the tree
+→ installing: npm install left-pad@1.3.0
 ```
+
+Findings below the stop line install with a warning; a critical one stops:
+
+```
+$ hiveguard add --check-only npm lodash@4.17.4
+  CRIT  lodash@4.17.4          GHSA-jf85-cpcp-j695,…
+
+✖ findings: critical (CVSS≥9): 1 — install stopped. Override deliberately with --force
+--check-only: skipping install
+```
+
+(The `hiveguard add: checking …`, `resolving …`, where and `tree checked: …` lines come
+first, as above.) Without `--check-only` that run stops with exit 1; repeated with
+`--force` it prints `--force: installing despite the findings above` and installs.
+
+Could not be checked — here pip found no prebuilt package of that name, and it will not
+build one from source to look inside (that would run the package's build code before
+the check):
+
+```
+$ hiveguard add pip some-source-only-package
+hiveguard add: checking some-source-only-package (pip) before installing
+resolving the dependency tree without installing (pip; can take a few minutes)…
+
+✖ NOT CHECKED — pip could not resolve the tree from prebuilt packages only (exit 1): ERROR: No matching distribution found for some-source-only-package
+  a package that exists only as source cannot be checked without running its build code — or the name is misspelt
+Nothing was installed. To install without this check, repeat the command with --allow-unchecked
+```
+
+(exit 3). Where the project already had vulnerabilities before this add, they are shown
+in one dim line — `already in your project and unchanged by this add: <n> packages with
+known vulnerabilities — not counted here, see the daily report (or run: hiveguard scan)` —
+and do not change the outcome: only what this add brings or changes can stop it. A
+project with no lockfile has no "before", so every package in the tree counts; the
+output says so.
+
+#### Command forms per manager
+
+Every word you type is read against a short list before the manager starts; anything
+the check does not understand ends the run as "could not be checked"
+(`'<word>' is not understood by the check (<manager>)`) instead of being passed through
+unread. A spec in a form the check does not cover (git, URL, file, path, alias) is
+refused with `'<spec>' is not a registry package (git, URL, file and alias installs are
+not covered)`.
+
+| You type | The install that runs | Understood flags (besides package words) |
+|---|---|---|
+| `hiveguard add npm <pkg[@range]…>` | `npm install …` | `-D --save-dev -E --save-exact -S --save -P --save-prod -O --save-optional --save-peer --no-save --legacy-peer-deps`, `--registry <url>`, `-w` / `--workspace <name>`, `-g` / `--global` |
+| `hiveguard add pnpm <pkg[@range]…>` | `pnpm add …` | `-D --save-dev -P --save-prod -O --save-optional --save-peer -E --save-exact -w --workspace-root`, `-g` / `--global` |
+| `hiveguard add yarn <pkg[@range]…>` | `yarn add …` | `-D --dev -P --peer -O --optional -E --exact -T --tilde -W --ignore-workspace-root-check`; `yarn global add` is not covered |
+| `hiveguard add bun <pkg[@range]…>` | `bun add …` | `-d --dev --optional --peer -E --exact`, `--registry <url>`, `-g` / `--global` |
+| `hiveguard add pip <requirement…>` | `<python> -m pip install … --only-binary=:all:` plus the checked versions | `-r` / `-c <file>`, `--pre --prefer-binary -U --upgrade --user --no-deps --force-reinstall -I --ignore-installed --break-system-packages --no-cache-dir -q -v`, `-i` / `--index-url`, `--extra-index-url`, `--trusted-host`, `--only-binary :all:`, `-t` / `--target`, `--prefix`, `--upgrade-strategy` |
+| `hiveguard add uv <tool> [--with <pkg>]…` | `uv tool install … --no-build` | `--with <pkg>` (one tool per run) |
+| `hiveguard add uv add <pkg…>` | `uv add … --no-build` | `--dev`, `--group`, `--optional`, `--package`, `--index <https url>` |
+| `hiveguard add gem <gem…>` | `gem install …` | the long and short options of `gem install` in a table the check holds; `--ignore-dependencies`, `--local`, `--both`, `--file`, `--source`, `--clear-sources` and `--no-explain` are refused |
+| `hiveguard add cargo <crate[@version]…>` | `cargo install …` (pinned; `--locked` when the published lockfile was checked) | `--version`, `--features` / `-F`, `--no-default-features`, `--locked --bins --debug -q -v`, `--bin`, `--profile`, `-j`, `--root`; `--git`, `--path`, `--registry`, `--index`, `--all-features`, `--example` are refused |
+| `hiveguard add go <package[@version]…>` | `go install …` (pinned to the checked version outside a project) | `-v -x -trimpath`, `-ldflags`, `-gcflags`, `-tags`; name a version on every package or on none |
+| `hiveguard add composer <vendor/package[:constraint]…>` | `composer require …` | `--dev -w --update-with-dependencies -W --update-with-all-dependencies --prefer-stable --prefer-lowest --ignore-platform-reqs --ignore-platform-req=<x> --sort-packages` |
+
+`uv pip …` and `uv tool …` as first words are refused (use `hiveguard add uv <tool>` or
+`hiveguard add uv add <package>`). A tool literally named `add` or `pip` is reachable
+with a version spec, for example `hiveguard add uv 'add>=0'`.
+
+#### Requirements
+
+`hiveguard add` needs `osv-scanner` and `jq` on your `PATH` (both arrive with the
+Homebrew install), the manager you are adding with, and `shasum` (part of macOS). Some
+managers need a little more: `cargo` also needs `curl` and `tar` (to read the lockfile a
+crate was published with), `pip` needs a Python 3.7 or newer (the one that will install;
+`VIRTUAL_ENV` is honoured), and Composer needs `jq`. A missing tool is a "could not be
+checked" with the reason `<tool> is not installed`.
 
 ### `hiveguard scan` — scan on demand
 
@@ -743,24 +877,98 @@ untouched; nothing is lost in the move.
 
 ## How `hiveguard add` resolves without installing
 
-Per ecosystem it computes the full dependency tree **without touching your system**,
-then scans the result:
+For every manager the tree comes from the manager's **own resolver**, run so that it
+writes only into a throwaway folder and runs no code from the candidate packages.
+Your project is never touched: inside a project the resolver works in a copy of it. If
+the project holds something the copy cannot reproduce faithfully (a local `replace`,
+a pnpm or Yarn plugin file, a settings variable that moves the manager's reads or
+writes), the run stops as "could not be checked" with that reason.
 
-- **npm/pnpm/yarn/bun** — `npm install <pkg> --package-lock-only --ignore-scripts` in a
-  temp dir → `package-lock.json` → osv-scanner.
-- **pip** — `pip install <pkg> --dry-run --report` → `requirements.txt` → osv-scanner.
-- **uv** — `uv pip compile` → `requirements.txt` → osv-scanner.
-- **others** — OSV API query on the named package (no tree).
+| Manager | How the tree is obtained | What the scanner gets | Install pinned? | Common "could not be checked" reasons |
+|---|---|---|---|---|
+| **npm** | `npm install <pkgs> --package-lock-only --ignore-scripts --no-audit --no-fund` in a copy of the project (an empty project outside one, or with `-g`) | the resulting `package-lock.json` | A package typed bare or with a dist-tag is installed as `name@<checked version>`; typed ranges as typed. Dependencies resolve again at install. | git, URL, file or alias spec; a flag the check does not know; `npm_config_*`-style variables set; installed packages but no lockfile |
+| **pnpm** | `pnpm add <pkgs> --lockfile-only --ignore-scripts --ignore-pnpmfile` with its store and caches in the temp folder | the resulting `pnpm-lock.yaml` | as npm | a `pnpmfile` or hook file; a pnpm workspace (see the note below); `modulesDir` or `virtualStoreDir` settings |
+| **yarn** | Yarn 1: `yarn add … --ignore-scripts` with modules and cache in the temp folder; Yarn 3 and later: `yarn add … --mode=update-lockfile` with scripts and global cache off. The generation is read from `yarn --version` in the project | the resulting `yarn.lock` | as npm | Yarn 2; a Yarn plugin, a `yarnPath` outside the project, or settings that move reads or writes; `YARN_*` variables; `yarn global add` |
+| **bun** | `bun add <pkgs> --lockfile-only --ignore-scripts` | the resulting `bun.lock` | as npm | `BUN_*` variables; `bun.lockb` (binary lockfile); a `.env` file with a line the check cannot read as a setting |
+| **pip** | `pip install … --only-binary=:all: --dry-run --report` with the Python that will install (`VIRTUAL_ENV`, else `python3`) | the packages the install would add or upgrade, as a pinned requirements list | **Yes, the whole tree**: the install is `-m pip install … --only-binary=:all:` plus `name==version` for every checked package | a source-only package (pip would run its build code to look inside); a local path, archive, URL, `-e`, or `@` reference; Python older than 3.7; below Python 3.11 a folder with importable files; a uv-managed environment |
+| **uv** | tool form: `uv tool install … --no-build` resolved for a new tool environment; project form: `uv add … --no-build` in a copy of the project | the resulting tool tree, or the project's `uv.lock` | **No**: uv resolves again at install, and the run says so | source-only packages (`--no-build`); the tool form inside a uv project; the project form with no `pyproject.toml`; `uv pip` and `uv tool` forms |
+| **gem** | `gem install --explain <args>` (installs nothing) | a minimal `Gemfile.lock` of every gem the install would use, including already installed ones at their installed version | **No**: `gem install` resolves again | an option the check's table does not hold; `--local`, `--source`, `-g`; `RUBYGEMS_GEMDEPS` set; a gemrc with another source or default arguments; `.gem` files in the folder |
+| **cargo** | two trees per crate: a fresh `cargo generate-lockfile`, and the lockfile the crate was published with, read from the crate's archive | both trees | **The crate: yes** (`name@<checked version>`). **Its dependencies: only with `--locked`**, which hiveguard adds when the published lockfile was checked | `--git`, `--path`, `--registry`, `--index`; `CARGO_REGISTRY_DEFAULT` set; a missing `curl`, `tar` or `shasum` |
+| **go** | `go install` targets resolved in an empty module (version named, or none given outside a project), or with a copy of your project's `go.mod` and `go.sum` (no version given inside a project) | the resulting module list | **Yes** when a version is named or no project is involved (installs the checked version); inside a project the tool is built with your project's versions, as checked | `go.work`; a local `replace`; a `GOFLAGS` that changes the build; a mix of versioned and unversioned targets |
+| **composer** | `composer require --no-install --no-scripts --no-plugins --no-interaction` in a copy of the project's `composer.json` and `composer.lock` (an empty project if there is none), with an empty Composer home | the resulting `composer.lock` | **No**: `composer require` resolves again | git, URL or file spec, `dev-` branches and aliases; global Composer config or global packages that can change resolution; Flex pins; local `path` repositories |
 
-If clean (or `--force`), it sources the bumblebee guard and runs the real install, so
-on npm/pip/go/cargo you get **both** databases at once.
+pnpm in a workspace is not checked yet: pnpm resolves a workspace only by installing it,
+so the run stops rather than guess.
+<!-- yarn/bun: re-check after the T12 fix wave -->
+
+**Where the install runs.** When the check passes (or you override it with the flag that
+applies), the real install runs in your own shell environment, from the folder where you
+typed the command. It goes through the bumblebee guard where the guard file is found;
+hiveguard says `bumblebee guard not found — installing without it` when it is not. The
+check itself never goes through the guard. The guard's install-time layer is confirmed
+for npm, pnpm and bun only. A `pip` install runs as `python -m pip`, which goes around
+the guard's `pip` wrapper, and the run says so (`bumblebee guard does not cover
+'python -m pip'; this install is checked by hiveguard only`). For the other managers
+hiveguard's own check is the only one.
+
+---
+
+## What a clean answer does not cover
+
+"Checked and clean" means: the tree this resolver produced, at the moment of the check,
+has no vulnerability that OSV knows about. It does not mean everything below.
+
+- **npm, pnpm.** Only a package typed without a version (or with a dist-tag) is installed
+  at the version that was checked. A range you typed, and every dependency, is resolved
+  again at install time; a release published in between was not checked. Install scripts
+  are not run by the check; at install time they are the bumblebee guard's job.
+- **yarn, bun.** Same shape as npm: only a bare package is pinned, and dependencies
+  resolve again at install.
+- **pip.** The whole tree is pinned (`name==version`) and installed from prebuilt
+  packages only. Not covered: packages that are already installed (the output says
+  *already installed packages were not checked*); a requirements file that changes
+  between the check and the install; and the bumblebee catalogue, which `python -m pip`
+  goes around.
+- **uv.** The whole tree resolves again at install; the run says so.
+- **gem.** Resolves again at install. Native extensions are compiled at install, which the
+  check did not run.
+- **cargo.** The crate is pinned; its dependencies are pinned only with `--locked`. Build
+  scripts run at install, not at the check. A default registry set in a cargo config file
+  is not read. When no lockfile was published, cargo resolves the dependencies again at
+  install, and the run says so.
+- **go.** Pinned when a version is named or when you are outside a project. The Go
+  toolchain and standard library are not covered (the output says so, or says that your
+  toolchain has known advisories and should be updated; those are not counted). A
+  `GOTOOLCHAIN` setting of yours is not read.
+- **Composer.** Resolves again at install. Your project's scripts and the plugins it has
+  allowed run at install, although the check ran with both off. A repository of type
+  `composer` that your `composer.json` declares is trusted as declared.
+- **All managers.** OSV knows only **known** issues, and a finding without a severity
+  score is never more than a warning. A project with no lockfile has no "before", so
+  every package in its tree counts. `--force` and `--allow-unchecked` are your own
+  deliberate overrides; nothing checks them.
+- **Not covered at all:** `uv pip install`, `yarn global add`, `composer global require`,
+  and git, URL, file or alias installs. Composer 2.9 and later also refuses advisory
+  versions on its own, which is a separate layer.
+
+Known limits of the check itself:
+
+- A network timeout reaching the scanner service is not retried and ends as "could not be
+  checked". Service errors are retried up to three times, after 5 and 15 seconds.
+- Some setups stop early rather than guess: pip below Python 3.11 in a folder with
+  importable files (run it from another folder); uv's tool form inside a uv project;
+  Composer with any global package or Flex; a `.env` file with a multi-line value for
+  every `bun add` in that folder. Read these as "could not be checked", not as errors.
+- cargo with `--locked`: a finding in the fresh tree still stops the add, even though
+  `--locked` would install the published tree.
+- gem and Composer installs resolve again without a note line saying so, and Composer's
+  "where" line does not mention that scripts and plugins run at install; both are
+  covered in the list above.
 
 ---
 
 ## Limitations
 
-- Coarse mode (gem/cargo/go/composer) checks only the top-level package, not its
-  dependencies. Full-tree support needs a lockfile-generation step per manager.
 - The report's "where a package comes from" line covers `uv.lock` and `package-lock.json`
   (v2/v3) only; yarn, pnpm, Bundler, Poetry, Cargo and Go lockfiles are not covered yet,
   and reading `uv.lock` needs python ≥ 3.11.
@@ -768,15 +976,19 @@ on npm/pip/go/cargo you get **both** databases at once.
   catalog) passes.
 - Paths assume Apple Silicon Homebrew (`/opt/homebrew`). Adjust `PATH` in the scripts
   for Intel Macs (`/usr/local`).
-- The `real install` step of `hiveguard add` runs in the current directory — run it from
-  the root of the target project, like a normal `npm install`.
+- The real install step of `hiveguard add` runs in your own environment, from the folder
+  you typed the command in — run it from the root of the target project, like a normal
+  `npm install`. The check itself runs in a throwaway copy and does not depend on that.
 - Strict mode is a **terminal-level** guard only. It judges where a command is
   typed and where it points (argument paths, the resolved binary, `VIRTUAL_ENV` /
   `CONDA_PREFIX`) — not paths hardcoded inside scripts, absolute paths to binaries,
   `sudo`, shims, an IDE Run button, a double-click, Docker Desktop, cron, launchd,
   `zsh -c`, or a process that's already running.
-- `hiveguard add` inside a strict-flagged project is **not** gated — it runs its own
-  install from bash, where the strict-mode hook isn't loaded.
+- `hiveguard add` inside a strict-flagged project is **not** stopped by strict mode — it
+  runs its own install from bash, where the strict-mode hook isn't loaded. Its own
+  check and outcomes apply as usual.
+- The bumblebee install-time layer covers npm, pnpm and bun only; the full-tree OSV check
+  of `hiveguard add` is what covers the other seven managers.
 
 ---
 
