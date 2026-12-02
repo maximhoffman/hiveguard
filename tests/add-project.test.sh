@@ -1588,6 +1588,11 @@ check "78 prepare" 0 "$RC"
 w "$PROJ_COPY/package-lock.json" '{}'; settle npm
 check "78 a new root lockfile, the member has node_modules" "1 this project has installed packages (~/t78/ws/m/node_modules) and no package-lock.json; npm $NMI" "$SR $UNCHECKED_REASON"
 check "78 hint" "$NPMH13" "$UNCHECKED_HINT"
+# the lockfile was there before the run (not new): the settle half does not fire
+w "$W78/package-lock.json" '{"old":1}'
+prep npm "$W78/m"; w "$PROJ_COPY/package-lock.json" '{"new":1}'; settle npm
+check "78 a lockfile that is not new, the member has node_modules → settle 0 with the baseline" "0 $TMP/npm/before/package-lock.json" "$SR $PROJ_BASE"
+rm "$W78/package-lock.json"
 rmdir "$W78/m/node_modules"
 prep npm "$W78/m"; w "$PROJ_COPY/package-lock.json" '{}'; settle npm
 check "78 control: no node_modules anywhere → settle 0, no baseline" "0 ." "$SR $PROJ_BASE."
@@ -1656,9 +1661,9 @@ ENVR="when it resolves; the check never copies .env files"
 OUT="$T/out81"
 nosecret() {  # <label> — no .env file and no value anywhere the check wrote
   truth "$1: no .env file under \$TMP" test -z "$(find "$TMP" -name '.env*' 2>/dev/null)"
-  truth "$1: no value under \$TMP" test -z "$(grep -rlE 's3cr3t-value|r\.example' "$TMP" 2>/dev/null)"
-  truth "$1: no value in the output" test -z "$(grep -lE 's3cr3t-value|r\.example' "$OUT")"
-  case "$UNCHECKED_REASON $UNCHECKED_HINT" in *s3cr3t*|*r.example*) bad "$1: a value in the reason" ;; *) ok "$1: no value in the reason" ;; esac
+  truth "$1: no value under \$TMP" test -z "$(grep -rlE 's3cr3t-value|r\.example|hunter2' "$TMP" 2>/dev/null)"
+  truth "$1: no value in the output" test -z "$(grep -lE 's3cr3t-value|r\.example|hunter2' "$OUT")"
+  case "$UNCHECKED_REASON $UNCHECKED_HINT" in *s3cr3t*|*r.example*|*hunter2*) bad "$1: a value in the reason" ;; *) ok "$1: no value in the reason" ;; esac
 }
 row81() {  # <label> <manager> <cwd> <expected rc + reason> [<hint>]
   prep "$2" "$3" > "$OUT" 2>&1
@@ -1717,6 +1722,57 @@ rm "$E81/.npmrc" "$E81/.env"
 mkdir -p "$E81/.env"
 row81 "82 a .env that is a folder" bun "$E81" "1 .env could not be read; the check cannot tell whether bun takes settings from it"
 rmdir "$E81/.env"
+# (re-review F1) only a name being defined counts; nothing right of "=" is matched or printed
+ENVU="has a line the check cannot read as a setting; the check cannot tell whether bun takes settings from it"
+w "$E81/.env" 'K="-NPM_CONFIG_hunter2"'
+row81 "82 F1 (a): the pattern inside a quoted value" bun "$E81" "0 "
+w "$E81/.env" 'K=x-BUN_CONFIG_hunter2=1'
+row81 "82 F1 (a): the pattern inside an unquoted value" bun "$E81" "0 "
+w "$E81/.env" 'export   BUN_CONFIG_REGISTRY = http://r.example/'
+row81 "82 F1 (a): export and blanks around =" bun "$E81" "1 bun would read BUN_CONFIG_REGISTRY from .env $ENVR"
+w "$E81/bunfig.toml" '[install]
+registry = "$MY_REG"'
+w "$E81/.env" 'K="MY_REG hunter2"'
+row81 "82 F1 (b): the referenced name inside a value" bun "$E81" "0 "
+w "$E81/.env" 'export MY_REG=hunter2'
+row81 "82 F1 (b): the referenced name defined with export" bun "$E81" "1 bun would read MY_REG from .env $ENVR"
+rm "$E81/bunfig.toml"
+w "$E81/.env" 'NPM_CONFIG_hunter2'
+row81 "82 F1: a line without = → stop, the file named only" bun "$E81" "1 .env $ENVU"
+w "$E81/.env" 'K="first
+NPM_CONFIG_hunter2=x
+"'
+row81 "82 F1: a quoted value over several lines → stop, the file named only" bun "$E81" "1 .env $ENVU"
+w "$E81/.env" 'K=abc\
+NPM_CONFIG_hunter2=x'
+row81 "82 F1: a continuation line → stop, the file named only" bun "$E81" "1 .env $ENVU"
+w "$E81/.env" '
+# a comment, a blank line above
+K="a \"quoted\" hunter2" # trailing comment
+J='"'"'single hunter2'"'"''
+row81 "82 F1: ordinary shapes are read → no stop" bun "$E81" "0 "
+# (re-review F2) a NUL byte: grep would call the file binary
+ENVN="1 .env could not be read; the check cannot tell whether bun takes settings from it"
+printf 'A=1\0\nBUN_CONFIG_REGISTRY=x\n' > "$E81/.env"
+row81 "82 F2 (a): a NUL byte → could not be read" bun "$E81" "$ENVN"
+w "$E81/bunfig.toml" '[install]
+registry = "$MY_REG"'
+printf 'A=1\0\nMY_REG=x\n' > "$E81/.env"
+row81 "82 F2 (b): a NUL byte → could not be read" bun "$E81" "$ENVN"
+rm "$E81/bunfig.toml" "$E81/.env"
+# (re-review F3) a FIFO: no read before the regular-file test (a time limit: a regression fails, not hangs)
+mkfifo "$E81/.env"
+( prep bun "$E81" > "$OUT" 2>&1; printf '%s %s' "$RC" "$UNCHECKED_REASON" > "$T/fifo82" ) &
+FP=$!; n=0
+while kill -0 "$FP" 2>/dev/null && [ "$n" -lt 150 ]; do perl -e 'select(undef, undef, undef, 0.2)'; n=$((n + 1)); done
+if kill -0 "$FP" 2>/dev/null; then
+  kill "$FP" 2>/dev/null; printf '' > "$E81/.env"; wait "$FP" 2>/dev/null
+  bad "82 F3: a .env that is a FIFO → the check hung"
+else
+  wait "$FP" 2>/dev/null
+  check "82 F3: a .env that is a FIFO → could not be read" "$ENVN" "$(cat "$T/fifo82" 2>/dev/null)"
+fi
+rm -f "$E81/.env" "$T/fifo82"
 Z82="$HOME/t82/none"; mkdir -p "$Z82"
 w "$Z82/.env" "$SEC"
 row81 "82 no project: BUN_CONFIG_REGISTRY" bun "$Z82" "1 bun would read BUN_CONFIG_REGISTRY from .env $ENVR"

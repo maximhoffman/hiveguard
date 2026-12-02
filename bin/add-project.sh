@@ -156,28 +156,62 @@ _hgp_stop13() {
 # name), $2 = the names the project's bunfig.toml / .npmrc refer to as $NAME
 # or ${NAME}. Only names leave a .env file: each line is read by grep inside
 # a pipeline that cuts the matched name, never into a variable or a file.
+# Only a name BEING DEFINED counts ([export] NAME =, at the start of the
+# line); nothing right of the first "=" is matched or printed (re-review F1).
 _hgp_env() {
-  local top="$1" refs="$2" d e p rf n rc v; shift 2
+  local top="$1" refs="$2" d e p rf n rc v
+  local def='^[[:space:]]*(export[[:space:]]+)?'
+  shift 2
   for d in "$@"; do
     for e in .env .env.local .env.development .env.production .env.test \
              .env.development.local .env.production.local .env.test.local; do
       _hgp_join "$d" "$e"; p="$_HGP_J"
       _hgp_has "$p" || continue
       if [ -n "$top" ]; then rf="${p#"$top"/}"; else rf="$e"; fi
-      grep -c '' "$p" > /dev/null 2>&1; rc=$?
-      if [ ! -f "$p" ] || [ ! -r "$p" ] || [ "$rc" -gt 1 ]; then
+      # A regular, readable file before any read: a FIFO or device would
+      # block or never end (re-review F3).
+      if [ ! -f "$p" ] || [ ! -r "$p" ]; then
         _hgp_stop "$rf could not be read; the check cannot tell whether bun takes settings from it"; return 1
       fi
-      # (a) BUN_CONFIG_… / NPM_CONFIG_…, any case, not inside a longer name.
-      n="$(grep -v '^[[:space:]]*#' "$p" 2>/dev/null \
-           | grep -Eio '(^|[^A-Za-z0-9_])(BUN|NPM)_CONFIG_[A-Za-z0-9_]*' \
-           | sed -E 's/^[^A-Za-z0-9_]//' | sed -n '1p')"
-      case "$n" in ''|*[!A-Za-z0-9_]*) n="" ;; esac
-      # (b) a name the copied settings files use, as a whole word.
+      # A NUL byte makes grep treat the file as binary (re-review F2).
+      LC_ALL=C tr -d '\000' < "$p" 2>/dev/null | cmp -s - "$p" 2>/dev/null; rc=$?
+      if [ "$rc" != 0 ]; then
+        _hgp_stop "$rf could not be read; the check cannot tell whether bun takes settings from it"; return 1
+      fi
+      # Every line must be blank, a comment, or [export] NAME = with an
+      # unquoted value or a quoted value closed on the same line; and no line
+      # ends in a backslash. Otherwise (a line without "=", a quoted value
+      # over several lines, a continuation) the later lines cannot be told
+      # from definitions: stop, naming only the file.
+      LC_ALL=C grep -Evq \
+        -e '^[[:space:]]*$' -e '^[[:space:]]*#' \
+        -e "$def"'[A-Za-z_][A-Za-z0-9_.-]*[[:space:]]*=[[:space:]]*$' \
+        -e "$def"'[A-Za-z_][A-Za-z0-9_.-]*[[:space:]]*=[[:space:]]*[^"'"'"'`[:space:]].*$' \
+        -e "$def"'[A-Za-z_][A-Za-z0-9_.-]*[[:space:]]*=[[:space:]]*"([^"\\]|\\.)*"[[:space:]]*(#.*)?$' \
+        -e "$def"'[A-Za-z_][A-Za-z0-9_.-]*[[:space:]]*=[[:space:]]*'"'"'[^'"'"']*'"'"'[[:space:]]*(#.*)?$' \
+        -e "$def"'[A-Za-z_][A-Za-z0-9_.-]*[[:space:]]*=[[:space:]]*`[^`]*`[[:space:]]*(#.*)?$' \
+        "$p" 2>/dev/null; rc=$?
+      if [ "$rc" = 1 ]; then
+        LC_ALL=C grep -q '\\[[:space:]]*$' "$p" 2>/dev/null; rc=$?
+      fi
+      if [ "$rc" = 0 ]; then
+        _hgp_stop "$rf has a line the check cannot read as a setting; the check cannot tell whether bun takes settings from it"; return 1
+      elif [ "$rc" != 1 ]; then
+        _hgp_stop "$rf could not be read; the check cannot tell whether bun takes settings from it"; return 1
+      fi
+      # (a) BUN_CONFIG_… / NPM_CONFIG_… defined, any case.
+      n="$(LC_ALL=C grep -E "$def"'([Bb][Uu][Nn]|[Nn][Pp][Mm])_[Cc][Oo][Nn][Ff][Ii][Gg]_[A-Za-z0-9_]*[[:space:]]*=' "$p" 2>/dev/null \
+           | sed -E 's/^[[:space:]]*(export[[:space:]]+)?//; s/[[:space:]]*=.*$//' | sed -n '1p')"
+      case "$n" in
+        *[!A-Za-z0-9_]*) _hgp_stop "$rf could not be read; the check cannot tell whether bun takes settings from it"; return 1 ;;
+      esac
+      # (b) a name the copied settings files use, defined here.
       if [ -z "$n" ]; then
         for v in $refs; do
-          if grep -v '^[[:space:]]*#' "$p" 2>/dev/null | grep -Eq "(^|[^A-Za-z0-9_])$v([^A-Za-z0-9_]|\$)"; then
-            n="$v"; break
+          LC_ALL=C grep -Eq "$def$v[[:space:]]*=" "$p" 2>/dev/null; rc=$?
+          if [ "$rc" = 0 ]; then n="$v"; break; fi
+          if [ "$rc" != 1 ]; then
+            _hgp_stop "$rf could not be read; the check cannot tell whether bun takes settings from it"; return 1
           fi
         done
       fi
