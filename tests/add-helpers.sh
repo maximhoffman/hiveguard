@@ -126,6 +126,31 @@ stub_calls() {
   if [ -f "$STUBS/$1.calls" ]; then wc -l < "$STUBS/$1.calls" | tr -d ' '; else echo 0; fi
 }
 
+# no_real [-p PATH] tool… — guard before a run: fails the case loudly (FAIL
+# line, FAILED=1, return 1) when a named tool would resolve OUTSIDE the
+# sandbox on the PATH safe-add will use: HIVEGUARD_TOOL_PATH, then the absolute
+# entries of the given PATH (default HG_TEST_PATH), then safe-add's fallback
+# folders (/opt/homebrew/bin …), where the host's real managers live. A tool
+# found nowhere passes. Use: `no_real go || continue` before a run whose stub
+# for go was removed on purpose.
+no_real() {
+  local p="${HG_TEST_PATH:-}" t r e use=""
+  if [ "${1:-}" = -p ]; then p="$2"; shift 2; fi
+  local -a parts=()
+  IFS=: read -r -a parts <<<"$p" || :
+  for e in ${parts[@]+"${parts[@]}"}; do case "$e" in /*) use="$use${use:+:}$e" ;; esac; done
+  use="${HIVEGUARD_TOOL_PATH:+$HIVEGUARD_TOOL_PATH:}${use:+$use:}/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  for t in "$@"; do
+    r="$(PATH="$use" command -v "$t" 2>/dev/null)" || r=""
+    case "$r" in
+      ''|"$SB"/*) ;;
+      *) printf 'FAIL no_real: %s would run the REAL %s on the host (outside the sandbox)\n' "$t" "$r"
+         FAILED=1; return 1 ;;
+    esac
+  done
+  return 0
+}
+
 stub_tool() {  # name exit [stdout-file] [stderr-file]
   local body=""
   [ -n "${3:-}" ] && body="cat $(_add_sq "$3")"
