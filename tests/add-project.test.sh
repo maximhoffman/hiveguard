@@ -1330,55 +1330,7 @@ prep npm "$O59/r"
 check "59 outside HOME, above the boundary" "1 a node_modules folder without a package.json ($O59/node_modules) $NMR" "$RC $UNCHECKED_REASON"
 rm -r "$O59"
 
-# --- 60. M3a: bun, a foreign lockfile and no bun.lock in a candidate folder -----------------
-F60="$HOME/t60/b"; mkdir -p "$F60/.git"; w "$F60/package.json" '{"name":"b"}'
-for lf in package-lock.json yarn.lock pnpm-lock.yaml; do
-  w "$F60/$lf" 'foreign'
-  prep bun "$F60"
-  check "60 bun: $lf without bun.lock" "1 a $lf without a bun.lock beside it ($F60/$lf) would make bun start from that lockfile, which the check does not copy; not covered" "$RC $UNCHECKED_REASON"
-  w "$F60/bun.lock" '{}'
-  prep bun "$F60"
-  check "60 bun: $lf with bun.lock → no stop" 0 "$RC"
-  rm "$F60/bun.lock" "$F60/$lf"
-done
-w "$F60/yarn.lock" 'foreign'
-prep npm "$F60"
-check "60 the same folder under npm: no stop" 0 "$RC"
-rm "$F60/yarn.lock"
-W60="$HOME/t60/ws"; mkdir -p "$W60/.git"; w "$W60/package.json" '{"workspaces":["m"]}'; w "$W60/yarn.lock" 'foreign'
-w "$W60/m/package.json" '{"name":"m"}'; w "$W60/m/bun.lock" '{}'
-prep bun "$W60/m"
-check "60 bun: the workspace root (a candidate) holds yarn.lock only" "1 a yarn.lock without a bun.lock beside it ($W60/yarn.lock) would make bun start from that lockfile, which the check does not copy; not covered" "$RC $UNCHECKED_REASON"
-w "$W60/tools/package.json" '{}'; w "$W60/tools/package-lock.json" 'foreign'; rm "$W60/yarn.lock"; w "$W60/bun.lock" '{}'
-prep bun "$W60/m"
-check "60 bun: a foreign lockfile in a folder that is not a candidate → no stop" 0 "$RC"
-
-# --- 61. M3b: npm, node_modules and no npm lockfile in the package folder -------------------
-N61="$HOME/t61/p"; mkdir -p "$N61/.git" "$N61/node_modules/x"; w "$N61/package.json" '{"name":"p"}'
-NM61="makes npm start from what is installed there, which the check does not copy; not covered"
-prep npm "$N61"
-check "61 npm: node_modules, no lockfile" "1 a node_modules folder without an npm lockfile beside it ($N61/node_modules) $NM61" "$RC $UNCHECKED_REASON"
-mkdir -p "$N61/sub"
-prep npm "$N61/sub"
-check "61 npm: the same from a sub-folder" "1 a node_modules folder without an npm lockfile beside it ($N61/node_modules) $NM61" "$RC $UNCHECKED_REASON"
-w "$N61/yarn.lock" 'hint'
-prep npm "$N61"
-check "61 npm: a yarn.lock does not count as npm's lockfile" 1 "$RC"
-rm "$N61/yarn.lock"
-for lf in package-lock.json npm-shrinkwrap.json; do
-  w "$N61/$lf" '{}'
-  prep npm "$N61"
-  check "61 npm: with $lf → no stop" 0 "$RC"
-  rm "$N61/$lf"
-done
-for m in pnpm yarn bun; do prep $m "$N61"; check "61 $m: the same folder → no stop" 0 "$RC"; done
-W61="$HOME/t61/ws"; mkdir -p "$W61/.git" "$W61/node_modules"; w "$W61/package.json" '{"workspaces":["m"]}'
-w "$W61/m/package.json" '{"name":"m"}'; w "$W61/m/package-lock.json" '{}'
-prep npm "$W61/m"
-check "61 npm: the workspace root (a candidate) has node_modules and no lockfile" "1 a node_modules folder without an npm lockfile beside it ($W61/node_modules) $NM61" "$RC $UNCHECKED_REASON"
-w "$W61/package-lock.json" '{}'
-prep npm "$W61/m"
-check "61 npm: control, the root has its lockfile" 0 "$RC"
+# (60 and 61, the interim stops M3a and M3b, are replaced after P9 by tests 70 and 76/77)
 
 # --- 62. M3c: pnpm configDependencies -------------------------------------------------------
 C62="$HOME/t62/p"; mkdir -p "$C62/.git"; w "$C62/package.json" '{"name":"p"}'
@@ -1506,7 +1458,7 @@ check "66 uv: current folder in .venv/bin" "1 the project could not be copied: t
 mkdir -p "$L66/src/node_modules/x"
 prep pnpm "$L66/src/node_modules/x"
 check "66 pnpm: a nested node_modules" "1 the project could not be copied: the current folder lies in src/node_modules, which the check does not copy" "$RC $UNCHECKED_REASON"
-mkdir -p "$L66/src/lib"
+mkdir -p "$L66/src/lib"; w "$L66/pnpm-lock.yaml" 'x'   # (P9: without it, stop 13 for pnpm)
 prep pnpm "$L66/src/lib"
 check "66 control: an ordinary sub-folder" 0 "$RC"
 
@@ -1516,6 +1468,280 @@ check "67 no project: the reason" "1 npm $NOCHG" "$SR $UNCHECKED_REASON"
 check "67 no project: no hint about the project" "" "$UNCHECKED_HINT"
 prep npm "$P"; settle npm
 check "67 control: project mode keeps the hint" "$NOCHGH" "$UNCHECKED_HINT"
+
+# ===== T11 delta after P9: tests 70-83 =====
+MIG() { printf '%s' "${PROJ_MIGRATED_FROM-unset}"; }   # unset before the delta exists
+
+# --- 70. bun without bun.lock: another manager's lockfile is copied and is the baseline -----
+F70="$HOME/t70/b"; mkdir -p "$F70/.git"; w "$F70/package.json" '{"name":"b"}'
+for lf in package-lock.json yarn.lock pnpm-lock.yaml; do
+  w "$F70/$lf" "original $lf"
+  prep bun "$F70"
+  check "70 bun, $lf: no stop" "0 project" "$RC $PROJ_MODE"
+  truth "70 bun, $lf: in the copy, bytes equal" cmp -s "$F70/$lf" "$PROJ_COPY/$lf"
+  w "$PROJ_COPY/bun.lock" '{"lockfileVersion":1}'
+  settle bun
+  check "70 bun, $lf: settle" "0 $PROJ_COPY/bun.lock bun.lock $TMP/bun/before/$lf $lf ." \
+    "$SR $PROJ_NEW_LOCK $PROJ_LOCK_NAME $PROJ_BASE $(MIG) $PROJ_NOCHANGE."
+  truth "70 bun, $lf: the baseline holds the original bytes" cmp -s "$F70/$lf" "$PROJ_BASE"
+  check "70 bun, $lf: the baseline checksum" "$(sum_of "$F70/$lf")" "$PROJ_BASE_SUM"
+  hg_project_verify; check "70 bun, $lf: verify" 0 "$?"
+  rm "$F70/$lf"
+done
+
+# --- 71. two other-manager lockfiles: both copied, no baseline ------------------------------
+w "$F70/package-lock.json" 'npm one'; w "$F70/yarn.lock" 'yarn one'
+prep bun "$F70"
+truth "71 both copied" test -f "$PROJ_COPY/package-lock.json" -a -f "$PROJ_COPY/yarn.lock"
+w "$PROJ_COPY/bun.lock" '{}'; settle bun
+check "71 settle 0, no baseline" "0 ." "$SR $PROJ_BASE."
+check "71 PROJ_MIGRATED_FROM lists both" "package-lock.json yarn.lock" "$(printf '%s\n' $(MIG) | LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+# a second settle of the same run resets it, also when it refuses
+rm "$PROJ_COPY/bun.lock"; settle bun
+check "71 a second settle of the same run (refused) resets PROJ_MIGRATED_FROM" "1 ." "$SR $(MIG)."
+# an earlier call's value does not survive: a plain npm settle right after
+prep npm "$F70"; bump package-lock.json; settle npm
+check "71 the next settle (npm) resets PROJ_MIGRATED_FROM" "0 ." "$SR $(MIG)."
+rm "$F70/yarn.lock"
+
+# --- 72. bun.lock or bun.lockb present: nothing of this ----------------------------------------
+w "$F70/bun.lock" 'old bun lock'
+prep bun "$F70"
+truth "72 bun.lock present: package-lock.json not in the copy" test ! -e "$PROJ_COPY/package-lock.json"
+bump bun.lock; settle bun
+check "72 bun.lock present: the bun.lock baseline, PROJ_MIGRATED_FROM empty" "0 $TMP/bun/before/bun.lock ." "$SR $PROJ_BASE $(MIG)."
+rm "$F70/bun.lock"; w "$F70/bun.lockb" 'binary'
+prep bun "$F70"
+check "72 bun.lockb present: the bun.lockb reason" "1 this project's lockfile is the binary bun.lockb, which the scanner cannot read; not covered" "$RC $UNCHECKED_REASON"
+truth "72 bun.lockb present: package-lock.json not copied" test ! -e "$TMP/bun/proj/package-lock.json"
+rm "$F70/bun.lockb"
+
+# --- 73. the copied lockfile rewritten; a link; the real one altered --------------------------
+prep bun "$F70"
+w "$PROJ_COPY/bun.lock" '{}'; printf 'rewritten\n' > "$PROJ_COPY/package-lock.json"; settle bun
+check "73 bun rewrote the copied package-lock.json: settle 0, baseline kept" "0 $TMP/bun/before/package-lock.json" "$SR $PROJ_BASE"
+truth "73 the baseline holds the original bytes" cmp -s "$F70/package-lock.json" "$PROJ_BASE"
+prep bun "$F70"; w "$PROJ_COPY/bun.lock" '{}'; settle bun
+printf 'altered\n' >> "$F70/package-lock.json"; hg_project_verify; vr=$?
+check "73 the real package-lock.json altered after settle" "0 1 internal: package-lock.json in your project changed during the check" "$SR $vr $UNCHECKED_REASON"
+w "$T/pl73" 'elsewhere'; rm "$F70/package-lock.json"; ln -s "$T/pl73" "$F70/package-lock.json"
+prep bun "$F70"
+check "73 the real package-lock.json is a link" "1 the project could not be copied: package-lock.json $LINKR" "$RC $UNCHECKED_REASON"
+rm "$F70/package-lock.json"; w "$F70/package-lock.json" 'original package-lock.json'
+
+# --- 74. a pnpm workspace that bun would convert ---------------------------------------------
+PWR="without a bun.lock: bun would convert it, and the check does not copy that file; not covered"
+G74="$HOME/t74/p"; mkdir -p "$G74/.git"; w "$G74/package.json" '{}'; w "$G74/pnpm-lock.yaml" 'x'; w "$G74/pnpm-workspace.yaml" 'packages: []'
+prep bun "$G74"
+check "74 pnpm-lock.yaml + pnpm-workspace.yaml, no bun.lock" "1 a pnpm workspace (pnpm-workspace.yaml) $PWR" "$RC $UNCHECKED_REASON"
+w "$G74/bun.lock" '{}'
+prep bun "$G74"
+check "74 the same with bun.lock → no stop" 0 "$RC"
+rm "$G74/bun.lock" "$G74/pnpm-lock.yaml" "$G74/pnpm-workspace.yaml"
+w "$G74/tools/package.json" '{}'; w "$G74/tools/pnpm-lock.yaml" 'x'; ln -s "$T/pl73" "$G74/tools/pnpm-workspace.yaml"
+prep bun "$G74"
+check "74 in a sub-folder, the workspace file a link" "1 a pnpm workspace (tools/pnpm-workspace.yaml) $PWR" "$RC $UNCHECKED_REASON"
+rm -r "$G74/tools"
+
+# --- 75. a workspace: where bun.lock appears decides the baseline -----------------------------
+W75="$HOME/t75/ws"; mkdir -p "$W75/.git"; w "$W75/package.json" '{"workspaces":["m"]}'; w "$W75/package-lock.json" 'root lock'
+w "$W75/m/package.json" '{"name":"m"}'
+prep bun "$W75/m"; w "$PROJ_COPY/bun.lock" '{}'; settle bun
+check "75 (a) bun.lock at the root: the root's package-lock.json" "0 $TMP/bun/before/package-lock.json package-lock.json" "$SR $PROJ_BASE $(MIG)"
+truth "75 (a) baseline bytes" cmp -s "$W75/package-lock.json" "$PROJ_BASE"
+prep bun "$W75/m"; w "$PROJ_COPY/m/bun.lock" '{}'; settle bun
+check "75 (b) bun.lock in the member: no baseline" "0 . ." "$SR $PROJ_BASE. $(MIG)."
+
+# --- 76. stop 13 before the run ---------------------------------------------------------------
+NMI="would start from the installed versions, which the check does not copy"
+NPMH13="write the lockfile first (npm install --package-lock-only --ignore-scripts), then repeat"
+PNPMH13="create pnpm-lock.yaml first, then repeat"
+N76="$HOME/t76/p"; mkdir -p "$N76/.git" "$N76/node_modules/x"; w "$N76/package.json" '{"name":"p"}'
+prep npm "$N76"
+check "76 npm: node_modules, no lockfile" "1 this project has installed packages (~/t76/p/node_modules) and no package-lock.json; npm $NMI" "$RC $UNCHECKED_REASON"
+check "76 npm: hint" "$NPMH13" "$UNCHECKED_HINT"
+w "$N76/yarn.lock" 'hint'
+prep npm "$N76"
+check "76 npm: only a yarn.lock → stop" "1 this project has installed packages (~/t76/p/node_modules) and no package-lock.json; npm $NMI" "$RC $UNCHECKED_REASON"
+rm "$N76/yarn.lock"
+for lf in package-lock.json npm-shrinkwrap.json; do
+  w "$N76/$lf" '{}'; prep npm "$N76"; check "76 npm: with $lf → no stop" 0 "$RC"; rm "$N76/$lf"
+done
+prep pnpm "$N76"
+check "76 pnpm: node_modules, no pnpm-lock.yaml" "1 this project has installed packages (~/t76/p/node_modules) and no pnpm-lock.yaml; pnpm $NMI" "$RC $UNCHECKED_REASON"
+check "76 pnpm: hint" "$PNPMH13" "$UNCHECKED_HINT"
+w "$N76/pnpm-lock.yaml" 'x'; prep pnpm "$N76"; check "76 pnpm: with pnpm-lock.yaml → no stop" 0 "$RC"; rm "$N76/pnpm-lock.yaml"
+
+# --- 77. a member with its own node_modules is not refused ------------------------------------
+W77="$HOME/t77/ws"; mkdir -p "$W77/.git" "$W77/node_modules" "$W77/m/node_modules"
+w "$W77/package.json" '{"workspaces":["m"]}'; w "$W77/package-lock.json" '{}'; w "$W77/m/package.json" '{"name":"m"}'
+prep npm "$W77/m"
+check "77 prepare" 0 "$RC"
+bump package-lock.json; settle npm
+check "77 the root lockfile changed: settle 0 with the root baseline" "0 $TMP/npm/before/package-lock.json" "$SR $PROJ_BASE"
+
+# --- 78. stop 13 in the settle step -----------------------------------------------------------
+W78="$HOME/t78/ws"; mkdir -p "$W78/.git" "$W78/m/node_modules"
+w "$W78/package.json" '{"workspaces":["m"]}'; w "$W78/m/package.json" '{"name":"m"}'
+prep npm "$W78/m"
+check "78 prepare" 0 "$RC"
+w "$PROJ_COPY/package-lock.json" '{}'; settle npm
+check "78 a new root lockfile, the member has node_modules" "1 this project has installed packages (~/t78/ws/m/node_modules) and no package-lock.json; npm $NMI" "$SR $UNCHECKED_REASON"
+check "78 hint" "$NPMH13" "$UNCHECKED_HINT"
+rmdir "$W78/m/node_modules"
+prep npm "$W78/m"; w "$PROJ_COPY/package-lock.json" '{}'; settle npm
+check "78 control: no node_modules anywhere → settle 0, no baseline" "0 ." "$SR $PROJ_BASE."
+mkdir -p "$W78/node_modules"
+prep npm "$W78/m"; w "$PROJ_COPY/package-lock.json" '{}'; settle npm
+check "78 node_modules only at the root" "1 this project has installed packages (~/t78/ws/node_modules) and no package-lock.json; npm $NMI" "$SR $UNCHECKED_REASON"
+mkdir -p "$W78/m/node_modules"; rmdir "$W78/node_modules"
+prep pnpm "$W78/m"
+check "78 pnpm: no workspace file, the member is the only candidate → stop before the run" "1 this project has installed packages (~/t78/ws/m/node_modules) and no pnpm-lock.yaml; pnpm $NMI" "$RC $UNCHECKED_REASON"
+w "$W78/pnpm-workspace.yaml" 'packages: [m]'
+prep pnpm "$W78/m"
+check "78 pnpm workspace: prepare 0" 0 "$RC"
+w "$PROJ_COPY/pnpm-lock.yaml" 'new'; settle pnpm
+check "78 pnpm workspace: a new root lockfile, the member has node_modules" "1 this project has installed packages (~/t78/ws/m/node_modules) and no pnpm-lock.yaml; pnpm $NMI" "$SR $UNCHECKED_REASON"
+check "78 pnpm workspace: hint" "$PNPMH13" "$UNCHECKED_HINT"
+rm "$W78/pnpm-workspace.yaml"
+
+# --- 79. yarn and bun are not under stop 13 ---------------------------------------------------
+for m in yarn bun; do
+  lk=yarn.lock; [ $m = bun ] && lk=bun.lock
+  prep $m "$N76"; check "79 $m: test 76's layout → prepare 0" 0 "$RC"
+  w "$PROJ_COPY/$lk" 'new'; settle $m; check "79 $m: test 76's layout → settle 0" 0 "$SR"
+  prep $m "$W78/m"; check "79 $m: test 78's layout → prepare 0" 0 "$RC"
+  w "$PROJ_COPY/$lk" 'new'; settle $m; check "79 $m: test 78's layout → settle 0" 0 "$SR"
+done
+
+# --- 80. pnpm: a packageManager entry above -----------------------------------------------------
+PMR='names the package manager for this folder ("packageManager"); the check'"'"'s copy would not see it; not covered'
+PMH='put a "packageManager" entry into this project'"'"'s package.json, then repeat'
+A80="$HOME/work/app"; mkdir -p "$A80/.git" "$A80/sub"
+w "$HOME/work/package.json" '{"packageManager":"pnpm@9.15.0"}'; w "$A80/package.json" '{"name":"app"}'
+prep pnpm "$A80"
+check "80 pnpm: stop" "1 a package.json above the project ($HOME/work/package.json) $PMR" "$RC $UNCHECKED_REASON"
+check "80 pnpm: hint" "$PMH" "$UNCHECKED_HINT"
+for m in npm bun; do prep $m "$A80"; check "80 $m: no stop" 0 "$RC"; done
+prep yarn "$A80"
+check "80 yarn: the existing reason" "1 a package.json above the project ($HOME/work/package.json) may change what gets installed; not covered" "$RC $UNCHECKED_REASON"
+w "$A80/sub/package.json" '{"name":"sub"}'
+prep pnpm "$A80/sub"
+check "80 pnpm from sub/, neither manifest has the entry" 1 "$RC"
+w "$A80/package.json" '{"name":"app","packageManager":"pnpm@8.15.9"}'
+prep pnpm "$A80/sub"
+check "80 pnpm from sub/, only app/package.json has the entry → no stop" 0 "$RC"
+rm "$A80/sub/package.json"
+prep pnpm "$A80"
+check "80 pnpm: the entry also in app/package.json → no stop" 0 "$RC"
+w "$A80/package.json" '{"name":"app"}'
+X80="$T/x80"; mkdir -p "$X80"; w "$X80/package.json" '{"packageManager":"pnpm@9.15.0"}'
+tx80() { rm -rf "$X80/tmp"; mkdir -p "$X80/tmp"; TMP="$X80/tmp"; HG_CWD="$2"; UNCHECKED_REASON=""; UNCHECKED_HINT=""; hg_project_prepare "$1"; RC=$?; }
+X80R="1 a package.json above hiveguard's temporary folder ($X80/package.json) would change what the check resolves; not covered"
+tx80 pnpm "$A58"
+check "80 above \$TMP: pnpm in project mode" "$X80R" "$RC $UNCHECKED_REASON"
+rm -rf "$X80/tmp"; mkdir -p "$X80/tmp"; hg_project_empty pnpm; RC=$?
+check "80 above \$TMP: pnpm empty project" "$X80R" "$RC $UNCHECKED_REASON"
+tx80 npm "$A58"
+check "80 above \$TMP: npm → no stop" 0 "$RC"
+w "$A58/package.json" '{"name":"app","packageManager":"pnpm@9.15.0"}'
+tx80 pnpm "$A58"
+check "80 above \$TMP: pnpm, the project has its own entry → no stop" 0 "$RC"
+w "$A58/package.json" '{"name":"app"}'
+rm -rf "$X80" "$HOME/work"
+
+# --- 81. stop 14 (a): a .env that sets BUN_CONFIG_ / NPM_CONFIG_ --------------------------------
+E81="$HOME/t81/p"; mkdir -p "$E81/.git" "$E81/sub"; w "$E81/package.json" '{"name":"p"}'; w "$E81/bun.lock" '{}'
+ENVR="when it resolves; the check never copies .env files"
+OUT="$T/out81"
+nosecret() {  # <label> — no .env file and no value anywhere the check wrote
+  truth "$1: no .env file under \$TMP" test -z "$(find "$TMP" -name '.env*' 2>/dev/null)"
+  truth "$1: no value under \$TMP" test -z "$(grep -rlE 's3cr3t-value|r\.example' "$TMP" 2>/dev/null)"
+  truth "$1: no value in the output" test -z "$(grep -lE 's3cr3t-value|r\.example' "$OUT")"
+  case "$UNCHECKED_REASON $UNCHECKED_HINT" in *s3cr3t*|*r.example*) bad "$1: a value in the reason" ;; *) ok "$1: no value in the reason" ;; esac
+}
+row81() {  # <label> <manager> <cwd> <expected rc + reason> [<hint>]
+  prep "$2" "$3" > "$OUT" 2>&1
+  check "$1" "$4" "$RC $UNCHECKED_REASON"
+  [ $# -ge 5 ] && check "$1: hint" "$5" "$UNCHECKED_HINT"
+  nosecret "$1"
+}
+SEC='SECRET=s3cr3t-value
+BUN_CONFIG_REGISTRY=http://r.example/'
+w "$E81/.env" "$SEC"
+row81 "81 BUN_CONFIG_REGISTRY in .env" bun "$E81" "1 bun would read BUN_CONFIG_REGISTRY from .env $ENVR" "set BUN_CONFIG_REGISTRY in your shell instead of in .env, then repeat"
+w "$E81/.env" 'SECRET=s3cr3t-value
+npm_config_registry=http://r.example/'
+row81 "81 npm_config_registry" bun "$E81" "1 bun would read npm_config_registry from .env $ENVR"
+w "$E81/.env" '  export NPM_CONFIG_REGISTRY=http://r.example/'
+row81 "81 export NPM_CONFIG_REGISTRY" bun "$E81" "1 bun would read NPM_CONFIG_REGISTRY from .env $ENVR"
+w "$E81/.env" 'SECRET=s3cr3t-value
+  # BUN_CONFIG_REGISTRY=http://r.example/'
+row81 "81 only in a comment" bun "$E81" "0 "
+w "$E81/.env" 'MY_BUN_CONFIG_X=1'
+row81 "81 inside a longer name" bun "$E81" "0 "
+w "$E81/.env" 'DATABASE_URL=postgres://s3cr3t-value@db'
+row81 "81 an application setting only" bun "$E81" "0 "
+rm "$E81/.env"
+for f in .env.local .env.production.local; do
+  w "$E81/$f" "$SEC"
+  row81 "81 in $f" bun "$E81" "1 bun would read BUN_CONFIG_REGISTRY from $f $ENVR" "set BUN_CONFIG_REGISTRY in your shell instead of in $f, then repeat"
+  rm "$E81/$f"
+done
+w "$E81/.env" "$SEC"
+row81 "81 .env one folder above the current folder, inside the top" bun "$E81/sub" "1 bun would read BUN_CONFIG_REGISTRY from .env $ENVR"
+w "$E81/sub/.env" "$SEC"; rm "$E81/.env"
+row81 "81 .env in the current folder below the top" bun "$E81/sub" "1 bun would read BUN_CONFIG_REGISTRY from sub/.env $ENVR"
+rm "$E81/sub/.env"
+w "$HOME/t81/.env" "$SEC"
+row81 "81 .env above the top" bun "$E81" "0 "
+rm "$HOME/t81/.env"; w "$E81/.env" "$SEC"
+for m in npm pnpm yarn; do row81 "81 the first layout under $m" $m "$E81" "0 "; done
+rm "$E81/.env"
+
+# --- 82. stop 14 (b): a name the project's bunfig.toml or .npmrc uses ---------------------------
+w "$E81/bunfig.toml" '[install]
+registry = "$MY_REG"'
+w "$E81/.env" 'MY_REG=https://s3cr3t-value.invalid/'
+row81 "82 \$MY_REG in bunfig.toml, set in .env" bun "$E81" "1 bun would read MY_REG from .env $ENVR" "set MY_REG in your shell instead of in .env, then repeat"
+w "$E81/.env" 'MY_REGISTRY=https://s3cr3t-value.invalid/'
+row81 "82 a longer name in .env (whole word)" bun "$E81" "0 "
+w "$E81/.env" 'OTHER=1'
+row81 "82 the reference without the .env line" bun "$E81" "0 "
+rm "$E81/bunfig.toml"; w "$E81/.env" 'MY_REG=https://s3cr3t-value.invalid/'
+row81 "82 the .env line without the reference" bun "$E81" "0 "
+w "$E81/.npmrc" '//reg.invalid/:_authToken=${NPM_TOKEN}'
+w "$E81/.env" 'NPM_TOKEN=s3cr3t-value'
+row81 "82 \${NPM_TOKEN} in .npmrc, set in .env" bun "$E81" "1 bun would read NPM_TOKEN from .env $ENVR"
+rm "$E81/.npmrc" "$E81/.env"
+mkdir -p "$E81/.env"
+row81 "82 a .env that is a folder" bun "$E81" "1 .env could not be read; the check cannot tell whether bun takes settings from it"
+rmdir "$E81/.env"
+Z82="$HOME/t82/none"; mkdir -p "$Z82"
+w "$Z82/.env" "$SEC"
+row81 "82 no project: BUN_CONFIG_REGISTRY" bun "$Z82" "1 bun would read BUN_CONFIG_REGISTRY from .env $ENVR"
+w "$Z82/.env" 'NPM_TOKEN=s3cr3t-value'
+row81 "82 no project: NPM_TOKEN only" bun "$Z82" "0 "
+check "82 no project: mode" none "$PROJ_MODE"
+rm -r "$HOME/t82"
+
+# --- 83. the whole real tree and HOME around the P9 layouts -------------------------------------
+outside() { ls -A "$T" | grep -v '^run[0-9]*$' | grep -v '^out81$'; }
+O83="$(outside)"
+S83="$(treesum "$HOME")"
+prep bun "$F70"; w "$PROJ_COPY/bun.lock" '{}'; settle bun; hg_project_verify; vr=$?
+check "83 layout 70: prepare, settle, verify" "0 0 0" "$RC $SR $vr"
+check "83 layout 70: HOME identical" "$S83" "$(treesum "$HOME")"
+S83="$(treesum "$HOME")"
+prep npm "$W78/m"; w "$PROJ_COPY/package-lock.json" '{}'; settle npm
+check "83 layout 78: prepare 0, settle 1" "0 1" "$RC $SR"
+check "83 layout 78: HOME identical" "$S83" "$(treesum "$HOME")"
+w "$E81/.env" "$SEC"; S83="$(treesum "$HOME")"
+prep bun "$E81"
+check "83 layout 81: prepare 1" 1 "$RC"
+check "83 layout 81: HOME identical" "$S83" "$(treesum "$HOME")"
+check "83 nothing created outside \$TMP" "$O83" "$(outside)"
+rm "$E81/.env"
 
 echo
 if [ "$FAILS" -eq 0 ]; then echo "add-project: all checks passed ($OKS ok)"; else echo "add-project: $FAILS check(s) failed ($OKS ok)"; fi

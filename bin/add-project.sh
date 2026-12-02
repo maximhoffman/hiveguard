@@ -22,7 +22,7 @@
 #        HOME, HIVEGUARD_ADD_MAX_MANIFESTS (default 2000).
 # Sets:  PROJ_MODE PROJ_TOP PROJ_COPY PROJ_COPY_CWD PROJ_PKG PROJ_CANDS
 #        (prepare / empty); PROJ_NEW_LOCK PROJ_LOCK_NAME PROJ_ROOT PROJ_BASE
-#        PROJ_BASE_SUM PROJ_SETTLED (settle); on a refusal UNCHECKED_REASON and
+#        PROJ_BASE_SUM PROJ_MIGRATED_FROM PROJ_SETTLED (settle); on a refusal UNCHECKED_REASON and
 #        UNCHECKED_HINT. PROJ_SUMS is internal: the checksum record of the real
 #        files that hg_project_verify compares against.
 #
@@ -56,28 +56,42 @@ fi
 #   _HGP_FOLDER   nearest = the nearest folder above with the manifest;
 #                 current = the current folder only (and no "above" stop)
 #   _HGP_RELEASES 1 = also copy .yarn/releases/* next to each Yarn settings file
+#   _HGP_NM13     stop 13 (installed packages, no lockfile): the lockfile the
+#                 reason names, or empty = the manager is not under it (P9, S2)
+#   _HGP_NM13H    its hint
+#   _HGP_PMGR     1 = a "packageManager" entry above is not passed over unless
+#                 the project chain has one too (pnpm, stops 1 and 4; P9, S4)
+#   _HGP_ENV      1 = stop 14, .env files that change resolution (bun; P9, S5)
 # ---------------------------------------------------------------------------
 _hgp_table() {
   _HGP_MAN=package.json; _HGP_SET=""; _HGP_WS=""; _HGP_WATCH=""; _HGP_ABOVESET=""
   _HGP_NONESET=""; _HGP_LIFT=0
   _HGP_DECL=none; _HGP_STOPS=""; _HGP_EXTRA=""; _HGP_SPECIAL=""; _HGP_FOLDER=nearest
-  _HGP_RELEASES=0
+  _HGP_RELEASES=0; _HGP_NM13=""; _HGP_NM13H=""; _HGP_PMGR=0; _HGP_ENV=0
   case "$1" in
     npm)
       _HGP_SET=".npmrc"; _HGP_DECL=json-workspaces; _HGP_LIFT=1
       # npm-shrinkwrap.json: npm uses it and ignores package-lock.json when
       # both exist; the baseline is whichever file npm rewrote.
-      _HGP_WATCH="npm-shrinkwrap.json package-lock.json"; _HGP_EXTRA=yarn.lock ;;
+      _HGP_WATCH="npm-shrinkwrap.json package-lock.json"; _HGP_EXTRA=yarn.lock
+      _HGP_NM13=package-lock.json
+      _HGP_NM13H="write the lockfile first (npm install --package-lock-only --ignore-scripts), then repeat" ;;
     pnpm)
       _HGP_SET=".npmrc"; _HGP_WS=pnpm-workspace.yaml; _HGP_LIFT=1
       _HGP_WATCH=pnpm-lock.yaml; _HGP_DECL=ws-file
-      _HGP_STOPS=".pnpmfile.cjs .pnpmfile.mjs"; _HGP_SPECIAL=pnpm-hook ;;
+      _HGP_STOPS=".pnpmfile.cjs .pnpmfile.mjs"; _HGP_SPECIAL=pnpm-hook
+      # stop 13 for pnpm from memory, until probe S6 (D§9.4)
+      _HGP_NM13=pnpm-lock.yaml; _HGP_NM13H="create pnpm-lock.yaml first, then repeat"
+      _HGP_PMGR=1 ;;
     yarn)
       _HGP_SET=".npmrc .yarnrc .yarnrc.yml"; _HGP_ABOVESET="$_HGP_SET"
       _HGP_WATCH=yarn.lock; _HGP_DECL=json-workspaces; _HGP_SPECIAL=yarn-plugins
       _HGP_RELEASES=1 ;;
     bun)
-      _HGP_SET=".npmrc bunfig.toml"; _HGP_LIFT=1
+      # _HGP_EXTRA: other managers' lockfiles, copied only from a folder with
+      # neither bun.lock nor bun.lockb — bun converts them (P9, S1).
+      _HGP_SET=".npmrc bunfig.toml"; _HGP_LIFT=1; _HGP_ENV=1
+      _HGP_EXTRA="package-lock.json pnpm-lock.yaml yarn.lock"
       _HGP_WATCH="bun.lock bun.lockb"; _HGP_DECL=json-workspaces; _HGP_SPECIAL=bun-save ;;
     uv)
       _HGP_MAN=pyproject.toml; _HGP_SET="uv.toml .python-version"; _HGP_ABOVESET=uv.toml
@@ -118,7 +132,63 @@ _hgp_tmpok() { [ -n "${TMP:-}" ] && [ -d "$TMP" ]; }
 _hgp_reset() {
   PROJ_MODE=""; PROJ_TOP=""; PROJ_COPY=""; PROJ_COPY_CWD=""; PROJ_PKG=""; PROJ_CANDS=""
   PROJ_ROOT=""; PROJ_NEW_LOCK=""; PROJ_LOCK_NAME=""; PROJ_BASE=""; PROJ_BASE_SUM=""
-  PROJ_SETTLED=""; PROJ_NOCHANGE=""; PROJ_SUMS=""; _HGP_READY=""; _HGP_LOCK_SUM=""
+  PROJ_SETTLED=""; PROJ_NOCHANGE=""; PROJ_MIGRATED_FROM=""; PROJ_SUMS=""; _HGP_READY=""; _HGP_LOCK_SUM=""
+  _HGP_PMCHAIN=0; _HGP_PMHIT=""
+}
+
+# A path for a reason, with $HOME written as ~ (stop 13).
+_hgp_tilde() {
+  _HGP_T="$1"
+  if [ -n "${_HGP_HOME:-}" ] && [ "$_HGP_HOME" != / ]; then
+    case "$1" in "$_HGP_HOME") _HGP_T="~" ;; "$_HGP_HOME"/*) _HGP_T="~${1#"$_HGP_HOME"}" ;; esac
+  fi
+}
+
+# Stop 13 (P9, S2): real folder $1 holds installed packages where the manager
+# creates its lockfile.
+_hgp_stop13() {
+  _hgp_join "$1" node_modules; _hgp_tilde "$_HGP_J"
+  _hgp_stop "this project has installed packages ($_HGP_T) and no $_HGP_NM13; $2 would start from the installed versions, which the check does not copy" "$_HGP_NM13H"
+}
+
+# Stop 14 (P9, S5; bun): the .env files of the folders $3… (absolute). $1 =
+# the copy top (relative names in the reason) or empty (no project: the bare
+# name), $2 = the names the project's bunfig.toml / .npmrc refer to as $NAME
+# or ${NAME}. Only names leave a .env file: each line is read by grep inside
+# a pipeline that cuts the matched name, never into a variable or a file.
+_hgp_env() {
+  local top="$1" refs="$2" d e p rf n rc v; shift 2
+  for d in "$@"; do
+    for e in .env .env.local .env.development .env.production .env.test \
+             .env.development.local .env.production.local .env.test.local; do
+      _hgp_join "$d" "$e"; p="$_HGP_J"
+      _hgp_has "$p" || continue
+      if [ -n "$top" ]; then rf="${p#"$top"/}"; else rf="$e"; fi
+      grep -c '' "$p" > /dev/null 2>&1; rc=$?
+      if [ ! -f "$p" ] || [ ! -r "$p" ] || [ "$rc" -gt 1 ]; then
+        _hgp_stop "$rf could not be read; the check cannot tell whether bun takes settings from it"; return 1
+      fi
+      # (a) BUN_CONFIG_… / NPM_CONFIG_…, any case, not inside a longer name.
+      n="$(grep -v '^[[:space:]]*#' "$p" 2>/dev/null \
+           | grep -Eio '(^|[^A-Za-z0-9_])(BUN|NPM)_CONFIG_[A-Za-z0-9_]*' \
+           | sed -E 's/^[^A-Za-z0-9_]//' | sed -n '1p')"
+      case "$n" in ''|*[!A-Za-z0-9_]*) n="" ;; esac
+      # (b) a name the copied settings files use, as a whole word.
+      if [ -z "$n" ]; then
+        for v in $refs; do
+          if grep -v '^[[:space:]]*#' "$p" 2>/dev/null | grep -Eq "(^|[^A-Za-z0-9_])$v([^A-Za-z0-9_]|\$)"; then
+            n="$v"; break
+          fi
+        done
+      fi
+      if [ -n "$n" ]; then
+        _hgp_stop "bun would read $n from $rf when it resolves; the check never copies .env files" \
+          "set $n in your shell instead of in $rf, then repeat"
+        return 1
+      fi
+    done
+  done
+  return 0
 }
 
 # The walk (D§4.1): from the current folder up to the boundary — the first
@@ -163,9 +233,16 @@ _hgp_scan_up() {
       if [ "$set" = 1 ] && [ "$d" = "$_HGP_HOME" ] && _hgp_in "$n" "$_HGP_USERSET"; then continue; fi
       _hgp_join "$d" "$n"
       _hgp_has "$_HGP_J" || continue
+      _HGP_PMHIT=""
       if [ "$kind" != none ] && _hgp_passover "$d" "$n"; then continue; fi
       case "$kind" in
-        project) _hgp_stop "a $n above the project ($_HGP_J) may change what gets installed; not covered" ;;
+        project)
+          if [ -n "$_HGP_PMHIT" ]; then
+            _hgp_stop "a package.json above the project ($_HGP_PMHIT) names the package manager for this folder (\"packageManager\"); the check's copy would not see it; not covered" \
+              "put a \"packageManager\" entry into this project's package.json, then repeat"
+          else
+            _hgp_stop "a $n above the project ($_HGP_J) may change what gets installed; not covered"
+          fi ;;
         none)
           if [ "$set" = 0 ]; then
             _hgp_stop "a $n above this folder ($_HGP_J) may change what gets installed; not covered"
@@ -198,7 +275,16 @@ _hgp_passover() {
   grep -q '[\]u' "$m" 2>/dev/null; rc=$?
   [ "$rc" -eq 1 ] || return 1
   grep -qF '"workspaces"' "$m" 2>/dev/null; rc=$?
-  [ "$rc" -eq 1 ]
+  [ "$rc" -eq 1 ] || return 1
+  # (P9, S4) pnpm: corepack takes the pnpm version from the nearest manifest
+  # with a "packageManager" entry, workspace or not. Passed over only when a
+  # package.json of the project chain (current folder to copy top) has one.
+  if [ "$_HGP_PMGR" = 1 ]; then
+    grep -qF '"packageManager"' "$m" 2>/dev/null; rc=$?
+    [ "$rc" -le 1 ] || return 1
+    if [ "$rc" -eq 0 ] && [ "${_HGP_PMCHAIN:-0}" != 1 ]; then _HGP_PMHIT="$m"; return 1; fi
+  fi
+  return 0
 }
 
 # Stop 4 for the parent of $TMP and every folder above it.
@@ -370,7 +456,7 @@ _hgp_content() {
           [ "$rc" -le 1 ] || { _hgp_stop "the project could not be copied: $rel could not be read"; return 1; }
           [ "$rc" -eq 0 ] && { _hgp_stop "this project names a pnpm hook file in $rel (pnpmfile); the check does not run project code"; return 1; }
         fi
-        # (re-review M3c) interim, lift after probe P9: configuration
+        # (re-review M3c; kept after probe P9, S3) configuration
         # dependencies can load a hook file without the word pnpmfile —
         # the same class as the hook-file stop.
         if [ "$b" != .npmrc ]; then
@@ -437,7 +523,7 @@ _hgp_declares() {
 # ---------------------------------------------------------------------------
 hg_project_prepare() {
   local mgr="${1:-}" cwd i j k n f rel b rc pkg_i=-1 top_i=-1 max names=() prune=() hits=() mans=0 rdirs="" d s p r
-  local ups=() upj=() cr cs cpath
+  local ups=() upj=() cr cs cpath conv=() refs out
   _hgp_reset
   _hgp_table "$mgr" || { _hgp_stop "internal: no project rules for '$mgr'"; return 1; }
   _hgp_tmpok || { _hgp_stop "internal: no temp folder for the project copy"; return 1; }
@@ -465,10 +551,11 @@ hg_project_prepare() {
       i=$((i + 1))
     done
 
-    # Outside a project (stop 3, npm stop 7, stop 4).
+    # Outside a project (stop 3, npm stop 7, stop 14, stop 4).
     if [ "$pkg_i" -lt 0 ]; then
       _hgp_scan_up "$cwd" none || return 1
       if [ "$mgr" = npm ]; then _hgp_check_nm_up "$cwd" || return 1; fi
+      if [ "$_HGP_ENV" = 1 ]; then _hgp_env "" "" "$cwd" || return 1; fi
       _hgp_check_tmp || return 1
       PROJ_MODE=none
       return 0
@@ -484,6 +571,19 @@ hg_project_prepare() {
       i=$((i + 1))
     done
     [ "${_HGP_CHAIN[$top_i]}" != / ] || { _hgp_stop "the project could not be copied: / is not copied"; return 1; }
+    # pnpm (P9, S4): does a package.json of the chain, current folder to copy
+    # top, carry its own "packageManager" entry? Unreadable = no (errs toward
+    # the stop).
+    if [ "$_HGP_PMGR" = 1 ]; then
+      i=0
+      while [ "$i" -le "$top_i" ]; do
+        _hgp_join "${_HGP_CHAIN[$i]}" package.json
+        if [ ! -L "$_HGP_J" ] && [ -f "$_HGP_J" ] && grep -qF '"packageManager"' "$_HGP_J" 2>/dev/null; then
+          _HGP_PMCHAIN=1; break
+        fi
+        i=$((i + 1))
+      done
+    fi
 
     # Stop 1 above the top; npm stop 7 below the package folder.
     _hgp_parent "${_HGP_CHAIN[$top_i]}"
@@ -587,13 +687,42 @@ hg_project_prepare() {
         r="$(_hgp_firstline "$_HGP_DIR/behind")"; _hgp_linkstop "${r#"$PROJ_TOP"/}"; return 1
       fi
     done < "$_HGP_DIR/links"
+    # Stop 14 (bun): .env files from the current folder up to the copy top,
+    # against BUN_CONFIG_/NPM_CONFIG_ and the names the project's bunfig.toml
+    # and .npmrc use. Before anything of the project is copied; the hits are
+    # checked regular files by now. No .env name is on any copy list.
+    if [ "$_HGP_ENV" = 1 ]; then
+      refs=""
+      for f in "${hits[@]+"${hits[@]}"}"; do
+        case "${f##*/}" in bunfig.toml|.npmrc) ;; *) continue ;; esac
+        out="$(grep -Eo '[$][{]?[A-Za-z_][A-Za-z0-9_]*' "$f")"; rc=$?
+        [ "$rc" -le 1 ] || { _hgp_stop "the project could not be copied: ${f#"$PROJ_TOP"/} could not be read"; return 1; }
+        for r in $out; do
+          r="${r#\$}"; r="${r#\{}"
+          _hgp_in "$r" "$refs" || refs="$refs $r"
+        done
+      done
+      _hgp_env "$PROJ_TOP" "$refs" "${_HGP_CHAIN[@]:0:$((top_i + 1))}" || return 1
+    fi
     # The copy, relative paths kept.
     for f in "${hits[@]+"${hits[@]}"}"; do
       rel="${f#"$PROJ_TOP"/}"; b="${f##*/}"
       if _hgp_in "$b" "$_HGP_EXTRA"; then
-        # npm: yarn.lock is a version hint only where no npm lockfile is.
-        _hgp_has "${f%/*}/npm-shrinkwrap.json" && continue
-        _hgp_has "${f%/*}/package-lock.json" && continue
+        if [ "$mgr" = bun ]; then
+          # bun (P9, S1): converted only where the folder has no bun lockfile.
+          _hgp_has "${f%/*}/bun.lock" && continue
+          _hgp_has "${f%/*}/bun.lockb" && continue
+          if [ "$b" = pnpm-lock.yaml ] && _hgp_has "${f%/*}/pnpm-workspace.yaml"; then
+            _hgp_dirof "$rel"; r="pnpm-workspace.yaml"; [ "$_HGP_D" = . ] || r="$_HGP_D/$r"
+            _hgp_stop "a pnpm workspace ($r) without a bun.lock: bun would convert it, and the check does not copy that file; not covered"
+            return 1
+          fi
+          conv+=("$rel")
+        else
+          # npm: yarn.lock is a version hint only where no npm lockfile is.
+          _hgp_has "${f%/*}/npm-shrinkwrap.json" && continue
+          _hgp_has "${f%/*}/package-lock.json" && continue
+        fi
       fi
       _hgp_copy "$rel" || return 1
       if [ "$_HGP_RELEASES" = 1 ]; then
@@ -654,33 +783,17 @@ hg_project_prepare() {
 $PROJ_CANDS
 EOF
   fi
-  # Candidate folders in the real project: what the manager starts from there
-  # and the copy does not hold (re-review M3a, M3b).
-  if [ "$mgr" = bun ] || [ "$mgr" = npm ]; then
-    while IFS= read -r d; do
-      if [ "$d" = . ]; then r="$PROJ_TOP"; else r="$PROJ_TOP/$d"; fi
-      if [ "$mgr" = bun ] && ! _hgp_has "$r/bun.lock"; then
-        # interim, lift after probe P9: without a bun.lock, bun takes the
-        # versions from another manager's lockfile, which is not copied.
-        for f in package-lock.json yarn.lock pnpm-lock.yaml; do
-          if _hgp_has "$r/$f"; then
-            _hgp_stop "a $f without a bun.lock beside it ($r/$f) would make bun start from that lockfile, which the check does not copy; not covered"
-            return 1
-          fi
-        done
-      fi
-      if [ "$mgr" = npm ] && _hgp_has "$r/node_modules" \
-         && ! _hgp_has "$r/package-lock.json" && ! _hgp_has "$r/npm-shrinkwrap.json"; then
-        # interim, lift after probe P9: without a lockfile npm starts from
-        # what is installed, and the copy has no node_modules. Every
-        # candidate, not only the package folder: a member's install starts
-        # from the workspace root's node_modules.
-        _hgp_stop "a node_modules folder without an npm lockfile beside it ($r/node_modules) makes npm start from what is installed there, which the check does not copy; not covered"
-        return 1
-      fi
-    done <<EOF
-$PROJ_CANDS
-EOF
+  # Stop 13 before the run (P9, S2): the package folder is the only
+  # candidate, holds node_modules and none of the watched lockfiles — the
+  # manager creates its lockfile there from the installed packages. Every
+  # other layout is decided in the settle step, where the lockfile appears.
+  if [ -n "$_HGP_NM13" ] && [ "$PROJ_CANDS" = "$PROJ_PKG" ]; then
+    if [ "$PROJ_PKG" = . ]; then r="$PROJ_TOP"; else r="$PROJ_TOP/$PROJ_PKG"; fi
+    if _hgp_has "$r/node_modules"; then
+      s=0
+      for f in $_HGP_WATCH; do _hgp_has "$r/$f" && s=1; done
+      if [ "$s" = 0 ]; then _hgp_stop13 "$r" "$mgr"; return 1; fi
+    fi
   fi
 
   # The record: every watched lockfile in the copy, its checksum, and a
@@ -698,6 +811,21 @@ EOF
       _hgp_stop "internal: $rel in your project changed during the check"; return 1
     fi
     printf '%s %s\n' "$s" "$rel" >> "$_HGP_DIR/pre.sums"
+  done
+  # bun (P9, S1): the copied lockfiles of other managers, saved the same way
+  # in a list of their own — never part of the settle comparison.
+  : > "$_HGP_DIR/pre.conv" || { _hgp_stop "internal: the lockfile record could not be made"; return 1; }
+  for rel in "${conv[@]+"${conv[@]}"}"; do
+    _hgp_dirof "$rel"
+    mkdir -p "$_HGP_DIR/pre/$_HGP_D" && cp "$PROJ_COPY/$rel" "$_HGP_DIR/pre/$rel" 2> "$_HGP_DIR/err" || {
+      _hgp_stop "the project could not be copied: $(_hgp_firstline "$_HGP_DIR/err")"; return 1; }
+    s="$(hg_sum "$PROJ_COPY/$rel")" || s=""
+    p="$(hg_sum "$_HGP_DIR/pre/$rel")" || p=""
+    r="$(hg_sum "$PROJ_TOP/$rel")" || r=""
+    if [ -z "$s" ] || [ "$p" != "$s" ] || [ "$r" != "$s" ]; then
+      _hgp_stop "internal: $rel in your project changed during the check"; return 1
+    fi
+    printf '%s %s\n' "$s" "$rel" >> "$_HGP_DIR/pre.conv"
   done
   # The package folder's manifest, for the settle step's "changed nothing" test.
   p=""; [ "$PROJ_PKG" = . ] || p="$PROJ_PKG/"
@@ -758,7 +886,7 @@ hg_project_empty() {
       printf '%s\n' '{"name":"hiveguard-resolve","private":true}' > "$PROJ_COPY/package.json" || {
         _hgp_stop "internal: the empty project could not be made"; return 1; } ;;
   esac
-  : > "$_HGP_DIR/pre.sums" || { _hgp_stop "internal: the empty project could not be made"; return 1; }
+  : > "$_HGP_DIR/pre.sums" && : > "$_HGP_DIR/pre.conv" || { _hgp_stop "internal: the empty project could not be made"; return 1; }
   PROJ_COPY_CWD="$PROJ_COPY"
   PROJ_CANDS=.
   PROJ_MODE=none
@@ -773,7 +901,8 @@ hg_project_empty() {
 # ---------------------------------------------------------------------------
 hg_project_settle() {
   local mgr="${1:-}" f rel line sum lsum old changed=() watch=() bname n rc d keep=1 pkg p same=1 nochange=""
-  PROJ_NOCHANGE=""
+  local isnew=1 c mig="" migs=0 migrel=""
+  PROJ_NOCHANGE=""; PROJ_MIGRATED_FROM=""
   _hgp_tmpok || { _hgp_stop "internal: no temp folder for the project copy"; return 1; }
   if [ "${PROJ_SETTLED:-}" = 1 ]; then _hgp_stop "internal: the lockfile was already settled"; return 1; fi
   if [ -z "${_HGP_READY:-}" ] || [ "$_HGP_READY" != "$mgr" ] || [ -z "${PROJ_COPY:-}" ] \
@@ -865,6 +994,38 @@ hg_project_settle() {
        return 1 ;;
   esac
 
+  # Is the lockfile new (no pre-run record)?
+  while IFS= read -r line; do
+    if [ "${line:65}" = "$rel" ]; then isnew=0; break; fi
+  done < "$_HGP_DIR/pre.sums"
+
+  # Stop 13 in the settle step (P9, S2; project mode): a new lockfile, and
+  # installed packages in its real folder or a candidate folder below it.
+  if [ "$PROJ_MODE" = project ] && [ -n "$_HGP_NM13" ] && [ "$isnew" = 1 ] && [ -z "$nochange" ]; then
+    _hgp_home
+    while IFS= read -r c; do
+      [ -n "$c" ] || continue
+      if [ "$d" = . ] || [ "$c" = "$d" ]; then :; else case "$c" in "$d"/*) ;; *) continue ;; esac; fi
+      if [ "$c" = . ]; then p="$PROJ_TOP"; else p="$PROJ_TOP/$c"; fi
+      if _hgp_has "$p/node_modules"; then _hgp_stop13 "$p" "$mgr"; return 1; fi
+    done <<EOF
+$d
+$PROJ_CANDS
+EOF
+  fi
+
+  # bun (P9, S1): a new bun.lock in a folder whose other-manager lockfiles
+  # were copied. Their names; exactly one → its pre-run copy is the baseline.
+  if [ "$mgr" = bun ] && [ "$bname" = bun.lock ] && [ "$isnew" = 1 ] && [ -z "$nochange" ]; then
+    if [ ! -f "$_HGP_DIR/pre.conv" ]; then _hgp_stop "internal: the lockfile record could not be read"; return 1; fi
+    while IFS= read -r line; do
+      _hgp_dirof "${line:65}"
+      [ "$_HGP_D" = "$d" ] || continue
+      migrel="${line:65}"; old="${line:0:64}"
+      mig="${mig:+$mig }${migrel##*/}"; migs=$((migs + 1))
+    done < "$_HGP_DIR/pre.conv"
+  fi
+
   # (re-review L2) The settled lockfile's checksum: hg_project_verify refuses
   # when it changes afterwards (a settle called before the manager ran).
   if [ -L "$PROJ_COPY/$rel" ] || [ ! -f "$PROJ_COPY/$rel" ]; then
@@ -901,8 +1062,20 @@ hg_project_settle() {
       PROJ_BASE="$_HGP_DIR/before/$bname"
       PROJ_BASE_SUM="$sum"
     fi
+  elif [ "$migs" = 1 ]; then
+    # The single converted lockfile, from its pre-run copy, under its own name.
+    f="${migrel##*/}"
+    mkdir -p "$_HGP_DIR/before" && cp "$_HGP_DIR/pre/$migrel" "$_HGP_DIR/before/$f" 2> "$_HGP_DIR/err" || {
+      _hgp_stop "internal: the saved lockfile could not be copied ($(_hgp_firstline "$_HGP_DIR/err"))"; return 1; }
+    sum="$(hg_sum "$_HGP_DIR/before/$f")" || sum=""
+    if [ -z "$old" ] || [ "$sum" != "$old" ]; then
+      _hgp_stop "internal: the saved lockfile does not match its record"; return 1
+    fi
+    PROJ_BASE="$_HGP_DIR/before/$f"
+    PROJ_BASE_SUM="$sum"
   fi
   _HGP_LOCK_SUM="$lsum"
+  PROJ_MIGRATED_FROM="$mig"
   PROJ_NOCHANGE="$nochange"
   PROJ_SETTLED=1
   return 0
