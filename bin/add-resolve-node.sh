@@ -610,14 +610,14 @@ _hgr_node_env_stops() {  # manager dir (under $TMP)
 # plain line, 25 clean with a yarnPath (printed). (B1) The first content line's
 # indent is the top level; deeper lines are values; a line left of it, or a
 # tab in an indent, is not read.
-_HGR_NODE_YML_AWK='function unq(s,  c) { c = substr(s, 1, 1); if ((c == "\"" || c == "\047") && length(s) >= 2 && substr(s, length(s), 1) == c) s = substr(s, 2, length(s) - 2); return s }'$'\n''/^[ \t]*#/ || /^[ \t]*$/ || /^(---|\.\.\.)[ \t]*$/ { next }'$'\n''/^ *\t/ { r = 23; exit }'$'\n''{ match($0, /^ */); i = RLENGTH; if (!hb) { hb = 1; base = i } }'$'\n''i > base { next }'$'\n''i < base { r = 23; exit }'$'\n''{ l = substr($0, i + 1); p = match(l, /:([ \t]|$)/); if (!p) { r = 23; exit } k = substr(l, 1, p - 1); if (index(k, "\\")) { r = 23; exit } k = unq(k); if (k !~ /^[A-Za-z][A-Za-z0-9]*$/) { r = 23; exit } v = substr(l, p + 1); sub(/[ \t]+#.*$/, "", v); gsub(/^[ \t]+|[ \t]+$/, "", v); v = unq(v) }'$'\n''k == "plugins" { r = 20; exit }'$'\n''k == "yarnPath" { if (yps) { r = 23; exit } yps = 1; if (v ~ /^[\/~$]/ || index(v, "..")) { r = 21; exit } if (v !~ /^[A-Za-z0-9._][A-Za-z0-9._\/@+-]*$/) { r = 24; exit } yp = v; next }'$'\n''k ~ /^(injectEnvironmentFiles|lockfileFilename|installStatePath|pnpDataPath|pnpUnpluggedFolder|virtualFolder|patchFolder)$/ { key = k; r = 22; exit }'$'\n''END { if (r == 22) print key; if (r) exit r; if (yps) { print yp; exit 25 } exit 0 }'
+_HGR_NODE_YML_AWK='function unq(s,  c) { c = substr(s, 1, 1); if ((c == "\"" || c == "\047") && length(s) >= 2 && substr(s, length(s), 1) == c) s = substr(s, 2, length(s) - 2); return s }'$'\n''NR == 1 && substr($0, 1, 3) == "\357\273\277" { r = 23; exit }'$'\n''/^[ \t]*#/ || /^[ \t]*$/ || /^(---|\.\.\.)[ \t]*$/ { next }'$'\n''/^ *\t/ { r = 23; exit }'$'\n''{ match($0, /^ */); i = RLENGTH; if (!hb) { hb = 1; base = i } }'$'\n''i > base { next }'$'\n''i < base { r = 23; exit }'$'\n''{ l = substr($0, i + 1); p = match(l, /:([ \t]|$)/); if (!p) { r = 23; exit } k = substr(l, 1, p - 1); if (index(k, "\\")) { r = 23; exit } k = unq(k); if (k !~ /^[A-Za-z][A-Za-z0-9]*$/) { r = 23; exit } v = substr(l, p + 1); sub(/[ \t]+#.*$/, "", v); gsub(/^[ \t]+|[ \t]+$/, "", v); v = unq(v) }'$'\n''k == "plugins" { r = 20; exit }'$'\n''k == "yarnPath" { if (yps) { r = 23; exit } yps = 1; if (v ~ /^[\/~$]/ || index(v, "..")) { r = 21; exit } if (v !~ /^[A-Za-z0-9._][A-Za-z0-9._\/@+-]*$/) { r = 24; exit } yp = v; next }'$'\n''k ~ /^(injectEnvironmentFiles|lockfileFilename|installStatePath|pnpDataPath|pnpUnpluggedFolder|virtualFolder|patchFolder)$/ { key = k; r = 22; exit }'$'\n''k ~ /^(packageExtensions|catalog|catalogs)$/ { key = k; r = 26; exit }'$'\n''END { if (r == 22 || r == 26) print key; if (r) exit r; if (yps) { print yp; exit 25 } exit 0 }'
 # One .yarnrc (Yarn 1): 0 clean, 30 a command-line option (printed), 31
 # yarn-path outside the project, 32 a key that moves reads or writes
 # (printed), 33 a key the check cannot read, 34 a yarn-path that is not one
 # plain word, 35 clean with a yarn-path (printed). (B2) An unquoted key ends
 # at a blank, a colon or a comma, as in Yarn 1's own reader; a colon after
 # the key is dropped; a comma after a key (several keys) is not read.
-_HGR_NODE_YRC_AWK='function unq(s,  c) { c = substr(s, 1, 1); if ((c == "\"" || c == "\047") && length(s) >= 2 && substr(s, length(s), 1) == c) s = substr(s, 2, length(s) - 2); return s }'$'\n''/^[ \t]*#/ || /^[ \t]*$/ { next }'$'\n''{ l = $0; sub(/^[ \t]+/, "", l); if (substr(l, 1, 1) == "\"") { q = index(substr(l, 2), "\""); if (!q) { r = 33; exit } k = substr(l, 2, q - 1); rest = substr(l, q + 2) } else { m = match(l, /[:, \t]/); if (m) { k = substr(l, 1, m - 1); rest = substr(l, m) } else { k = l; rest = "" } } if (k == "" || index(k, "\\") || index(k, ",")) { r = 33; exit } sub(/^[ \t]+/, "", rest); if (substr(rest, 1, 1) == ",") { r = 33; exit } if (substr(rest, 1, 1) == ":") rest = substr(rest, 2); v = rest; gsub(/^[ \t]+|[ \t]+$/, "", v); v = unq(v); lk = tolower(k) }'$'\n''substr(k, 1, 2) == "--" { key = k; r = 30; exit }'$'\n''lk ~ /^yarn[-_]path$/ { if (yps) { r = 33; exit } yps = 1; if (v ~ /^[\/~$]/ || index(v, "..")) { r = 31; exit } if (v !~ /^[A-Za-z0-9._][A-Za-z0-9._\/@+-]*$/) { r = 34; exit } yp = v; next }'$'\n''lk ~ /^(modules[-_]folder|yarn[-_]offline[-_]mirror)$/ { key = k; r = 32; exit }'$'\n''END { if (r == 30 || r == 32) print key; if (r) exit r; if (yps) { print yp; exit 35 } exit 0 }'
+_HGR_NODE_YRC_AWK='function unq(s,  c) { c = substr(s, 1, 1); if ((c == "\"" || c == "\047") && length(s) >= 2 && substr(s, length(s), 1) == c) s = substr(s, 2, length(s) - 2); return s }'$'\n''NR == 1 && substr($0, 1, 3) == "\357\273\277" { r = 33; exit }'$'\n''/^[ \t]*#/ || /^[ \t]*$/ { next }'$'\n''{ l = $0; sub(/^[ \t]+/, "", l); if (substr(l, 1, 1) == "\"") { q = index(substr(l, 2), "\""); if (!q) { r = 33; exit } k = substr(l, 2, q - 1); rest = substr(l, q + 2) } else { m = match(l, /[:, \t]/); if (m) { k = substr(l, 1, m - 1); rest = substr(l, m) } else { k = l; rest = "" } } if (k == "" || index(k, "\\") || index(k, ",")) { r = 33; exit } sub(/^[ \t]+/, "", rest); if (substr(rest, 1, 1) == ",") { r = 33; exit } if (substr(rest, 1, 1) == ":") rest = substr(rest, 2); v = rest; gsub(/^[ \t]+|[ \t]+$/, "", v); v = unq(v); lk = tolower(k) }'$'\n''substr(k, 1, 2) == "--" { key = k; r = 30; exit }'$'\n''lk ~ /^yarn[-_]path$/ { if (yps) { r = 33; exit } yps = 1; if (v ~ /^[\/~$]/ || index(v, "..")) { r = 31; exit } if (v !~ /^[A-Za-z0-9._][A-Za-z0-9._\/@+-]*$/) { r = 34; exit } yp = v; next }'$'\n''lk ~ /^(modules[-_]folder|yarn[-_]offline[-_]mirror)$/ { key = k; r = 32; exit }'$'\n''END { if (r == 30 || r == 32) print key; if (r) exit r; if (yps) { print yp; exit 35 } exit 0 }'
 
 _hgr_node_yarn_file() {  # file where
   local f="$1" p="$2" w rc k
@@ -633,6 +633,7 @@ _hgr_node_yarn_file() {  # file where
         23) UNCHECKED_REASON="$p could not be read by the check (a key it cannot read); not covered" ;;
         24) UNCHECKED_REASON="$p names a Yarn release (yarnPath) in a form the check cannot read; not covered" ;;
         25) ;;
+        26) UNCHECKED_REASON="$p sets $w, which changes what packages depend on; not covered" ;;
         *) UNCHECKED_REASON="internal: $p could not be read" ;;
       esac ;;
     *)
@@ -868,6 +869,12 @@ _hgr_node_yarn1_npmrc() {  # dir (under $TMP)
   for f in "${files[@]}"; do
     [ -e "$f" ] || [ -L "$f" ] || continue
     case "$f" in "$d"/*) _hgr_node_rel "$d" "$f" ;; *) _hgr_node_tilde "$f" ;; esac
+    # (R2) a UTF-8 byte-order mark before the first key is not read
+    env LC_ALL=C head -c 3 "$f" > "$d/hgr.bom" 2>/dev/null || {
+      UNCHECKED_REASON="internal: $_HGR_NODE_T could not be read"; return 1; }
+    if [ "$(env LC_ALL=C od -An -tx1 "$d/hgr.bom" | tr -d ' \n')" = efbbbf ]; then
+      UNCHECKED_REASON="$_HGR_NODE_T could not be read by the check (a key it cannot read); not covered"; return 1
+    fi
     env LC_ALL=C grep -q -i -E "^[[:space:]]*[\"']?yarn[-_]offline[-_]mirror[\"']?[[:space:]]*(=|\$)" "$f" 2>/dev/null
     rc=$?
     case "$rc" in
@@ -932,13 +939,16 @@ _hgr_node_member_name() {  # → _HGR_NODE_MN, the package folder's name
 
 # (C) Packages fetched from a git repository (or exec: / portal:): yarn
 # prepares them by running the repository's own build steps, and the scanner
-# cannot read them. A manifest value that is one (an alias npm:name@… is
-# read after its @), by the last key of its place; jq fails on anything that
-# is not an object, which is a stop too.
-_HGR_NODE_GIT_JQ='def spec: if startswith("npm:") then sub("^npm:(@[^/@]+/)?[^/@]+@"; "") else . end;'$'\n''def gitlike: spec | (test("^(git|git\\+[A-Za-z0-9.+-]*|ssh|github|gitlab|bitbucket|exec|portal):") or (sub("#.*$"; "") | test("^[A-Za-z][A-Za-z0-9+.-]*://.*\\.git/?$")) or test("^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:") or test("^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+(#.*)?$"));'$'\n''[ ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "resolutions", "overrides") as $s | (.[$s] // empty) | objects | paths(type == "string") as $p | select(getpath($p) | gitlike) | $p[-1] | tostring ] | .[0] // empty'
+# cannot read them. A manifest value that is one (any case; an alias
+# npm:name@… is read after its @), by the last key of its place: the
+# dependency kinds, resolutions, overrides and (R1) the catalogs bun and Yarn
+# read from package.json. Prints "G<tab>name" for the first such value,
+# "C<tab>name" for the first value taken from a catalog, "K" when the file
+# holds a catalog. jq fails on anything that is not an object: a stop too.
+_HGR_NODE_GIT_JQ='def spec: ascii_downcase | if startswith("npm:") then sub("^npm:(@[^/@]+/)?[^/@]+@"; "") else . end;'$'\n''def gitlike: spec | (test("^(git|git\\+[a-z0-9.+-]*|ssh|github|gitlab|bitbucket|gist|exec|portal):") or (startswith("patch:") and test("git|bitbucket|gist")) or test("^https?://([^/@]+@)?(www\\.)?(github\\.com|gitlab\\.com|bitbucket\\.org)([:/#?]|$)") or (sub("#.*$"; "") | test("^[a-z][a-z0-9+.-]*://.*\\.git/?$")) or test("^[a-z0-9._-]+@[a-z0-9.-]+:") or test("^[a-z0-9][a-z0-9._-]*/[a-z0-9._-]+(#.*)?$"));'$'\n''def strs(o): o | objects | . as $o | paths(type == "string") as $p | [($p[-1] | tostring), ($o | getpath($p))];'$'\n''def deps: [ ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "resolutions", "overrides") as $s | strs(.[$s]) ];'$'\n''def cats: [ strs(.catalog), strs(.catalogs), strs(.workspaces | objects | .catalog), strs(.workspaces | objects | .catalogs) ];'$'\n''(deps + cats | map(select(.[1] | gitlike)) | .[0] // empty | "G\t" + .[0]),'$'\n''(deps | map(select(.[1] | ascii_downcase | startswith("catalog:"))) | .[0] // empty | "C\t" + .[0]),'$'\n''([ .catalog, .catalogs, (.workspaces | objects | (.catalog, .catalogs)) | objects ] | if length > 0 then "K" else empty end)'
 # A lockfile line that names one (registry integrity text removed first);
 # prints the entry's head (Yarn) or key (bun.lock): 10 found, 0 none.
-_HGR_NODE_GIT_AWK='/^[^ \t#{}]/ { h = $0; sub(/:[ \t]*$/, "", h) }'$'\n''/^    "[^"]+": \[/ { h = $0; sub(/^    "/, "", h); sub(/".*$/, "", h) }'$'\n''{ l = $0; gsub(/sha(1|256|384|512)-[A-Za-z0-9+\/=]+/, "", l); l = tolower(l) }'$'\n''index(l, "git+") || index(l, "git://") || index(l, "github:") || index(l, "gitlab:") || index(l, "bitbucket:") || index(l, "exec:") || index(l, "portal:") || index(l, "codeload.github.com") || index(l, ".git#") || index(l, ".git\"") || index(l, "ssh://") || index(l, "#commit=") { if (/^[^ \t]/) { x = $0; sub(/:[ \t]*$/, "", x) } else x = h; if (x == "") { x = $0; sub(/^[ \t]+/, "", x) } gsub(/"/, "", x); print x; f = 1; exit }'$'\n''END { exit f ? 10 : 0 }'
+_HGR_NODE_GIT_AWK='/^[^ \t#{}]/ { h = $0; sub(/:[ \t]*$/, "", h) }'$'\n''/^    "[^"]+": \[/ { h = $0; sub(/^    "/, "", h); sub(/".*$/, "", h) }'$'\n''{ l = $0; gsub(/sha(1|256|384|512)-[A-Za-z0-9+\/=]+/, "", l); l = tolower(l) }'$'\n''index(l, "git+") || index(l, "git://") || index(l, "github:") || index(l, "gitlab:") || index(l, "bitbucket:") || index(l, "gist:") || index(l, "exec:") || index(l, "portal:") || index(l, "codeload.github.com") || index(l, "github.com/") || index(l, "gitlab.com/") || index(l, "bitbucket.org/") || index(l, ".git#") || index(l, ".git\"") || index(l, "ssh://") || index(l, "#commit=") { if (/^[^ \t]/) { x = $0; sub(/:[ \t]*$/, "", x) } else x = h; if (x == "") { x = $0; sub(/^[ \t]+/, "", x) } gsub(/"/, "", x); print x; f = 1; exit }'$'\n''END { exit f ? 10 : 0 }'
 
 _hgr_node_git_shown() {  # text → _HGR_NODE_T, one line, at most 80 characters
   _HGR_NODE_T="${1//[[:cntrl:]]/?}"
@@ -953,9 +963,10 @@ _hgr_node_git_says() {  # manager
   return 0
 }
 # Before the manager runs: the copied package.json files and the lockfiles
-# the copy started with.
+# the copy started with. (R1) A value taken from a catalog when no copied
+# package.json holds a catalog: the check cannot see what it resolves to.
 _hgr_node_git_before() {  # manager dir (under $TMP)
-  local mgr="$1" d="$2" f w rc line rel
+  local mgr="$1" d="$2" f w rc line rel cat="" cats=0
   _hgr_node_copy_root "$d" || { UNCHECKED_REASON="internal: the copy could not be read before $mgr ran"; return 1; }
   find "$_HGR_NODE_CR" -name node_modules -prune -o -name package.json -type f -print > "$d/hgr.mans" 2> "$d/hgr.manserr"
   rc=$?
@@ -965,13 +976,22 @@ _hgr_node_git_before() {  # manager dir (under $TMP)
   _hgr_node_git_says "$mgr"
   while IFS= read -r f; do
     _hgr_node_rel "$d" "$f"; rel="$_HGR_NODE_T"
-    w="$(jq -r "$_HGR_NODE_GIT_JQ" "$f" 2>/dev/null)" || { UNCHECKED_REASON="internal: $rel could not be read"; return 1; }
-    if [ -n "$w" ]; then
-      _hgr_node_git_shown "$w"
-      UNCHECKED_REASON="$rel names a package fetched from a git repository ($_HGR_NODE_T); $_HGR_NODE_GW"
-      return 1
-    fi
+    jq -r "$_HGR_NODE_GIT_JQ" "$f" > "$d/hgr.gitjq" 2>/dev/null || { UNCHECKED_REASON="internal: $rel could not be read"; return 1; }
+    while IFS= read -r line; do
+      case "$line" in
+        G$'\t'*)
+          _hgr_node_git_shown "${line#G?}"
+          UNCHECKED_REASON="$rel names a package fetched from a git repository ($_HGR_NODE_T); $_HGR_NODE_GW"
+          return 1 ;;
+        C$'\t'*) [ -n "$cat" ] || { _hgr_node_git_shown "${line#C?}"; cat="$rel takes a package from a catalog ($_HGR_NODE_T)"; } ;;
+        K) cats=1 ;;
+        *) UNCHECKED_REASON="internal: $rel could not be read"; return 1 ;;
+      esac
+    done < "$d/hgr.gitjq"
   done < "$d/hgr.mans"
+  if [ -n "$cat" ] && [ "$cats" = 0 ]; then
+    UNCHECKED_REASON="$cat that the check cannot read; not covered"; return 1
+  fi
   for f in "$d/pre.sums" "$d/pre.conv"; do
     [ -f "$f" ] || { UNCHECKED_REASON="internal: the lockfile record could not be read"; return 1; }
   done

@@ -125,6 +125,24 @@ Source: Sonnet re-review and Opus round 2, 2026-12-02.
 6. **The tamper test matches error text** (`bin/safe-add:342`): a manager
    message containing ": readonly variable" stops the run with no override.
 
+## T12 — yarn and bun (`bin/add-resolve-node.sh`, `bin/add-project.sh`)
+
+Source: Fable and Opus reviews, Opus fix wave, Sonnet re-review, 2026-12-02.
+
+1. **Over-stops in the project copy:** a `plugins:` key at any depth of a
+   `.yarnrc.yml` and a folder inside `.yarn/releases` stop the check.
+2. **bun's preload scan is text-based** and over-stops.
+3. **The Yarn version is asked in the real folder before the `.env.yarn`
+   stop**, so Yarn reads that file once. The user's own file; low.
+4. **A second YAML document in `.yarnrc.yml`** indented deeper than the first
+   reads as a value. Yarn rejects multi-document files; low.
+5. **Backstop for every manager (owner decision, later task):** after the
+   install, compare the installed package set with the checked one.
+6. **cargo's where line still says "cargo may use either"** after `--locked`.
+7. **Test summaries print `failed=1` as a flag, not a count.**
+8. **Design 5.x:** `go get` is not offered (only `go install`); uv's checked
+   install carries `--no-build`; exit 2 for mixed forms exists for go only.
+
 ## Shared test helpers (`tests/add-helpers.sh`)
 
 1. **The colour strip fails on invalid bytes under a UTF-8 locale**, so the

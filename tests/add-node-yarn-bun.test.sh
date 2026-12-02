@@ -923,6 +923,88 @@ clr; bstub 0 "$(cpto "$SB/gitafter.bun.lock" bun.lock)"; osv "$SP_LP"
 run_add bun left-pad
 t "C after the run, bun: reason" why "the tree bun resolved names a package fetched from a git repository (dep); the check does not cover git packages; not covered"
 t "C after the run, bun: scanner not run" notrun osv-scanner
+# R1: git hosts over https, gist, patch over git, any case
+for s in 'https://github.com/u/r' 'https://github.com/u/r#main' 'https://github.com/u/r/tarball/main' 'https://gitlab.com/u/r' \
+         'https://www.github.com/u/r' 'https://me@bitbucket.org/u/r' 'http://GitHub.com/u/r' 'gist:abc' 'GIT+https://h.example/r' \
+         'Github:u/r' 'GITLAB:u/r' 'patch:a@github:u/r#p' 'patch:a@npm%3A1.0.0#~/gist.patch' 'NPM:foo@GitHub:a/b'; do
+  gitcase "R1 yarn $s" yarn "$HOME/gy" "{\"name\":\"app\",\"dependencies\":{\"foo\":\"$s\"}}"
+  t "C R1 yarn $s: reason" why "package.json names a package fetched from a git repository (foo); $GY"
+done
+for s in 'https://github.com/u/r/tarball/main' 'gist:abc' 'Github:u/r'; do
+  gitcase "R1 bun $s" bun "$HOME/gb" "{\"name\":\"app\",\"dependencies\":{\"foo\":\"$s\"}}"
+  t "C R1 bun $s: reason" why "package.json names a package fetched from a git repository (foo); $GB"
+done
+# R1: catalogs in package.json (bun and Yarn read them) are scanned the same way
+gitcase "R1 bun workspaces.catalog" bun "$HOME/gb" '{"name":"app","workspaces":{"packages":[],"catalog":{"foo":"github:a/b"}},"dependencies":{"foo":"catalog:"}}'
+t "C R1 bun workspaces.catalog: reason" why "package.json names a package fetched from a git repository (foo); $GB"
+gitcase "R1 bun workspaces.catalogs" bun "$HOME/gb" '{"name":"app","workspaces":{"packages":[],"catalogs":{"t":{"foo":"https://github.com/u/r"}}},"dependencies":{"foo":"catalog:t"}}'
+t "C R1 bun workspaces.catalogs: reason" why "package.json names a package fetched from a git repository (foo); $GB"
+gitcase "R1 bun top-level catalogs" bun "$HOME/gb" '{"name":"app","catalogs":{"t":{"foo":"gist:abc"}}}'
+t "C R1 bun top-level catalogs: reason" why "package.json names a package fetched from a git repository (foo); $GB"
+gitcase "R1 yarn catalog" yarn "$HOME/gy" '{"name":"app","catalog":{"foo":"Github:u/r"},"dependencies":{"foo":"catalog:"}}'
+t "C R1 yarn catalog: reason" why "package.json names a package fetched from a git repository (foo); $GY"
+for s in 'catalog:' 'catalog:default' 'CATALOG:x'; do
+  gitcase "R1 yarn $s with no catalog" yarn "$HOME/gy" "{\"name\":\"app\",\"dependencies\":{\"foo\":\"$s\"}}"
+  t "C R1 yarn $s with no catalog: reason" why "package.json takes a package from a catalog (foo) that the check cannot read; not covered"
+done
+gitcase "R1 bun catalog: with no catalog" bun "$HOME/gb" '{"name":"app","devDependencies":{"foo":"catalog:"}}'
+t "C R1 bun catalog: with no catalog: reason" why "package.json takes a package from a catalog (foo) that the check cannot read; not covered"
+# R1 controls: registry ranges, a tarball on another host, a registry patch, a catalog of registry ranges
+rm -rf "$HOME/gc"; mkproj "$HOME/gc" '{"name":"app","catalog":{"left-pad":"^1.3.0"},"dependencies":{"x":"https://h.example/x-1.0.0.tgz","y":"patch:y@npm%3A1.0.0#./p.patch","z":"npm:left-pad@^1","left-pad":"catalog:","w":"^2.0.0"}}'
+cd "$HOME/gc" || exit 1
+clr; ystub '4.19.0\n' 0 0 "$YW4"; osv "$SP_LP"; run_add yarn left-pad
+check "C R1 controls, yarn: no stop, exit 0" 0 "$ADD_RC"
+clr; bstub 0 "$(cpto "$BNL" bun.lock)"; osv "$SP_LP"; run_add bun left-pad
+check "C R1 controls, bun: no stop, exit 0" 0 "$ADD_RC"
+cd "$P" || exit 1
+# R1: git hosts in a baseline lockfile
+gitcase "R1 berry baseline lock, github tarball" yarn "$HOME/gy" '{"name":"app"}' yarn.lock \
+  "$(nl '__metadata:' '  version: 8' '' '"foo@https://github.com/u/r/tarball/main":' '  version: 1.0.0' '  resolution: "foo@https://github.com/u/r/tarball/main"')"
+t "C R1 berry baseline lock, github tarball: reason" why "yarn.lock names a package fetched from a git repository (foo@https://github.com/u/r/tarball/main); $GY"
+# R1: .yarnrc.yml keys that change what packages depend on
+for where in home copy; do
+  if [ "$where" = home ]; then yf="$HOME/.yarnrc.yml"; ys="~/.yarnrc.yml"; else yf="$P/.yarnrc.yml"; ys=".yarnrc.yml"; fi
+  for k in packageExtensions catalog catalogs; do
+    printf '%s:\n  "a@*":\n    x: github:u/r\n' "$k" > "$yf"
+    yrun; filestop "R1 $where .yarnrc.yml $k" yarn "$ys sets $k, which changes what packages depend on; not covered"
+  done
+  printf '  enableTelemetry: false\n  catalog:\n    a: ^1\n' > "$yf"
+  yrun; filestop "R1 $where .yarnrc.yml indented catalog" yarn "$ys sets catalog, which changes what packages depend on; not covered"
+  rm -f "$yf"
+done
+# R2: a UTF-8 BOM before the first key is not read
+printf '\357\273\277yarn-offline-mirror /x\n' > "$P/.yarnrc"
+yrun '1.22.22\n' "$YW1"; filestop "R2 .yarnrc with a BOM" yarn ".yarnrc could not be read by the check (a key it cannot read); not covered"
+rm -f "$P/.yarnrc"
+printf '\357\273\277yarn-offline-mirror=/m\n' > "$P/.npmrc"
+yrun '1.22.22\n' "$YW1"
+t "R2 .npmrc with a BOM: stop" eval 'why ".npmrc could not be read by the check (a key it cannot read); not covered" || outh "✖ NOT CHECKED — this project"'
+t "R2 .npmrc with a BOM: no add" eval '[ "$(stub_calls yarn)" -le 2 ]'
+rm -f "$P/.npmrc"
+printf '\357\273\277yarn-offline-mirror=/m\n' > "$HOME/.npmrc"
+yrun '1.22.22\n' "$YW1"
+t "R2 ~/.npmrc with a BOM: stop" why "~/.npmrc could not be read by the check (a key it cannot read); not covered"
+t "R2 ~/.npmrc with a BOM: no add" calls yarn 2
+rm -f "$HOME/.npmrc"
+# R3: yarnPath forms that pass, a parent path, command-line sections, a document marker
+mkdir -p "$P/.yarn/releases"; printf 'x\n' > "$P/.yarn/releases/y.cjs"
+printf 'yarnPath: ".yarn/releases/y.cjs"\n' > "$P/.yarnrc.yml"
+yrun; fileok "R3 yarnPath quoted"
+printf 'yarnPath: .yarn/releases/y.cjs # the pinned release\n' > "$P/.yarnrc.yml"
+yrun; fileok "R3 yarnPath with a trailing comment"
+printf -- '---\nyarnPath: .yarn/releases/y.cjs\n' > "$P/.yarnrc.yml"
+yrun; fileok "R3 .yarnrc.yml opening with ---"
+printf -- '---\nyarnPath: /opt/y.cjs\n' > "$P/.yarnrc.yml"
+yrun; filestop "R3 --- then an absolute yarnPath" yarn ".yarnrc.yml starts a Yarn release outside the project (yarnPath); not covered"
+printf 'yarnPath: .yarn/../../y.cjs\n' > "$P/.yarnrc.yml"
+yrun; filestop "R3 yarnPath with .." yarn ".yarnrc.yml starts a Yarn release outside the project (yarnPath); not covered"
+rm -rf "$P/.yarnrc.yml" "$P/.yarn"
+for o in '--install.ignore-engines true' '--add.exact true' '"--install.frozen-lockfile" false'; do
+  printf '%s\n' "$o" > "$P/.yarnrc"
+  k="${o%% *}"; k="${k//\"/}"
+  yrun '1.22.22\n' "$YW1"; filestop "R3 .yarnrc $k" yarn ".yarnrc adds command-line options to Yarn ($k); the check does not follow them; not covered"
+done
+rm -f "$P/.yarnrc"
 printf 'preload = ["./x.ts"]\n' > "$HOME/.bunfig.toml"
 brun; filestop "~/.bunfig.toml preload" bun "~/.bunfig.toml names code bun loads before it runs (preload); the check does not run it; not covered"
 rm -f "$HOME/.bunfig.toml"
@@ -1049,6 +1131,17 @@ out="$(PATH="$SB/sysbin" bash -c '
   rm -rf "$d/proj"; PROJ_COPY="$d/proj"
   if _hgr_node_sets_found "$d" .yarnrc.yml; then echo ok; else echo no; fi' _ "$SB/bin" "$SB/b3" 2>&1)"
 check "B3: roots from PROJ_COPY; unknown or missing roots fail closed" "$(nl no ok:1 ok:0 no no no no)" "$out"
+# the pnpm settings scan takes its root the same way
+mkdir -p "$SB/b3/pnpm/proj"
+out="$(PATH="$SB/sysbin" bash -c '
+  set -u; . "$1/add-gate.sh"; . "$1/add-project.sh"; . "$1/add-resolve-node.sh"
+  d="$2/pnpm"
+  for c in "" "$2/elsewhere" "$d/proj"; do
+    PROJ_COPY="$c"; UNCHECKED_REASON=""
+    if _hgr_node_pnpm_dirs "$d"; then echo ok; else echo "no:$UNCHECKED_REASON"; fi
+  done' _ "$SB/bin" "$SB/b3" 2>&1)"
+check "B3: the pnpm scan fails closed on an unknown root" \
+  "$(nl 'no:internal: the copy could not be read before pnpm ran' 'no:internal: the copy could not be read before pnpm ran' ok)" "$out"
 # F: bun.lockb named by the settle step is refused (direct call, settle stubbed)
 cd "$P" || exit 1
 clr; bstub 0 "$(cpto "$BNL" bun.lock)"
