@@ -1,0 +1,4188 @@
+{
+  "results": [
+    {
+      "source": {
+        "path": "@LOCK@",
+        "type": "lockfile"
+      },
+      "packages": [
+        {
+          "package": {
+            "name": "guzzlehttp/guzzle",
+            "version": "6.5.0",
+            "ecosystem": "Packagist",
+            "purl": "pkg:composer/guzzlehttp/guzzle@6.5.0",
+            "commit": "dbc2bc3a293ed6b1ae08a3651e2bfd213d19b6a5"
+          },
+          "groups": [
+            {
+              "ids": [
+                "GHSA-25mq-v84q-4j7r"
+              ],
+              "aliases": [
+                "CVE-2022-31090",
+                "GHSA-25mq-v84q-4j7r"
+              ],
+              "max_severity": "7.7"
+            },
+            {
+              "ids": [
+                "GHSA-94pj-82f3-465w"
+              ],
+              "aliases": [
+                "CVE-2026-67339",
+                "GHSA-94pj-82f3-465w"
+              ],
+              "max_severity": "5.3"
+            },
+            {
+              "ids": [
+                "GHSA-cwmx-hcrq-mhc3"
+              ],
+              "aliases": [
+                "BIT-drupal-2022-29248",
+                "CVE-2022-29248",
+                "DRUPAL-CORE-2022-010",
+                "GHSA-cwmx-hcrq-mhc3"
+              ],
+              "max_severity": "8.0"
+            },
+            {
+              "ids": [
+                "GHSA-cwxw-98qj-8qjx"
+              ],
+              "aliases": [
+                "CVE-2026-55767",
+                "GHSA-cwxw-98qj-8qjx"
+              ],
+              "max_severity": "5.8"
+            },
+            {
+              "ids": [
+                "GHSA-f283-ghqc-fg79"
+              ],
+              "aliases": [
+                "CVE-2026-67353",
+                "GHSA-f283-ghqc-fg79"
+              ],
+              "max_severity": "5.3"
+            },
+            {
+              "ids": [
+                "GHSA-f2wf-25xc-69c9",
+                "GHSA-w248-ffj2-4v5q"
+              ],
+              "aliases": [
+                "BIT-drupal-2022-31042",
+                "BIT-drupal-2022-31043",
+                "CVE-2022-31042",
+                "CVE-2022-31043",
+                "DRUPAL-CORE-2022-011",
+                "GHSA-f2wf-25xc-69c9",
+                "GHSA-w248-ffj2-4v5q"
+              ],
+              "max_severity": "7.5"
+            },
+            {
+              "ids": [
+                "GHSA-f7vp-7xgx-4w4r"
+              ],
+              "aliases": [
+                "CVE-2026-69245",
+                "GHSA-f7vp-7xgx-4w4r"
+              ],
+              "max_severity": "6.5"
+            },
+            {
+              "ids": [
+                "GHSA-g446-98w2-8p5w"
+              ],
+              "aliases": [
+                "CVE-2026-59883",
+                "GHSA-g446-98w2-8p5w"
+              ],
+              "max_severity": "4.7"
+            },
+            {
+              "ids": [
+                "GHSA-h95v-h523-3mw8"
+              ],
+              "aliases": [
+                "CVE-2026-67354",
+                "GHSA-h95v-h523-3mw8"
+              ],
+              "max_severity": "5.9"
+            },
+            {
+              "ids": [
+                "GHSA-q559-8m2m-g699"
+              ],
+              "aliases": [
+                "CVE-2022-31091",
+                "GHSA-q559-8m2m-g699"
+              ],
+              "max_severity": "7.7"
+            },
+            {
+              "ids": [
+                "GHSA-v5mv-p594-2x33"
+              ],
+              "aliases": [
+                "CVE-2026-69246",
+                "GHSA-v5mv-p594-2x33"
+              ],
+              "max_severity": "7.2"
+            },
+            {
+              "ids": [
+                "GHSA-wm3w-8rrp-j577"
+              ],
+              "aliases": [
+                "CVE-2026-67355",
+                "GHSA-wm3w-8rrp-j577"
+              ],
+              "max_severity": "5.9"
+            },
+            {
+              "ids": [
+                "GHSA-wpwq-4j6v-78m3"
+              ],
+              "aliases": [
+                "CVE-2026-55568",
+                "GHSA-wpwq-4j6v-78m3"
+              ],
+              "max_severity": "5.9"
+            }
+          ],
+          "vulnerabilities": [
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/06/GHSA-25mq-v84q-4j7r/GHSA-25mq-v84q-4j7r.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/guzzle",
+                    "purl": "pkg:composer/guzzlehttp/guzzle"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "6.5.8"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "4.0.0",
+                    "4.0.0-rc.1",
+                    "4.0.0-rc.2",
+                    "4.0.1",
+                    "4.0.2",
+                    "4.1.0",
+                    "4.1.1",
+                    "4.1.2",
+                    "4.1.3",
+                    "4.1.4",
+                    "4.1.5",
+                    "4.1.6",
+                    "4.1.7",
+                    "4.1.8",
+                    "4.2.0",
+                    "4.2.1",
+                    "4.2.2",
+                    "4.2.3",
+                    "4.2.4",
+                    "5.0.0",
+                    "5.0.1",
+                    "5.0.2",
+                    "5.0.3",
+                    "5.1.0",
+                    "5.2.0",
+                    "5.3.0",
+                    "5.3.1",
+                    "5.3.2",
+                    "5.3.3",
+                    "5.3.4",
+                    "6.0.0",
+                    "6.0.1",
+                    "6.0.2",
+                    "6.1.0",
+                    "6.1.1",
+                    "6.2.0",
+                    "6.2.1",
+                    "6.2.2",
+                    "6.2.3",
+                    "6.3.0",
+                    "6.3.1",
+                    "6.3.2",
+                    "6.3.3",
+                    "6.4.0",
+                    "6.4.1",
+                    "6.5.0",
+                    "6.5.1",
+                    "6.5.2",
+                    "6.5.3",
+                    "6.5.4",
+                    "6.5.5",
+                    "6.5.6",
+                    "6.5.7",
+                    "v1.0.3",
+                    "v1.0.4",
+                    "v2.0.0",
+                    "v2.0.1",
+                    "v2.0.2",
+                    "v2.0.3",
+                    "v2.0.4",
+                    "v2.0.5",
+                    "v2.1.0",
+                    "v2.1.1",
+                    "v2.1.2",
+                    "v2.1.3",
+                    "v2.1.4",
+                    "v2.2.0",
+                    "v2.2.1",
+                    "v2.2.2",
+                    "v2.2.3",
+                    "v2.2.4",
+                    "v2.3.2",
+                    "v2.4.0",
+                    "v2.4.1",
+                    "v2.5.0",
+                    "v2.6.0",
+                    "v2.6.1",
+                    "v2.6.2",
+                    "v2.6.3",
+                    "v2.6.4",
+                    "v2.6.5",
+                    "v2.6.6",
+                    "v2.7.0",
+                    "v2.7.1",
+                    "v2.7.2",
+                    "v2.8.0",
+                    "v2.8.1",
+                    "v2.8.2",
+                    "v2.8.3",
+                    "v2.8.4",
+                    "v2.8.5",
+                    "v2.8.6",
+                    "v2.8.7",
+                    "v2.8.8",
+                    "v3.0.0",
+                    "v3.0.1",
+                    "v3.0.2",
+                    "v3.0.3",
+                    "v3.0.4",
+                    "v3.0.5",
+                    "v3.0.6",
+                    "v3.0.7",
+                    "v3.1.0",
+                    "v3.1.1",
+                    "v3.1.2",
+                    "v3.2.0",
+                    "v3.3.0",
+                    "v3.3.1",
+                    "v3.4.0",
+                    "v3.4.1",
+                    "v3.4.2",
+                    "v3.4.3",
+                    "v3.5.0",
+                    "v3.6.0",
+                    "v3.7.0",
+                    "v3.7.1",
+                    "v3.7.2",
+                    "v3.7.3",
+                    "v3.7.4",
+                    "v3.8.0",
+                    "v3.8.1"
+                  ]
+                },
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/06/GHSA-25mq-v84q-4j7r/GHSA-25mq-v84q-4j7r.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/guzzle",
+                    "purl": "pkg:composer/guzzlehttp/guzzle"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "7.0.0"
+                        },
+                        {
+                          "fixed": "7.4.5"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "7.0.0",
+                    "7.0.1",
+                    "7.1.0",
+                    "7.1.1",
+                    "7.2.0",
+                    "7.3.0",
+                    "7.4.0",
+                    "7.4.1",
+                    "7.4.2",
+                    "7.4.3",
+                    "7.4.4"
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2022-31090"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-200",
+                  "CWE-212"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2022-06-21T16:57:10Z",
+                "nvd_published_at": "2022-06-27T22:15:00Z",
+                "severity": "HIGH"
+              },
+              "details": "### Impact\n\n`Authorization` headers on requests are sensitive information. When using our Curl handler, it is possible to use the `CURLOPT_HTTPAUTH` option to specify an `Authorization` header. On making a request which responds with a redirect to a URI with a different origin, if we choose to follow it, we should remove the `CURLOPT_HTTPAUTH` and `CURLOPT_USERPWD` options before continuing, stopping curl from appending the `Authorization` header to the new request. Previously, we would only consider a change in host. Now, we consider any change in host, port or scheme to be a change in origin.\n\n### Patches\n\nAffected Guzzle 7 users should upgrade to Guzzle 7.4.5 as soon as possible. Affected users using any earlier series of Guzzle should upgrade to Guzzle 6.5.8 or 7.4.5. Note that a partial fix was implemented in Guzzle 7.4.2, where a change in host would trigger removal of the curl-added Authorization header, however this earlier fix did not cover change in scheme or change in port.\n\n### Workarounds\n\nIf you do not require or expect redirects to be followed, one should simply disable redirects all together. Alternatively, one can specify to use the Guzzle stream handler backend, rather than curl.\n\n### References\n\n* [RFC9110 Section 15.4](https://www.rfc-editor.org/rfc/rfc9110.html#name-redirection-3xx)\n* [CVE-2022-27776](https://curl.se/docs/CVE-2022-27776.html)\n\n### For more information\n\nIf you have any questions or comments about this advisory, please get in touch with us in `#guzzle` on the [PHP HTTP Slack](https://php-http.slack.com/). Do not report additional security advisories in that public channel, however - please follow our [vulnerability reporting process](https://github.com/guzzle/guzzle/security/policy).\n",
+              "id": "GHSA-25mq-v84q-4j7r",
+              "modified": "2024-02-16T08:21:48.242166Z",
+              "published": "2022-06-21T16:57:10Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/security/advisories/GHSA-25mq-v84q-4j7r"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2022-31090"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/commit/1dd98b0564cb3f6bd16ce683cb755f94c10fbd82"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/FriendsOfPHP/security-advisories/blob/master/guzzlehttp/guzzle/CVE-2022-31090.yaml"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/guzzle/guzzle"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/blob/6.5.8/CHANGELOG.md"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/blob/7.4.5/CHANGELOG.md"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://security.gentoo.org/glsa/202305-24"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://www.debian.org/security/2022/dsa-5246"
+                }
+              ],
+              "schema_version": "1.9.0",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:N/A:N",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "CURLOPT_HTTPAUTH option not cleared on change of origin"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/07/GHSA-94pj-82f3-465w/GHSA-94pj-82f3-465w.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/guzzle",
+                    "purl": "pkg:composer/guzzlehttp/guzzle"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "7.14.2"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "4.0.0",
+                    "4.0.0-rc.1",
+                    "4.0.0-rc.2",
+                    "4.0.1",
+                    "4.0.2",
+                    "4.1.0",
+                    "4.1.1",
+                    "4.1.2",
+                    "4.1.3",
+                    "4.1.4",
+                    "4.1.5",
+                    "4.1.6",
+                    "4.1.7",
+                    "4.1.8",
+                    "4.2.0",
+                    "4.2.1",
+                    "4.2.2",
+                    "4.2.3",
+                    "4.2.4",
+                    "5.0.0",
+                    "5.0.1",
+                    "5.0.2",
+                    "5.0.3",
+                    "5.1.0",
+                    "5.2.0",
+                    "5.3.0",
+                    "5.3.1",
+                    "5.3.2",
+                    "5.3.3",
+                    "5.3.4",
+                    "6.0.0",
+                    "6.0.1",
+                    "6.0.2",
+                    "6.1.0",
+                    "6.1.1",
+                    "6.2.0",
+                    "6.2.1",
+                    "6.2.2",
+                    "6.2.3",
+                    "6.3.0",
+                    "6.3.1",
+                    "6.3.2",
+                    "6.3.3",
+                    "6.4.0",
+                    "6.4.1",
+                    "6.5.0",
+                    "6.5.1",
+                    "6.5.2",
+                    "6.5.3",
+                    "6.5.4",
+                    "6.5.5",
+                    "6.5.6",
+                    "6.5.7",
+                    "6.5.8",
+                    "7.0.0",
+                    "7.0.0-beta.1",
+                    "7.0.0-beta.2",
+                    "7.0.0-rc.1",
+                    "7.0.1",
+                    "7.1.0",
+                    "7.1.1",
+                    "7.10.0",
+                    "7.10.1",
+                    "7.10.2",
+                    "7.10.3",
+                    "7.10.4",
+                    "7.10.5",
+                    "7.10.6",
+                    "7.11.0",
+                    "7.11.1",
+                    "7.11.2",
+                    "7.12.0",
+                    "7.12.1",
+                    "7.12.2",
+                    "7.12.3",
+                    "7.13.0",
+                    "7.13.1",
+                    "7.13.2",
+                    "7.13.3",
+                    "7.14.0",
+                    "7.14.1",
+                    "7.2.0",
+                    "7.3.0",
+                    "7.4.0",
+                    "7.4.1",
+                    "7.4.2",
+                    "7.4.3",
+                    "7.4.4",
+                    "7.4.5",
+                    "7.5.0",
+                    "7.5.1",
+                    "7.5.2",
+                    "7.5.3",
+                    "7.6.0",
+                    "7.6.1",
+                    "7.7.0",
+                    "7.7.1",
+                    "7.8.0",
+                    "7.8.1",
+                    "7.8.2",
+                    "7.9.0",
+                    "7.9.1",
+                    "7.9.2",
+                    "7.9.3",
+                    "v1.0.3",
+                    "v1.0.4",
+                    "v2.0.0",
+                    "v2.0.1",
+                    "v2.0.2",
+                    "v2.0.3",
+                    "v2.0.4",
+                    "v2.0.5",
+                    "v2.1.0",
+                    "v2.1.1",
+                    "v2.1.2",
+                    "v2.1.3",
+                    "v2.1.4",
+                    "v2.2.0",
+                    "v2.2.1",
+                    "v2.2.2",
+                    "v2.2.3",
+                    "v2.2.4",
+                    "v2.3.2",
+                    "v2.4.0",
+                    "v2.4.1",
+                    "v2.5.0",
+                    "v2.6.0",
+                    "v2.6.1",
+                    "v2.6.2",
+                    "v2.6.3",
+                    "v2.6.4",
+                    "v2.6.5",
+                    "v2.6.6",
+                    "v2.7.0",
+                    "v2.7.1",
+                    "v2.7.2",
+                    "v2.8.0",
+                    "v2.8.1",
+                    "v2.8.2",
+                    "v2.8.3",
+                    "v2.8.4",
+                    "v2.8.5",
+                    "v2.8.6",
+                    "v2.8.7",
+                    "v2.8.8",
+                    "v3.0.0",
+                    "v3.0.1",
+                    "v3.0.2",
+                    "v3.0.3",
+                    "v3.0.4",
+                    "v3.0.5",
+                    "v3.0.6",
+                    "v3.0.7",
+                    "v3.1.0",
+                    "v3.1.1",
+                    "v3.1.2",
+                    "v3.2.0",
+                    "v3.3.0",
+                    "v3.3.1",
+                    "v3.4.0",
+                    "v3.4.1",
+                    "v3.4.2",
+                    "v3.4.3",
+                    "v3.5.0",
+                    "v3.6.0",
+                    "v3.7.0",
+                    "v3.7.1",
+                    "v3.7.2",
+                    "v3.7.3",
+                    "v3.7.4",
+                    "v3.8.0",
+                    "v3.8.1"
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-67339"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-200",
+                  "CWE-201",
+                  "CWE-522"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-07-20T21:46:02Z",
+                "nvd_published_at": null,
+                "severity": "MODERATE"
+              },
+              "details": "### Impact\n\nIn affected versions, the built-in cURL handlers (`CurlHandler` and `CurlMultiHandler`) put every first-class request header in cURL's origin header list (`CURLOPT_HTTPHEADER`). These handlers are the default when the PHP cURL extension is available. They move `Proxy-Authorization` to the proxy-only list (`CURLOPT_PROXYHEADER`) only when Guzzle predicts an HTTP or HTTPS proxy. A \"first-class\" header is part of the normal request message and can be set on a PSR-7 request, through client `headers` defaults, the `headers` request option, or middleware. It does not include a literal line supplied through raw `CURLOPT_HTTPHEADER`, `CURLOPT_PROXYHEADER`, or `stream_context.http.header` controls.\n\nBecause that migration follows Guzzle's prediction rather than the route libcurl actually takes, the credential stays in the origin list and is sent to the origin server when a request is:\n\n- direct, including `proxy` set to `''` to disable proxying.\n- bypassed by a `no`, `no_proxy`, or `NO_PROXY` match.\n- sent through a SOCKS proxy, which does not use the HTTP proxy header channel.\n- redirected from a safely proxied hop into any of those routes: redirect middleware re-evaluates the proxy per hop but, unlike `Authorization` and `Cookie`, does not strip `Proxy-Authorization` cross-origin.\n\nOn installations whose libcurl is older than 7.37.0, or whose PHP cURL extension lacks `CURLOPT_PROXYHEADER`, `CURLOPT_HEADEROPT`, and `CURLHEADER_SEPARATE`, no proxy-only channel is available, so cURL left the header in the origin list for every route. The stream handler also serialized first-class values before selecting a proxy. PHP removes only the first `Proxy-Authorization` line from CONNECT, so another first-class value or a URL-userinfo Basic line could reach the tunneled origin. A later raw `stream_context.http.proxy` override could instead reroute either credential directly to the origin.\n\nThe disclosed value is a private credential meant only for the proxy. RFC 9110 defines `Proxy-Authorization` as credentials for the next inbound proxy, and an origin is never an intended recipient. The flaw can silently give a working proxy credential to an unrelated third party. In the worst case, an attacker controls the origin and records the credential through access logs, tracing systems, or application logs. If it remains valid, the attacker can abuse a paid or access-controlled proxy, impersonate the proxy principal, or reach destinations the proxy is trusted to reach. A strong remote exploit is possible when an application sends a request to an attacker-controlled HTTP URL through a proxy with a default `Proxy-Authorization` header, then follows the attacker's redirect to an HTTPS or no-proxy destination that Guzzle reaches directly.\n\nUsing a first-class `Proxy-Authorization` header is a legitimate, documented configuration, so affected applications are not misusing the library. Guzzle does not create this field, so applications that never configure one are unaffected by the first-class-header flaw. Proxy URL userinfo is not affected on its own, but the stream handler could expose its Basic line when combined with a first-class field or a later raw `stream_context.http.proxy` override. `CURLOPT_PROXYUSERPWD` is unaffected. Literal lines supplied through raw `CURLOPT_HTTPHEADER`, `CURLOPT_PROXYHEADER`, or `stream_context.http.header` remain caller-controlled and outside the first-class-header guarantee.\n\n### Patches\n\nThe issue is fixed in `7.14.2`. The cURL handlers keep first-class `Proxy-Authorization` values out of the origin header list. When proxy header separation is available, they pass the values through `CURLOPT_PROXYHEADER` with `CURLHEADER_SEPARATE`. An empty value uses cURL's semicolon form to suppress credentials from proxy URL userinfo. On older builds, Guzzle drops the field for direct, bypassed, and SOCKS routes, but fails before network I/O if the request might use an HTTP or HTTPS proxy.\n\nThe stream handler removes the field from origin headers before choosing a route. If it selects a proxy, it accepts one value, including empty, writes a validated proxy header, and gives that value precedence over proxy URL userinfo. Multiple values, line breaks, and raw proxy overrides that could reroute generated credentials fail before connection. Direct and bypassed requests drop the field. Versions before `7.14.2` are affected by these origin-bound credential paths.\n\n### Workarounds\n\nIf you cannot upgrade immediately, remove first-class `Proxy-Authorization` fields from requests, client defaults, and middleware. Supply proxy credentials instead through proxy URL userinfo, for example `http://user:pass@proxy.example:8080`, or use `CURLOPT_PROXYUSERPWD` with the cURL handlers. Do not combine proxy URL userinfo with a first-class field or a raw `stream_context.http.proxy` override. If a first-class field is unavoidable, use libcurl 7.37.0 or newer with `CURLOPT_PROXYHEADER`, `CURLOPT_HEADEROPT`, and `CURLHEADER_SEPARATE`, and ensure the field is never present on a client that can issue direct, bypassed, or SOCKS requests or follow redirects into those routes. A newer libcurl is necessary but does not fix Guzzle's route-dependent migration by itself, and disabling redirects reduces but does not eliminate exposure.\n\n### References\n\n* https://www.rfc-editor.org/rfc/rfc9110.html#section-11.7.2\n* https://curl.se/libcurl/c/CURLOPT_PROXYHEADER.html\n* https://curl.se/libcurl/c/CURLOPT_HEADEROPT.html\n* https://curl.se/libcurl/c/CURLOPT_HTTPHEADER.html",
+              "id": "GHSA-94pj-82f3-465w",
+              "modified": "2026-09-10T03:51:11.108946231Z",
+              "published": "2026-07-20T21:46:02Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/security/advisories/GHSA-94pj-82f3-465w"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-67339"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/pull/3876"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/commit/9e4580d4b9981e903dc6323fe37f50a96e85b05e"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/guzzle/guzzle"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/releases/tag/7.14.2"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://www.vulncheck.com/advisories/guzzlehttp-guzzle-before-proxy-authorization-header-disclosure"
+                }
+              ],
+              "schema_version": "1.9.0",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "Guzzle: Proxy-Authorization headers can be sent to origin servers"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/05/GHSA-cwmx-hcrq-mhc3/GHSA-cwmx-hcrq-mhc3.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/guzzle",
+                    "purl": "pkg:composer/guzzlehttp/guzzle"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "6.5.6"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "4.0.0",
+                    "4.0.0-rc.1",
+                    "4.0.0-rc.2",
+                    "4.0.1",
+                    "4.0.2",
+                    "4.1.0",
+                    "4.1.1",
+                    "4.1.2",
+                    "4.1.3",
+                    "4.1.4",
+                    "4.1.5",
+                    "4.1.6",
+                    "4.1.7",
+                    "4.1.8",
+                    "4.2.0",
+                    "4.2.1",
+                    "4.2.2",
+                    "4.2.3",
+                    "4.2.4",
+                    "5.0.0",
+                    "5.0.1",
+                    "5.0.2",
+                    "5.0.3",
+                    "5.1.0",
+                    "5.2.0",
+                    "5.3.0",
+                    "5.3.1",
+                    "5.3.2",
+                    "5.3.3",
+                    "5.3.4",
+                    "6.0.0",
+                    "6.0.1",
+                    "6.0.2",
+                    "6.1.0",
+                    "6.1.1",
+                    "6.2.0",
+                    "6.2.1",
+                    "6.2.2",
+                    "6.2.3",
+                    "6.3.0",
+                    "6.3.1",
+                    "6.3.2",
+                    "6.3.3",
+                    "6.4.0",
+                    "6.4.1",
+                    "6.5.0",
+                    "6.5.1",
+                    "6.5.2",
+                    "6.5.3",
+                    "6.5.4",
+                    "6.5.5",
+                    "v1.0.3",
+                    "v1.0.4",
+                    "v2.0.0",
+                    "v2.0.1",
+                    "v2.0.2",
+                    "v2.0.3",
+                    "v2.0.4",
+                    "v2.0.5",
+                    "v2.1.0",
+                    "v2.1.1",
+                    "v2.1.2",
+                    "v2.1.3",
+                    "v2.1.4",
+                    "v2.2.0",
+                    "v2.2.1",
+                    "v2.2.2",
+                    "v2.2.3",
+                    "v2.2.4",
+                    "v2.3.2",
+                    "v2.4.0",
+                    "v2.4.1",
+                    "v2.5.0",
+                    "v2.6.0",
+                    "v2.6.1",
+                    "v2.6.2",
+                    "v2.6.3",
+                    "v2.6.4",
+                    "v2.6.5",
+                    "v2.6.6",
+                    "v2.7.0",
+                    "v2.7.1",
+                    "v2.7.2",
+                    "v2.8.0",
+                    "v2.8.1",
+                    "v2.8.2",
+                    "v2.8.3",
+                    "v2.8.4",
+                    "v2.8.5",
+                    "v2.8.6",
+                    "v2.8.7",
+                    "v2.8.8",
+                    "v3.0.0",
+                    "v3.0.1",
+                    "v3.0.2",
+                    "v3.0.3",
+                    "v3.0.4",
+                    "v3.0.5",
+                    "v3.0.6",
+                    "v3.0.7",
+                    "v3.1.0",
+                    "v3.1.1",
+                    "v3.1.2",
+                    "v3.2.0",
+                    "v3.3.0",
+                    "v3.3.1",
+                    "v3.4.0",
+                    "v3.4.1",
+                    "v3.4.2",
+                    "v3.4.3",
+                    "v3.5.0",
+                    "v3.6.0",
+                    "v3.7.0",
+                    "v3.7.1",
+                    "v3.7.2",
+                    "v3.7.3",
+                    "v3.7.4",
+                    "v3.8.0",
+                    "v3.8.1"
+                  ]
+                },
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/05/GHSA-cwmx-hcrq-mhc3/GHSA-cwmx-hcrq-mhc3.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/guzzle",
+                    "purl": "pkg:composer/guzzlehttp/guzzle"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "7.0.0"
+                        },
+                        {
+                          "fixed": "7.4.3"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "7.0.0",
+                    "7.0.1",
+                    "7.1.0",
+                    "7.1.1",
+                    "7.2.0",
+                    "7.3.0",
+                    "7.4.0",
+                    "7.4.1",
+                    "7.4.2"
+                  ]
+                }
+              ],
+              "aliases": [
+                "BIT-drupal-2022-29248",
+                "CVE-2022-29248",
+                "DRUPAL-CORE-2022-010"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-200",
+                  "CWE-565"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2022-05-25T18:09:55Z",
+                "nvd_published_at": "2022-05-25T18:15:00Z",
+                "severity": "HIGH"
+              },
+              "details": "### Impact\n\nPrevious version of Guzzle contain a vulnerability with the cookie middleware. The vulnerability is that it is not checked if the cookie domain equals the domain of the server which sets the cookie via the `Set-Cookie` header, allowing a malicious server to set cookies for unrelated domains. For example an attacker at `www.example.com` might set a session cookie for `api.example.net`, logging the Guzzle client into their account and retrieving private API requests from the security log of their account.\n\nNote that our cookie middleware is disabled by default, so most library consumers will not be affected by this issue. Only those who manually add the cookie middleware to the handler stack or construct the client with `['cookies' => true]` are affected. Moreover, those who do not use the same Guzzle client to call multiple domains and have disabled redirect forwarding are not affected by this vulnerability.\n\n### Patches\n\nAffected Guzzle 7 users should upgrade to Guzzle 7.4.3 as soon as possible. Affected users using any earlier series of Guzzle should upgrade to Guzzle 6.5.6 or 7.4.3.\n\n### Workarounds\n\nIf you do not need support for cookies, turn off the cookie middleware. It is already off by default, but if you have turned it on and no longer need it, turn it off.\n\n### References\n\n* [RFC6265 Section 5.3](https://datatracker.ietf.org/doc/html/rfc6265#section-5.3)\n* [RFC9110 Section 15.4](https://www.rfc-editor.org/rfc/rfc9110.html#name-redirection-3xx)\n\n### For more information\n\nIf you have any questions or comments about this advisory, please get in touch with us in `#guzzle` on the [PHP HTTP Slack](https://php-http.slack.com/). Do not report additional security advisories in that public channel, however - please follow our [vulnerability reporting process](https://github.com/guzzle/guzzle/security/policy).\n",
+              "id": "GHSA-cwmx-hcrq-mhc3",
+              "modified": "2025-12-10T23:41:02.272273Z",
+              "published": "2022-05-25T18:09:55Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/security/advisories/GHSA-cwmx-hcrq-mhc3"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2022-29248"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/pull/3018"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/commit/74a8602c6faec9ef74b7a9391ac82c5e65b1cdab"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/FriendsOfPHP/security-advisories/blob/master/guzzlehttp/guzzle/CVE-2022-29248.yaml"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/guzzle/guzzle"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://www.debian.org/security/2022/dsa-5246"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://www.drupal.org/sa-core-2022-010"
+                }
+              ],
+              "schema_version": "1.9.0",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:C/C:H/I:H/A:N",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "Cross-domain cookie leakage in Guzzle"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/06/GHSA-cwxw-98qj-8qjx/GHSA-cwxw-98qj-8qjx.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/guzzle",
+                    "purl": "pkg:composer/guzzlehttp/guzzle"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "7.12.1"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "4.0.0",
+                    "4.0.0-rc.1",
+                    "4.0.0-rc.2",
+                    "4.0.1",
+                    "4.0.2",
+                    "4.1.0",
+                    "4.1.1",
+                    "4.1.2",
+                    "4.1.3",
+                    "4.1.4",
+                    "4.1.5",
+                    "4.1.6",
+                    "4.1.7",
+                    "4.1.8",
+                    "4.2.0",
+                    "4.2.1",
+                    "4.2.2",
+                    "4.2.3",
+                    "4.2.4",
+                    "5.0.0",
+                    "5.0.1",
+                    "5.0.2",
+                    "5.0.3",
+                    "5.1.0",
+                    "5.2.0",
+                    "5.3.0",
+                    "5.3.1",
+                    "5.3.2",
+                    "5.3.3",
+                    "5.3.4",
+                    "6.0.0",
+                    "6.0.1",
+                    "6.0.2",
+                    "6.1.0",
+                    "6.1.1",
+                    "6.2.0",
+                    "6.2.1",
+                    "6.2.2",
+                    "6.2.3",
+                    "6.3.0",
+                    "6.3.1",
+                    "6.3.2",
+                    "6.3.3",
+                    "6.4.0",
+                    "6.4.1",
+                    "6.5.0",
+                    "6.5.1",
+                    "6.5.2",
+                    "6.5.3",
+                    "6.5.4",
+                    "6.5.5",
+                    "6.5.6",
+                    "6.5.7",
+                    "6.5.8",
+                    "7.0.0",
+                    "7.0.0-beta.1",
+                    "7.0.0-beta.2",
+                    "7.0.0-rc.1",
+                    "7.0.1",
+                    "7.1.0",
+                    "7.1.1",
+                    "7.10.0",
+                    "7.10.1",
+                    "7.10.2",
+                    "7.10.3",
+                    "7.10.4",
+                    "7.10.5",
+                    "7.10.6",
+                    "7.11.0",
+                    "7.11.1",
+                    "7.11.2",
+                    "7.12.0",
+                    "7.2.0",
+                    "7.3.0",
+                    "7.4.0",
+                    "7.4.1",
+                    "7.4.2",
+                    "7.4.3",
+                    "7.4.4",
+                    "7.4.5",
+                    "7.5.0",
+                    "7.5.1",
+                    "7.5.2",
+                    "7.5.3",
+                    "7.6.0",
+                    "7.6.1",
+                    "7.7.0",
+                    "7.7.1",
+                    "7.8.0",
+                    "7.8.1",
+                    "7.8.2",
+                    "7.9.0",
+                    "7.9.1",
+                    "7.9.2",
+                    "7.9.3",
+                    "v1.0.3",
+                    "v1.0.4",
+                    "v2.0.0",
+                    "v2.0.1",
+                    "v2.0.2",
+                    "v2.0.3",
+                    "v2.0.4",
+                    "v2.0.5",
+                    "v2.1.0",
+                    "v2.1.1",
+                    "v2.1.2",
+                    "v2.1.3",
+                    "v2.1.4",
+                    "v2.2.0",
+                    "v2.2.1",
+                    "v2.2.2",
+                    "v2.2.3",
+                    "v2.2.4",
+                    "v2.3.2",
+                    "v2.4.0",
+                    "v2.4.1",
+                    "v2.5.0",
+                    "v2.6.0",
+                    "v2.6.1",
+                    "v2.6.2",
+                    "v2.6.3",
+                    "v2.6.4",
+                    "v2.6.5",
+                    "v2.6.6",
+                    "v2.7.0",
+                    "v2.7.1",
+                    "v2.7.2",
+                    "v2.8.0",
+                    "v2.8.1",
+                    "v2.8.2",
+                    "v2.8.3",
+                    "v2.8.4",
+                    "v2.8.5",
+                    "v2.8.6",
+                    "v2.8.7",
+                    "v2.8.8",
+                    "v3.0.0",
+                    "v3.0.1",
+                    "v3.0.2",
+                    "v3.0.3",
+                    "v3.0.4",
+                    "v3.0.5",
+                    "v3.0.6",
+                    "v3.0.7",
+                    "v3.1.0",
+                    "v3.1.1",
+                    "v3.1.2",
+                    "v3.2.0",
+                    "v3.3.0",
+                    "v3.3.1",
+                    "v3.4.0",
+                    "v3.4.1",
+                    "v3.4.2",
+                    "v3.4.3",
+                    "v3.5.0",
+                    "v3.6.0",
+                    "v3.7.0",
+                    "v3.7.1",
+                    "v3.7.2",
+                    "v3.7.3",
+                    "v3.7.4",
+                    "v3.8.0",
+                    "v3.8.1"
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-55767"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-1286",
+                  "CWE-346"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-06-19T14:37:29Z",
+                "nvd_published_at": "2026-06-23T16:17:03Z",
+                "severity": "MODERATE"
+              },
+              "details": "### Impact\n\n`CookieJar` incorrectly accepts cookies with a dot-only `Domain` attribute, such as `Domain=.`, `Domain=..`, `Domain=...`, and whitespace-padded variants such as `Domain= . `. In affected versions, `SetCookie::matchesDomain()` removes leading dots from the cookie domain, normalizing dot-only values to the empty string; `SetCookie::validate()` only rejected a strictly empty domain, so these cookies could be stored and the empty normalized domain was treated as matching any request host.\n\nAn attacker-controlled origin that an application requests with a shared cookie jar can therefore set a cookie that Guzzle later sends to unrelated hosts using the same jar. This may allow cookie injection or session fixation against downstream services, depending on how those services interpret the injected cookie. Applications are affected when they use Guzzle's cookie support, for example `new Client(['cookies' => true])` or an explicit shared `CookieJar`, and reuse the same jar across attacker-controlled and trusted origins.\n\nApplications that do not use Guzzle's cookie support, or that use separate cookie jars per origin or trust boundary, are not affected. This issue is distinct from public suffix list validation: dot-only domains contain no domain label and should not match unrelated hosts.\n\n### Patches\n\nThe issue is patched in `7.12.1` and later. Starting in that release, Guzzle rejects dot-only cookie `Domain` attributes and prevents an empty normalized cookie domain from matching any request host.\n\n### Workarounds\n\nIf you cannot upgrade immediately, do not reuse the same `CookieJar` instance across untrusted and trusted origins. Use separate cookie jars per origin or trust boundary, or disable cookie handling for requests to untrusted hosts.\n\nAvoid using `new Client(['cookies' => true])` for clients that may contact unrelated hosts with different trust levels, because that option creates one shared jar for the client.",
+              "id": "GHSA-cwxw-98qj-8qjx",
+              "modified": "2026-09-10T03:50:49.287156552Z",
+              "published": "2026-06-19T14:37:29Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/security/advisories/GHSA-cwxw-98qj-8qjx"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-55767"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/pull/3653"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/commit/7f537cded1912349abf5081258d6db19106d774d"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/FriendsOfPHP/security-advisories/blob/master/guzzlehttp/guzzle/CVE-2026-55767.yaml"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/guzzle/guzzle"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/releases/tag/7.12.1"
+                }
+              ],
+              "schema_version": "1.9.0",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:N/I:L/A:N",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "guzzlehttp/guzzle: Dot-Only Cookie Domains Match All Hosts"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/07/GHSA-f283-ghqc-fg79/GHSA-f283-ghqc-fg79.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/guzzle",
+                    "purl": "pkg:composer/guzzlehttp/guzzle"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "7.15.1"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "4.0.0",
+                    "4.0.0-rc.1",
+                    "4.0.0-rc.2",
+                    "4.0.1",
+                    "4.0.2",
+                    "4.1.0",
+                    "4.1.1",
+                    "4.1.2",
+                    "4.1.3",
+                    "4.1.4",
+                    "4.1.5",
+                    "4.1.6",
+                    "4.1.7",
+                    "4.1.8",
+                    "4.2.0",
+                    "4.2.1",
+                    "4.2.2",
+                    "4.2.3",
+                    "4.2.4",
+                    "5.0.0",
+                    "5.0.1",
+                    "5.0.2",
+                    "5.0.3",
+                    "5.1.0",
+                    "5.2.0",
+                    "5.3.0",
+                    "5.3.1",
+                    "5.3.2",
+                    "5.3.3",
+                    "5.3.4",
+                    "6.0.0",
+                    "6.0.1",
+                    "6.0.2",
+                    "6.1.0",
+                    "6.1.1",
+                    "6.2.0",
+                    "6.2.1",
+                    "6.2.2",
+                    "6.2.3",
+                    "6.3.0",
+                    "6.3.1",
+                    "6.3.2",
+                    "6.3.3",
+                    "6.4.0",
+                    "6.4.1",
+                    "6.5.0",
+                    "6.5.1",
+                    "6.5.2",
+                    "6.5.3",
+                    "6.5.4",
+                    "6.5.5",
+                    "6.5.6",
+                    "6.5.7",
+                    "6.5.8",
+                    "7.0.0",
+                    "7.0.0-beta.1",
+                    "7.0.0-beta.2",
+                    "7.0.0-rc.1",
+                    "7.0.1",
+                    "7.1.0",
+                    "7.1.1",
+                    "7.10.0",
+                    "7.10.1",
+                    "7.10.2",
+                    "7.10.3",
+                    "7.10.4",
+                    "7.10.5",
+                    "7.10.6",
+                    "7.11.0",
+                    "7.11.1",
+                    "7.11.2",
+                    "7.12.0",
+                    "7.12.1",
+                    "7.12.2",
+                    "7.12.3",
+                    "7.13.0",
+                    "7.13.1",
+                    "7.13.2",
+                    "7.13.3",
+                    "7.14.0",
+                    "7.14.1",
+                    "7.14.2",
+                    "7.15.0",
+                    "7.2.0",
+                    "7.3.0",
+                    "7.4.0",
+                    "7.4.1",
+                    "7.4.2",
+                    "7.4.3",
+                    "7.4.4",
+                    "7.4.5",
+                    "7.5.0",
+                    "7.5.1",
+                    "7.5.2",
+                    "7.5.3",
+                    "7.6.0",
+                    "7.6.1",
+                    "7.7.0",
+                    "7.7.1",
+                    "7.8.0",
+                    "7.8.1",
+                    "7.8.2",
+                    "7.9.0",
+                    "7.9.1",
+                    "7.9.2",
+                    "7.9.3",
+                    "v1.0.3",
+                    "v1.0.4",
+                    "v2.0.0",
+                    "v2.0.1",
+                    "v2.0.2",
+                    "v2.0.3",
+                    "v2.0.4",
+                    "v2.0.5",
+                    "v2.1.0",
+                    "v2.1.1",
+                    "v2.1.2",
+                    "v2.1.3",
+                    "v2.1.4",
+                    "v2.2.0",
+                    "v2.2.1",
+                    "v2.2.2",
+                    "v2.2.3",
+                    "v2.2.4",
+                    "v2.3.2",
+                    "v2.4.0",
+                    "v2.4.1",
+                    "v2.5.0",
+                    "v2.6.0",
+                    "v2.6.1",
+                    "v2.6.2",
+                    "v2.6.3",
+                    "v2.6.4",
+                    "v2.6.5",
+                    "v2.6.6",
+                    "v2.7.0",
+                    "v2.7.1",
+                    "v2.7.2",
+                    "v2.8.0",
+                    "v2.8.1",
+                    "v2.8.2",
+                    "v2.8.3",
+                    "v2.8.4",
+                    "v2.8.5",
+                    "v2.8.6",
+                    "v2.8.7",
+                    "v2.8.8",
+                    "v3.0.0",
+                    "v3.0.1",
+                    "v3.0.2",
+                    "v3.0.3",
+                    "v3.0.4",
+                    "v3.0.5",
+                    "v3.0.6",
+                    "v3.0.7",
+                    "v3.1.0",
+                    "v3.1.1",
+                    "v3.1.2",
+                    "v3.2.0",
+                    "v3.3.0",
+                    "v3.3.1",
+                    "v3.4.0",
+                    "v3.4.1",
+                    "v3.4.2",
+                    "v3.4.3",
+                    "v3.5.0",
+                    "v3.6.0",
+                    "v3.7.0",
+                    "v3.7.1",
+                    "v3.7.2",
+                    "v3.7.3",
+                    "v3.7.4",
+                    "v3.8.0",
+                    "v3.8.1"
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-67353"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-1325",
+                  "CWE-770"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-07-20T23:27:02Z",
+                "nvd_published_at": null,
+                "severity": "MODERATE"
+              },
+              "details": "### Impact\n\nIn affected versions, Guzzle's built-in `CookieJar` accepts any number of `Set-Cookie` header fields from one response, with no limit on the size of each field. When a later request matches the stored cookies, Guzzle places every match into one generated `Cookie` header without limiting the number of cookies or the total header length.\n\nA malicious or compromised server can therefore return many large cookies, causing Guzzle to store attacker-controlled data in memory and copy it into later request headers. This can increase memory use and processing time. It can also make later requests fail when the generated header exceeds a limit in a handler, HTTP implementation, proxy, or destination server. A server on one sibling host, such as `attacker.example.com`, can also set parent-domain cookies that are later selected for another sibling, such as `service.example.com`. The denial can therefore affect a different service that uses the same jar.\n\nAn application is affected when it enables the built-in cookie support, receives an attacker-controlled response, and retains or reuses the jar. The issue affects both built-in handlers because Guzzle manages these cookies itself instead of using libcurl's native cookie engine. cURL addressed a similar denial-of-service issue in CVE-2022-32205 by limiting the cookies it accepts and sends, but those native limits do not protect Guzzle's separate jar. Applications that do not use cookies, use separate jars for untrusted origins, or use a third-party `CookieJarInterface` with suitable limits are not affected by this behavior. The demonstrated direct impact is limited to availability. The patch does not impose a lifetime limit on a jar built up over an unlimited number of responses or populated directly by application code.\n\n### Patches\n\nThe issue is patched in `7.15.1` and later. Starting in that release, the built-in `CookieJar` ignores a `Set-Cookie` field value longer than 8,190 bytes and applies at most 50 successful cookie insertions or replacements from one response. When generating a request, it emits at most 150 matching `name=value` pairs and limits the complete `Cookie: ` header line to 8,190 bytes, including the field name and following space.\n\nThese limits follow the same practical shape as cURL's response to CVE-2022-32205. Both bound cookies accepted from one response, cookies added to one request, and generated header size. Guzzle's 8,190-byte incoming field limit is more generous than cURL's current 5,000-byte cookie-line limit. Neither approach adds a global jar quota or an eviction policy. The 8,190-byte incoming boundary is inclusive. Invalid, unrelated, identical, oversized, and deletion fields do not consume the 50-cookie limit. For outgoing requests, Guzzle preserves its existing matching and iteration order. It stops after 150 pairs or before the first matching cookie that would exceed the line limit. The output limits also apply to directly imported cookie state, but that state is not limited when it is added to the jar. Explicit caller-supplied `Cookie` headers and third-party jar implementations remain the caller's responsibility. Versions before `7.15.1` are affected.\n\n### Workarounds\n\nIf you cannot upgrade immediately, do not enable a shared built-in cookie jar for requests to untrusted origins. Use separate jars per host or trust boundary, disable cookie handling for untrusted requests, and discard or clear a jar after receiving an untrusted response before it is reused. Applications that must accept cookies from untrusted peers can provide a custom `CookieJarInterface` implementation that enforces suitable limits.\n\nGuzzle does not use libcurl's cookie engine for cookies stored in a `CookieJar`. The cURL handler sends the `Cookie` header that Guzzle's cookie middleware has already built, so libcurl's cookie limits do not apply. Upgrading libcurl therefore does not fix this issue.\n\n### References\n\n* https://curl.se/docs/CVE-2022-32205.html\n* https://www.rfc-editor.org/rfc/rfc10025.html#section-5.7\n* https://www.rfc-editor.org/rfc/rfc10025.html#section-5.8.3\n* https://www.rfc-editor.org/rfc/rfc10025.html#section-6.1",
+              "id": "GHSA-f283-ghqc-fg79",
+              "modified": "2026-09-10T03:50:51.710471738Z",
+              "published": "2026-07-20T23:27:02Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/security/advisories/GHSA-f283-ghqc-fg79"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-67353"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/pull/3901"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/commit/7b68220d6543f6f80fe62e633361fc9d4ead14d4"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/guzzle/guzzle"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/releases/tag/7.15.1"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://www.vulncheck.com/advisories/guzzlehttp-guzzle-before-unbounded-cookie-denial-of-service"
+                }
+              ],
+              "schema_version": "1.9.0",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "Guzzle: Unbounded response cookies risk denial of service"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/06/GHSA-f2wf-25xc-69c9/GHSA-f2wf-25xc-69c9.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/guzzle",
+                    "purl": "pkg:composer/guzzlehttp/guzzle"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "4.0.0"
+                        },
+                        {
+                          "fixed": "6.5.7"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "4.0.0",
+                    "4.0.1",
+                    "4.0.2",
+                    "4.1.0",
+                    "4.1.1",
+                    "4.1.2",
+                    "4.1.3",
+                    "4.1.4",
+                    "4.1.5",
+                    "4.1.6",
+                    "4.1.7",
+                    "4.1.8",
+                    "4.2.0",
+                    "4.2.1",
+                    "4.2.2",
+                    "4.2.3",
+                    "4.2.4",
+                    "5.0.0",
+                    "5.0.1",
+                    "5.0.2",
+                    "5.0.3",
+                    "5.1.0",
+                    "5.2.0",
+                    "5.3.0",
+                    "5.3.1",
+                    "5.3.2",
+                    "5.3.3",
+                    "5.3.4",
+                    "6.0.0",
+                    "6.0.1",
+                    "6.0.2",
+                    "6.1.0",
+                    "6.1.1",
+                    "6.2.0",
+                    "6.2.1",
+                    "6.2.2",
+                    "6.2.3",
+                    "6.3.0",
+                    "6.3.1",
+                    "6.3.2",
+                    "6.3.3",
+                    "6.4.0",
+                    "6.4.1",
+                    "6.5.0",
+                    "6.5.1",
+                    "6.5.2",
+                    "6.5.3",
+                    "6.5.4",
+                    "6.5.5",
+                    "6.5.6"
+                  ]
+                },
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/06/GHSA-f2wf-25xc-69c9/GHSA-f2wf-25xc-69c9.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/guzzle",
+                    "purl": "pkg:composer/guzzlehttp/guzzle"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "7.0.0"
+                        },
+                        {
+                          "fixed": "7.4.4"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "7.0.0",
+                    "7.0.1",
+                    "7.1.0",
+                    "7.1.1",
+                    "7.2.0",
+                    "7.3.0",
+                    "7.4.0",
+                    "7.4.1",
+                    "7.4.2",
+                    "7.4.3"
+                  ]
+                }
+              ],
+              "aliases": [
+                "BIT-drupal-2022-31042",
+                "BIT-drupal-2022-31043",
+                "CVE-2022-31042",
+                "CVE-2022-31043",
+                "DRUPAL-CORE-2022-011",
+                "GHSA-w248-ffj2-4v5q"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-200",
+                  "CWE-212"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2022-06-09T23:47:25Z",
+                "nvd_published_at": "2022-06-10T00:15:00Z",
+                "severity": "HIGH"
+              },
+              "details": "### Impact\n\n`Cookie` headers on requests are sensitive information. On making a request using the `https` scheme to a server which responds with a redirect to a URI with the `http` scheme, or on making a request to a server which responds with a redirect to a a URI to a different host, we should not forward the `Cookie` header on. Prior to this fix, only cookies that were managed by our cookie middleware would be safely removed, and any `Cookie` header manually added to the initial request would not be stripped. We now always strip it, and allow the cookie middleware to re-add any cookies that it deems should be there.\n\n### Patches\n\nAffected Guzzle 7 users should upgrade to Guzzle 7.4.4 as soon as possible. Affected users using any earlier series of Guzzle should upgrade to Guzzle 6.5.7 or 7.4.4.\n\n### Workarounds\n\nAn alternative approach would be to use your own redirect middleware, rather than ours, if you are unable to upgrade. If you do not require or expect redirects to be followed, one should simply disable redirects all together.\n\n### References\n\n* [RFC9110 Section 15.4](https://www.rfc-editor.org/rfc/rfc9110.html#name-redirection-3xx)\n\n### For more information\n\nIf you have any questions or comments about this advisory, please get in touch with us in `#guzzle` on the [PHP HTTP Slack](https://php-http.slack.com/). Do not report additional security advisories in that public channel, however - please follow our [vulnerability reporting process](https://github.com/guzzle/guzzle/security/policy).\n",
+              "id": "GHSA-f2wf-25xc-69c9",
+              "modified": "2025-12-10T23:40:57.755467Z",
+              "published": "2022-06-09T23:47:25Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/security/advisories/GHSA-f2wf-25xc-69c9"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2022-31042"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/commit/e3ff079b22820c2029d4c2a87796b6a0b8716ad8"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/FriendsOfPHP/security-advisories/blob/master/guzzlehttp/guzzle/CVE-2022-31042.yaml"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/guzzle/guzzle"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://www.debian.org/security/2022/dsa-5246"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://www.drupal.org/sa-core-2022-011"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://www.rfc-editor.org/rfc/rfc9110.html#name-redirection-3xx"
+                }
+              ],
+              "schema_version": "1.9.0",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "Failure to strip the Cookie header on change in host or HTTP downgrade"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/08/GHSA-f7vp-7xgx-4w4r/GHSA-f7vp-7xgx-4w4r.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/guzzle",
+                    "purl": "pkg:composer/guzzlehttp/guzzle"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "7.15.2"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "4.0.0",
+                    "4.0.0-rc.1",
+                    "4.0.0-rc.2",
+                    "4.0.1",
+                    "4.0.2",
+                    "4.1.0",
+                    "4.1.1",
+                    "4.1.2",
+                    "4.1.3",
+                    "4.1.4",
+                    "4.1.5",
+                    "4.1.6",
+                    "4.1.7",
+                    "4.1.8",
+                    "4.2.0",
+                    "4.2.1",
+                    "4.2.2",
+                    "4.2.3",
+                    "4.2.4",
+                    "5.0.0",
+                    "5.0.1",
+                    "5.0.2",
+                    "5.0.3",
+                    "5.1.0",
+                    "5.2.0",
+                    "5.3.0",
+                    "5.3.1",
+                    "5.3.2",
+                    "5.3.3",
+                    "5.3.4",
+                    "6.0.0",
+                    "6.0.1",
+                    "6.0.2",
+                    "6.1.0",
+                    "6.1.1",
+                    "6.2.0",
+                    "6.2.1",
+                    "6.2.2",
+                    "6.2.3",
+                    "6.3.0",
+                    "6.3.1",
+                    "6.3.2",
+                    "6.3.3",
+                    "6.4.0",
+                    "6.4.1",
+                    "6.5.0",
+                    "6.5.1",
+                    "6.5.2",
+                    "6.5.3",
+                    "6.5.4",
+                    "6.5.5",
+                    "6.5.6",
+                    "6.5.7",
+                    "6.5.8",
+                    "7.0.0",
+                    "7.0.0-beta.1",
+                    "7.0.0-beta.2",
+                    "7.0.0-rc.1",
+                    "7.0.1",
+                    "7.1.0",
+                    "7.1.1",
+                    "7.10.0",
+                    "7.10.1",
+                    "7.10.2",
+                    "7.10.3",
+                    "7.10.4",
+                    "7.10.5",
+                    "7.10.6",
+                    "7.11.0",
+                    "7.11.1",
+                    "7.11.2",
+                    "7.12.0",
+                    "7.12.1",
+                    "7.12.2",
+                    "7.12.3",
+                    "7.13.0",
+                    "7.13.1",
+                    "7.13.2",
+                    "7.13.3",
+                    "7.14.0",
+                    "7.14.1",
+                    "7.14.2",
+                    "7.15.0",
+                    "7.15.1",
+                    "7.2.0",
+                    "7.3.0",
+                    "7.4.0",
+                    "7.4.1",
+                    "7.4.2",
+                    "7.4.3",
+                    "7.4.4",
+                    "7.4.5",
+                    "7.5.0",
+                    "7.5.1",
+                    "7.5.2",
+                    "7.5.3",
+                    "7.6.0",
+                    "7.6.1",
+                    "7.7.0",
+                    "7.7.1",
+                    "7.8.0",
+                    "7.8.1",
+                    "7.8.2",
+                    "7.9.0",
+                    "7.9.1",
+                    "7.9.2",
+                    "7.9.3",
+                    "v1.0.3",
+                    "v1.0.4",
+                    "v2.0.0",
+                    "v2.0.1",
+                    "v2.0.2",
+                    "v2.0.3",
+                    "v2.0.4",
+                    "v2.0.5",
+                    "v2.1.0",
+                    "v2.1.1",
+                    "v2.1.2",
+                    "v2.1.3",
+                    "v2.1.4",
+                    "v2.2.0",
+                    "v2.2.1",
+                    "v2.2.2",
+                    "v2.2.3",
+                    "v2.2.4",
+                    "v2.3.2",
+                    "v2.4.0",
+                    "v2.4.1",
+                    "v2.5.0",
+                    "v2.6.0",
+                    "v2.6.1",
+                    "v2.6.2",
+                    "v2.6.3",
+                    "v2.6.4",
+                    "v2.6.5",
+                    "v2.6.6",
+                    "v2.7.0",
+                    "v2.7.1",
+                    "v2.7.2",
+                    "v2.8.0",
+                    "v2.8.1",
+                    "v2.8.2",
+                    "v2.8.3",
+                    "v2.8.4",
+                    "v2.8.5",
+                    "v2.8.6",
+                    "v2.8.7",
+                    "v2.8.8",
+                    "v3.0.0",
+                    "v3.0.1",
+                    "v3.0.2",
+                    "v3.0.3",
+                    "v3.0.4",
+                    "v3.0.5",
+                    "v3.0.6",
+                    "v3.0.7",
+                    "v3.1.0",
+                    "v3.1.1",
+                    "v3.1.2",
+                    "v3.2.0",
+                    "v3.3.0",
+                    "v3.3.1",
+                    "v3.4.0",
+                    "v3.4.1",
+                    "v3.4.2",
+                    "v3.4.3",
+                    "v3.5.0",
+                    "v3.6.0",
+                    "v3.7.0",
+                    "v3.7.1",
+                    "v3.7.2",
+                    "v3.7.3",
+                    "v3.7.4",
+                    "v3.8.0",
+                    "v3.8.1"
+                  ]
+                },
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/08/GHSA-f7vp-7xgx-4w4r/GHSA-f7vp-7xgx-4w4r.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/guzzle",
+                    "purl": "pkg:composer/guzzlehttp/guzzle"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "8.0.0"
+                        },
+                        {
+                          "fixed": "8.0.1"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "8.0.0"
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-69245"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-180",
+                  "CWE-346",
+                  "CWE-384"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-08-03T21:05:26Z",
+                "nvd_published_at": null,
+                "severity": "MODERATE"
+              },
+              "details": "### Impact\n\n`SetCookie::matchesDomain()` gives every subdomain of a cookie `Domain` that cookie unless it recognizes the `Domain` as an IP literal or a numeric host, and it decides that from the domain's own text, so two spellings a transport reads as an address keep subdomain scope. On `7.15`, hexadecimal and mixed-base forms such as `0x7f000001` and `0177.0.0.0x1` go unrecognized while libcurl 8.21.0 reads both as `127.0.0.1`, so closing them completes the rule `GHSA-g446-98w2-8p5w` (`CVE-2026-59883`) set out to establish, which cited the WHATWG IPv4 parser and so already admitted a `0x` part. A percent-escaped `Domain` keeps that scope on both branches for a different reason: percent-decoding sits above numeric parsing, so `192.168.0.%31` and `127.0.0.1%2e` are registered names in the URI grammar rather than address literals, and no numeric rule in any base classifies them, while libcurl decodes the host before it resolves and reads them as `192.168.0.1` and `127.0.0.1`. The escape must fall in the rightmost label on `8.0.0`, which already catches a decimal, octal or `0x` part there, but not on `7.15`, where `%31%32%37.0.0.0x1` also reads as `127.0.0.1`; `8.0.0` is affected in the percent spelling alone.\n\nBoth directions of the defect are reproduced over a real socket. A cookie stored for `Domain=0x7f000001` is placed in the `Cookie` header of a request to `evil.0x7f000001`, disclosing a session identifier or token to a host that is not that address, and a response from `evil.0x7f000001` setting `Domain=0x7f000001` is accepted into the jar and replayed to the address, so a server answering for the look-alike name can fix a session or set application state.\n\nExploitation requires the application to enable cookie support, address an origin by one of these spellings, and contact a host whose name ends in it. No public DNS delegation provides such a name, so the exposure is to private, split-horizon and container zones. Applications that do not use Guzzle's cookies, that keep a separate jar for each host or trust boundary, or that address origins only by ordinary names are not affected.\n\n### Patches\n\nThis is a summary; the patches are the authority. The issue is fixed in `7.15.2` and `8.0.1`, which hold a cookie `Domain` containing a `%` byte to an exact match against the request host. `7.15.2` additionally holds to an exact match a `Domain` whose every dot-separated part is decimal, octal or hexadecimal, a rule wide enough that `0x100000000`, a name to libcurl, loses subdomain matching too; `8.0.0` already recognizes a `0x`-prefixed rightmost label. One class stays open: an IDN-capable transport reads a fullwidth-digit `Domain` such as `127.0.0.１` as `127.0.0.1` while Guzzle matches it by suffix, and these patches do not close that. Versions before `7.15.2` and version `8.0.0` are affected, `8.0.0` in the percent spelling alone.\n\n### Workarounds\n\nIf you cannot upgrade, do not share one `CookieJar` between an origin addressed by a numeric or percent-escaped spelling and any other host ending in that spelling. Use a separate jar for each host or trust boundary, or address such an origin by its canonical dotted-decimal form, writing `127.0.0.1`, which released versions already hold to an exact match, rather than `0x7f000001` or `127.0.0.%31`. Rejecting a request URI host that contains a percent escape, before you hand the URI to Guzzle and on every redirect hop, closes that spelling, and rejecting a non-ASCII byte closes the fullwidth one, but nothing outside the jar closes the hexadecimal one.\n\nDo not use `filter_var()` with `FILTER_VALIDATE_IP` to decide whether a domain is an address: it rejects `0x7f000001` and `127.0.0.%31`, which a transport reads as `127.0.0.1`.",
+              "id": "GHSA-f7vp-7xgx-4w4r",
+              "modified": "2026-09-10T03:51:13.889147506Z",
+              "published": "2026-08-03T21:05:26Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/security/advisories/GHSA-f7vp-7xgx-4w4r"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/pull/3907"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/pull/3908"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/commit/3aeea0406aab88cbbd86531313d7cebf8ae149a4"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/commit/744101956d78b7c1384d0cbf379db13e859167bf"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/guzzle/guzzle"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/releases/tag/7.15.2"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/releases/tag/8.0.1"
+                }
+              ],
+              "schema_version": "1.9.0",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "Guzzle: Noncanonical cookie domain keeps subdomain scope"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/07/GHSA-g446-98w2-8p5w/GHSA-g446-98w2-8p5w.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/guzzle",
+                    "purl": "pkg:composer/guzzlehttp/guzzle"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "7.12.3"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "4.0.0",
+                    "4.0.0-rc.1",
+                    "4.0.0-rc.2",
+                    "4.0.1",
+                    "4.0.2",
+                    "4.1.0",
+                    "4.1.1",
+                    "4.1.2",
+                    "4.1.3",
+                    "4.1.4",
+                    "4.1.5",
+                    "4.1.6",
+                    "4.1.7",
+                    "4.1.8",
+                    "4.2.0",
+                    "4.2.1",
+                    "4.2.2",
+                    "4.2.3",
+                    "4.2.4",
+                    "5.0.0",
+                    "5.0.1",
+                    "5.0.2",
+                    "5.0.3",
+                    "5.1.0",
+                    "5.2.0",
+                    "5.3.0",
+                    "5.3.1",
+                    "5.3.2",
+                    "5.3.3",
+                    "5.3.4",
+                    "6.0.0",
+                    "6.0.1",
+                    "6.0.2",
+                    "6.1.0",
+                    "6.1.1",
+                    "6.2.0",
+                    "6.2.1",
+                    "6.2.2",
+                    "6.2.3",
+                    "6.3.0",
+                    "6.3.1",
+                    "6.3.2",
+                    "6.3.3",
+                    "6.4.0",
+                    "6.4.1",
+                    "6.5.0",
+                    "6.5.1",
+                    "6.5.2",
+                    "6.5.3",
+                    "6.5.4",
+                    "6.5.5",
+                    "6.5.6",
+                    "6.5.7",
+                    "6.5.8",
+                    "7.0.0",
+                    "7.0.0-beta.1",
+                    "7.0.0-beta.2",
+                    "7.0.0-rc.1",
+                    "7.0.1",
+                    "7.1.0",
+                    "7.1.1",
+                    "7.10.0",
+                    "7.10.1",
+                    "7.10.2",
+                    "7.10.3",
+                    "7.10.4",
+                    "7.10.5",
+                    "7.10.6",
+                    "7.11.0",
+                    "7.11.1",
+                    "7.11.2",
+                    "7.12.0",
+                    "7.12.1",
+                    "7.12.2",
+                    "7.2.0",
+                    "7.3.0",
+                    "7.4.0",
+                    "7.4.1",
+                    "7.4.2",
+                    "7.4.3",
+                    "7.4.4",
+                    "7.4.5",
+                    "7.5.0",
+                    "7.5.1",
+                    "7.5.2",
+                    "7.5.3",
+                    "7.6.0",
+                    "7.6.1",
+                    "7.7.0",
+                    "7.7.1",
+                    "7.8.0",
+                    "7.8.1",
+                    "7.8.2",
+                    "7.9.0",
+                    "7.9.1",
+                    "7.9.2",
+                    "7.9.3",
+                    "v1.0.3",
+                    "v1.0.4",
+                    "v2.0.0",
+                    "v2.0.1",
+                    "v2.0.2",
+                    "v2.0.3",
+                    "v2.0.4",
+                    "v2.0.5",
+                    "v2.1.0",
+                    "v2.1.1",
+                    "v2.1.2",
+                    "v2.1.3",
+                    "v2.1.4",
+                    "v2.2.0",
+                    "v2.2.1",
+                    "v2.2.2",
+                    "v2.2.3",
+                    "v2.2.4",
+                    "v2.3.2",
+                    "v2.4.0",
+                    "v2.4.1",
+                    "v2.5.0",
+                    "v2.6.0",
+                    "v2.6.1",
+                    "v2.6.2",
+                    "v2.6.3",
+                    "v2.6.4",
+                    "v2.6.5",
+                    "v2.6.6",
+                    "v2.7.0",
+                    "v2.7.1",
+                    "v2.7.2",
+                    "v2.8.0",
+                    "v2.8.1",
+                    "v2.8.2",
+                    "v2.8.3",
+                    "v2.8.4",
+                    "v2.8.5",
+                    "v2.8.6",
+                    "v2.8.7",
+                    "v2.8.8",
+                    "v3.0.0",
+                    "v3.0.1",
+                    "v3.0.2",
+                    "v3.0.3",
+                    "v3.0.4",
+                    "v3.0.5",
+                    "v3.0.6",
+                    "v3.0.7",
+                    "v3.1.0",
+                    "v3.1.1",
+                    "v3.1.2",
+                    "v3.2.0",
+                    "v3.3.0",
+                    "v3.3.1",
+                    "v3.4.0",
+                    "v3.4.1",
+                    "v3.4.2",
+                    "v3.4.3",
+                    "v3.5.0",
+                    "v3.6.0",
+                    "v3.7.0",
+                    "v3.7.1",
+                    "v3.7.2",
+                    "v3.7.3",
+                    "v3.7.4",
+                    "v3.8.0",
+                    "v3.8.1"
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-59883"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-200",
+                  "CWE-346",
+                  "CWE-384"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-07-20T22:00:09Z",
+                "nvd_published_at": "2026-07-08T17:17:26Z",
+                "severity": "MODERATE"
+              },
+              "details": "### Impact\n\n`CookieJar` does not restrict a cookie scoped to an IP address to the exact host that set it. When a stored cookie's `Domain` attribute is an IPv4 literal (`Domain=192.168.0.1`), a bracketed IPv6 literal (`Domain=[::1]`), or a bare numeric value that denotes an IPv4 address (`Domain=1`, which is `0.0.0.1`), `SetCookie::matchesDomain()` applies ordinary subdomain (suffix) matching to it instead of requiring an exact host. The IP-address check inside `matchesDomain()` is applied only to the request host and never to the cookie's own domain, and response cookies that carry an explicit `Domain` attribute are stored as suffix-matchable. As a result Guzzle sends such a cookie to any host whose name ends in that value as a trailing label, for example sending a `Domain=192.168.0.1` cookie to `evil.192.168.0.1`, or a `Domain=1` cookie to `evil.1`. The same flaw lets a look-alike host store a cookie that Guzzle then sends to the bare IP address. Depending on how the receiving service interprets the cookie, the impact is cross-host cookie disclosure, cookie injection, or session fixation.\n\nYou are affected if your application uses Guzzle's cookie support, for example `new Client(['cookies' => true])` or an explicit `CookieJar`, reuses one cookie jar across more than one host or trust boundary, and that jar can hold a cookie scoped to an IP-address or bare-numeric host. To actually leak a cookie the application must also resolve and connect to a look-alike host whose name ends in the IP-address label, such as `evil.192.168.0.1`. Such names are not publicly registrable, so in practice an attacker needs some influence over name resolution, which is realistic on private, split-horizon, container, or development networks. You are not affected if you do not use Guzzle's cookie support, if you use a separate cookie jar per host or trust boundary, or if your jars never hold cookies scoped to IP-address or bare-numeric hosts. This issue is independent of public suffix list validation. Per RFC 6265, an IP-address cookie domain must match only the exact host that set it and must never match a subdomain.\n\n### Patches\n\nThe issue is patched in `7.12.3` and later. Starting in that release, Guzzle matches an IPv4 literal, a bracketed IPv6 literal, or a bare-numeric cookie `Domain` only against the exact request host, and no longer applies subdomain suffix matching to them.\n\n### Workarounds\n\nIf you cannot upgrade immediately, do not reuse one `CookieJar` instance across untrusted and trusted origins. Use a separate cookie jar per host or trust boundary, or disable cookie handling for requests to untrusted hosts, and avoid scoping cookies to IP-address or bare-numeric hosts. In particular, avoid `new Client(['cookies' => true])` for any client that may contact unrelated hosts at different trust levels, because that option creates a single shared jar for the whole client.\n\n### References\n\n* https://datatracker.ietf.org/doc/html/rfc6265#section-5.1.3\n* https://datatracker.ietf.org/doc/html/rfc6265#section-5.3\n* https://url.spec.whatwg.org/#concept-ipv4-parser",
+              "id": "GHSA-g446-98w2-8p5w",
+              "modified": "2026-09-10T03:50:51.915343345Z",
+              "published": "2026-07-20T22:00:09Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/security/advisories/GHSA-g446-98w2-8p5w"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-59883"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/pull/3694"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/commit/b9944c161b12d9ee9c9334cfc5b9659ecd7451f8"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/guzzle/guzzle"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/releases/tag/7.12.3"
+                }
+              ],
+              "schema_version": "1.9.0",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:C/C:L/I:L/A:N",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "Guzzle: Cookie Disclosure and Injection via IP-Address Domains"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/07/GHSA-h95v-h523-3mw8/GHSA-h95v-h523-3mw8.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/guzzle",
+                    "purl": "pkg:composer/guzzlehttp/guzzle"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "7.15.1"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "4.0.0",
+                    "4.0.0-rc.1",
+                    "4.0.0-rc.2",
+                    "4.0.1",
+                    "4.0.2",
+                    "4.1.0",
+                    "4.1.1",
+                    "4.1.2",
+                    "4.1.3",
+                    "4.1.4",
+                    "4.1.5",
+                    "4.1.6",
+                    "4.1.7",
+                    "4.1.8",
+                    "4.2.0",
+                    "4.2.1",
+                    "4.2.2",
+                    "4.2.3",
+                    "4.2.4",
+                    "5.0.0",
+                    "5.0.1",
+                    "5.0.2",
+                    "5.0.3",
+                    "5.1.0",
+                    "5.2.0",
+                    "5.3.0",
+                    "5.3.1",
+                    "5.3.2",
+                    "5.3.3",
+                    "5.3.4",
+                    "6.0.0",
+                    "6.0.1",
+                    "6.0.2",
+                    "6.1.0",
+                    "6.1.1",
+                    "6.2.0",
+                    "6.2.1",
+                    "6.2.2",
+                    "6.2.3",
+                    "6.3.0",
+                    "6.3.1",
+                    "6.3.2",
+                    "6.3.3",
+                    "6.4.0",
+                    "6.4.1",
+                    "6.5.0",
+                    "6.5.1",
+                    "6.5.2",
+                    "6.5.3",
+                    "6.5.4",
+                    "6.5.5",
+                    "6.5.6",
+                    "6.5.7",
+                    "6.5.8",
+                    "7.0.0",
+                    "7.0.0-beta.1",
+                    "7.0.0-beta.2",
+                    "7.0.0-rc.1",
+                    "7.0.1",
+                    "7.1.0",
+                    "7.1.1",
+                    "7.10.0",
+                    "7.10.1",
+                    "7.10.2",
+                    "7.10.3",
+                    "7.10.4",
+                    "7.10.5",
+                    "7.10.6",
+                    "7.11.0",
+                    "7.11.1",
+                    "7.11.2",
+                    "7.12.0",
+                    "7.12.1",
+                    "7.12.2",
+                    "7.12.3",
+                    "7.13.0",
+                    "7.13.1",
+                    "7.13.2",
+                    "7.13.3",
+                    "7.14.0",
+                    "7.14.1",
+                    "7.14.2",
+                    "7.15.0",
+                    "7.2.0",
+                    "7.3.0",
+                    "7.4.0",
+                    "7.4.1",
+                    "7.4.2",
+                    "7.4.3",
+                    "7.4.4",
+                    "7.4.5",
+                    "7.5.0",
+                    "7.5.1",
+                    "7.5.2",
+                    "7.5.3",
+                    "7.6.0",
+                    "7.6.1",
+                    "7.7.0",
+                    "7.7.1",
+                    "7.8.0",
+                    "7.8.1",
+                    "7.8.2",
+                    "7.9.0",
+                    "7.9.1",
+                    "7.9.2",
+                    "7.9.3",
+                    "v1.0.3",
+                    "v1.0.4",
+                    "v2.0.0",
+                    "v2.0.1",
+                    "v2.0.2",
+                    "v2.0.3",
+                    "v2.0.4",
+                    "v2.0.5",
+                    "v2.1.0",
+                    "v2.1.1",
+                    "v2.1.2",
+                    "v2.1.3",
+                    "v2.1.4",
+                    "v2.2.0",
+                    "v2.2.1",
+                    "v2.2.2",
+                    "v2.2.3",
+                    "v2.2.4",
+                    "v2.3.2",
+                    "v2.4.0",
+                    "v2.4.1",
+                    "v2.5.0",
+                    "v2.6.0",
+                    "v2.6.1",
+                    "v2.6.2",
+                    "v2.6.3",
+                    "v2.6.4",
+                    "v2.6.5",
+                    "v2.6.6",
+                    "v2.7.0",
+                    "v2.7.1",
+                    "v2.7.2",
+                    "v2.8.0",
+                    "v2.8.1",
+                    "v2.8.2",
+                    "v2.8.3",
+                    "v2.8.4",
+                    "v2.8.5",
+                    "v2.8.6",
+                    "v2.8.7",
+                    "v2.8.8",
+                    "v3.0.0",
+                    "v3.0.1",
+                    "v3.0.2",
+                    "v3.0.3",
+                    "v3.0.4",
+                    "v3.0.5",
+                    "v3.0.6",
+                    "v3.0.7",
+                    "v3.1.0",
+                    "v3.1.1",
+                    "v3.1.2",
+                    "v3.2.0",
+                    "v3.3.0",
+                    "v3.3.1",
+                    "v3.4.0",
+                    "v3.4.1",
+                    "v3.4.2",
+                    "v3.4.3",
+                    "v3.5.0",
+                    "v3.6.0",
+                    "v3.7.0",
+                    "v3.7.1",
+                    "v3.7.2",
+                    "v3.7.3",
+                    "v3.7.4",
+                    "v3.8.0",
+                    "v3.8.1"
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-67354"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-201",
+                  "CWE-212"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-07-20T23:28:36Z",
+                "nvd_published_at": null,
+                "severity": "MODERATE"
+              },
+              "details": "### Impact\n\nWhen the optional `referer` redirect setting is enabled, affected versions of `RedirectMiddleware` can copy the fragment from the referring request URI into a generated `Referer` header. A URI fragment is the part after `#`. It is handled locally by the client and is not part of the HTTP request target, so the server handling the original request does not receive it. A generated `Referer` tells the redirect destination which URI led to the request. Guzzle correctly removes user information from that value, but retains the fragment when it follows a redirect to the same scheme, such as HTTPS to HTTPS. For example, an initial URI ending in `#secret` is sent without the fragment, but the redirect destination can receive a `Referer` ending in `#secret`. This behavior affects both the cURL and stream handlers.\n\nAn attacker who controls the redirect destination can read the fragment from the incoming header, including through request logs or application code. If the fragment contains a one-time login secret, access token, state value, or other private client data, it is disclosed to a server that was never meant to receive it. Exploitation requires the application to enable `allow_redirects.referer`, make a request to a URI with a sensitive fragment, and follow a same-scheme redirect to a less-trusted destination.\n\nThe `referer` setting is disabled by default. Applications that leave it disabled, do not put sensitive data in URI fragments, do not follow redirects, or only redirect within the same trust boundary are not affected. Guzzle already omits the generated header when the scheme changes. This issue is limited to the fragment's inclusion. Reducing the path and query on cross-origin redirects is a separate privacy policy question.\n\n### Patches\n\nThe issue is patched in `7.15.1` and later. Starting in that release, Guzzle removes both user information and the fragment before generating a redirect `Referer` value. Other redirect behavior does not change. Guzzle retains the referring path and query, and continues to omit the header when the scheme changes. Versions before `7.15.1` are affected when the optional `referer` setting is enabled.\n\n### Workarounds\n\nIf you cannot upgrade immediately, leave automatic Referer generation disabled. It is off by default. If redirect options are configured explicitly, ensure that `referer` is `false`:\n\n```php\n$client->request('GET', $uri, [\n    'allow_redirects' => ['referer' => false],\n]);\n```\n\nAlternatively, disable automatic redirects and follow trusted destinations manually, or remove the fragment from the request URI before sending a request that may redirect. Do not rely on the fact that fragments are absent from the initial HTTP request target, because the affected middleware can reintroduce them in the generated header.\n\n### References\n\n* https://www.rfc-editor.org/rfc/rfc9110.html#section-10.1.3\n* https://www.rfc-editor.org/rfc/rfc3986.html#section-3.5\n* https://www.rfc-editor.org/rfc/rfc9700.html#section-4.2.3",
+              "id": "GHSA-h95v-h523-3mw8",
+              "modified": "2026-09-10T03:50:52.523072195Z",
+              "published": "2026-07-20T23:28:36Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/security/advisories/GHSA-h95v-h523-3mw8"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-67354"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/pull/3901"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/commit/7b68220d6543f6f80fe62e633361fc9d4ead14d4"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/guzzle/guzzle"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/releases/tag/7.15.1"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://www.vulncheck.com/advisories/guzzlehttp-guzzle-before-uri-fragment-disclosure-via-referer"
+                }
+              ],
+              "schema_version": "1.9.0",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "Guzzle: URI fragments disclosed in redirect Referer headers"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/06/GHSA-q559-8m2m-g699/GHSA-q559-8m2m-g699.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/guzzle",
+                    "purl": "pkg:composer/guzzlehttp/guzzle"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "6.5.8"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "4.0.0",
+                    "4.0.0-rc.1",
+                    "4.0.0-rc.2",
+                    "4.0.1",
+                    "4.0.2",
+                    "4.1.0",
+                    "4.1.1",
+                    "4.1.2",
+                    "4.1.3",
+                    "4.1.4",
+                    "4.1.5",
+                    "4.1.6",
+                    "4.1.7",
+                    "4.1.8",
+                    "4.2.0",
+                    "4.2.1",
+                    "4.2.2",
+                    "4.2.3",
+                    "4.2.4",
+                    "5.0.0",
+                    "5.0.1",
+                    "5.0.2",
+                    "5.0.3",
+                    "5.1.0",
+                    "5.2.0",
+                    "5.3.0",
+                    "5.3.1",
+                    "5.3.2",
+                    "5.3.3",
+                    "5.3.4",
+                    "6.0.0",
+                    "6.0.1",
+                    "6.0.2",
+                    "6.1.0",
+                    "6.1.1",
+                    "6.2.0",
+                    "6.2.1",
+                    "6.2.2",
+                    "6.2.3",
+                    "6.3.0",
+                    "6.3.1",
+                    "6.3.2",
+                    "6.3.3",
+                    "6.4.0",
+                    "6.4.1",
+                    "6.5.0",
+                    "6.5.1",
+                    "6.5.2",
+                    "6.5.3",
+                    "6.5.4",
+                    "6.5.5",
+                    "6.5.6",
+                    "6.5.7",
+                    "v1.0.3",
+                    "v1.0.4",
+                    "v2.0.0",
+                    "v2.0.1",
+                    "v2.0.2",
+                    "v2.0.3",
+                    "v2.0.4",
+                    "v2.0.5",
+                    "v2.1.0",
+                    "v2.1.1",
+                    "v2.1.2",
+                    "v2.1.3",
+                    "v2.1.4",
+                    "v2.2.0",
+                    "v2.2.1",
+                    "v2.2.2",
+                    "v2.2.3",
+                    "v2.2.4",
+                    "v2.3.2",
+                    "v2.4.0",
+                    "v2.4.1",
+                    "v2.5.0",
+                    "v2.6.0",
+                    "v2.6.1",
+                    "v2.6.2",
+                    "v2.6.3",
+                    "v2.6.4",
+                    "v2.6.5",
+                    "v2.6.6",
+                    "v2.7.0",
+                    "v2.7.1",
+                    "v2.7.2",
+                    "v2.8.0",
+                    "v2.8.1",
+                    "v2.8.2",
+                    "v2.8.3",
+                    "v2.8.4",
+                    "v2.8.5",
+                    "v2.8.6",
+                    "v2.8.7",
+                    "v2.8.8",
+                    "v3.0.0",
+                    "v3.0.1",
+                    "v3.0.2",
+                    "v3.0.3",
+                    "v3.0.4",
+                    "v3.0.5",
+                    "v3.0.6",
+                    "v3.0.7",
+                    "v3.1.0",
+                    "v3.1.1",
+                    "v3.1.2",
+                    "v3.2.0",
+                    "v3.3.0",
+                    "v3.3.1",
+                    "v3.4.0",
+                    "v3.4.1",
+                    "v3.4.2",
+                    "v3.4.3",
+                    "v3.5.0",
+                    "v3.6.0",
+                    "v3.7.0",
+                    "v3.7.1",
+                    "v3.7.2",
+                    "v3.7.3",
+                    "v3.7.4",
+                    "v3.8.0",
+                    "v3.8.1"
+                  ]
+                },
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/06/GHSA-q559-8m2m-g699/GHSA-q559-8m2m-g699.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/guzzle",
+                    "purl": "pkg:composer/guzzlehttp/guzzle"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "7.0.0"
+                        },
+                        {
+                          "fixed": "7.4.5"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "7.0.0",
+                    "7.0.1",
+                    "7.1.0",
+                    "7.1.1",
+                    "7.2.0",
+                    "7.3.0",
+                    "7.4.0",
+                    "7.4.1",
+                    "7.4.2",
+                    "7.4.3",
+                    "7.4.4"
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2022-31091"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-200"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2022-06-21T20:07:16Z",
+                "nvd_published_at": "2022-06-27T22:15:00Z",
+                "severity": "HIGH"
+              },
+              "details": "### Impact\n\n`Authorization` and `Cookie` headers on requests are sensitive information. On making a request which responds with a redirect to a URI with a different port, if we choose to follow it, we should remove the `Authorization` and `Cookie` headers from the request, before containing. Previously, we would only consider a change in host or scheme downgrade. Now, we consider any change in host, port or scheme to be a change in origin.\n\n### Patches\n\nAffected Guzzle 7 users should upgrade to Guzzle 7.4.5 as soon as possible. Affected users using any earlier series of Guzzle should upgrade to Guzzle 6.5.8 or 7.4.5.\n\n### Workarounds\n\nAn alternative approach would be to use your own redirect middleware, rather than ours, if you are unable to upgrade. If you do not require or expect redirects to be followed, one should simply disable redirects all together.\n\n### References\n\n* [RFC9110 Section 15.4](https://www.rfc-editor.org/rfc/rfc9110.html#name-redirection-3xx)\n* [CVE-2022-27776](https://curl.se/docs/CVE-2022-27776.html)\n\n### For more information\n\nIf you have any questions or comments about this advisory, please get in touch with us in `#guzzle` on the [PHP HTTP Slack](https://php-http.slack.com/). Do not report additional security advisories in that public channel, however please follow our [vulnerability reporting process](https://github.com/guzzle/guzzle/security/policy).\n",
+              "id": "GHSA-q559-8m2m-g699",
+              "modified": "2023-11-08T04:09:25.594961Z",
+              "published": "2022-06-21T20:07:16Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/security/advisories/GHSA-q559-8m2m-g699"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2022-31091"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/commit/1dd98b0564cb3f6bd16ce683cb755f94c10fbd82"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/FriendsOfPHP/security-advisories/blob/master/guzzlehttp/guzzle/CVE-2022-31091.yaml"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/guzzle/guzzle"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://security.gentoo.org/glsa/202305-24"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://www.debian.org/security/2022/dsa-5246"
+                }
+              ],
+              "schema_version": "1.9.0",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:N/A:N",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "Change in port should be considered a change in origin"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/08/GHSA-v5mv-p594-2x33/GHSA-v5mv-p594-2x33.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/guzzle",
+                    "purl": "pkg:composer/guzzlehttp/guzzle"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "7.15.2"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "4.0.0",
+                    "4.0.0-rc.1",
+                    "4.0.0-rc.2",
+                    "4.0.1",
+                    "4.0.2",
+                    "4.1.0",
+                    "4.1.1",
+                    "4.1.2",
+                    "4.1.3",
+                    "4.1.4",
+                    "4.1.5",
+                    "4.1.6",
+                    "4.1.7",
+                    "4.1.8",
+                    "4.2.0",
+                    "4.2.1",
+                    "4.2.2",
+                    "4.2.3",
+                    "4.2.4",
+                    "5.0.0",
+                    "5.0.1",
+                    "5.0.2",
+                    "5.0.3",
+                    "5.1.0",
+                    "5.2.0",
+                    "5.3.0",
+                    "5.3.1",
+                    "5.3.2",
+                    "5.3.3",
+                    "5.3.4",
+                    "6.0.0",
+                    "6.0.1",
+                    "6.0.2",
+                    "6.1.0",
+                    "6.1.1",
+                    "6.2.0",
+                    "6.2.1",
+                    "6.2.2",
+                    "6.2.3",
+                    "6.3.0",
+                    "6.3.1",
+                    "6.3.2",
+                    "6.3.3",
+                    "6.4.0",
+                    "6.4.1",
+                    "6.5.0",
+                    "6.5.1",
+                    "6.5.2",
+                    "6.5.3",
+                    "6.5.4",
+                    "6.5.5",
+                    "6.5.6",
+                    "6.5.7",
+                    "6.5.8",
+                    "7.0.0",
+                    "7.0.0-beta.1",
+                    "7.0.0-beta.2",
+                    "7.0.0-rc.1",
+                    "7.0.1",
+                    "7.1.0",
+                    "7.1.1",
+                    "7.10.0",
+                    "7.10.1",
+                    "7.10.2",
+                    "7.10.3",
+                    "7.10.4",
+                    "7.10.5",
+                    "7.10.6",
+                    "7.11.0",
+                    "7.11.1",
+                    "7.11.2",
+                    "7.12.0",
+                    "7.12.1",
+                    "7.12.2",
+                    "7.12.3",
+                    "7.13.0",
+                    "7.13.1",
+                    "7.13.2",
+                    "7.13.3",
+                    "7.14.0",
+                    "7.14.1",
+                    "7.14.2",
+                    "7.15.0",
+                    "7.15.1",
+                    "7.2.0",
+                    "7.3.0",
+                    "7.4.0",
+                    "7.4.1",
+                    "7.4.2",
+                    "7.4.3",
+                    "7.4.4",
+                    "7.4.5",
+                    "7.5.0",
+                    "7.5.1",
+                    "7.5.2",
+                    "7.5.3",
+                    "7.6.0",
+                    "7.6.1",
+                    "7.7.0",
+                    "7.7.1",
+                    "7.8.0",
+                    "7.8.1",
+                    "7.8.2",
+                    "7.9.0",
+                    "7.9.1",
+                    "7.9.2",
+                    "7.9.3",
+                    "v1.0.3",
+                    "v1.0.4",
+                    "v2.0.0",
+                    "v2.0.1",
+                    "v2.0.2",
+                    "v2.0.3",
+                    "v2.0.4",
+                    "v2.0.5",
+                    "v2.1.0",
+                    "v2.1.1",
+                    "v2.1.2",
+                    "v2.1.3",
+                    "v2.1.4",
+                    "v2.2.0",
+                    "v2.2.1",
+                    "v2.2.2",
+                    "v2.2.3",
+                    "v2.2.4",
+                    "v2.3.2",
+                    "v2.4.0",
+                    "v2.4.1",
+                    "v2.5.0",
+                    "v2.6.0",
+                    "v2.6.1",
+                    "v2.6.2",
+                    "v2.6.3",
+                    "v2.6.4",
+                    "v2.6.5",
+                    "v2.6.6",
+                    "v2.7.0",
+                    "v2.7.1",
+                    "v2.7.2",
+                    "v2.8.0",
+                    "v2.8.1",
+                    "v2.8.2",
+                    "v2.8.3",
+                    "v2.8.4",
+                    "v2.8.5",
+                    "v2.8.6",
+                    "v2.8.7",
+                    "v2.8.8",
+                    "v3.0.0",
+                    "v3.0.1",
+                    "v3.0.2",
+                    "v3.0.3",
+                    "v3.0.4",
+                    "v3.0.5",
+                    "v3.0.6",
+                    "v3.0.7",
+                    "v3.1.0",
+                    "v3.1.1",
+                    "v3.1.2",
+                    "v3.2.0",
+                    "v3.3.0",
+                    "v3.3.1",
+                    "v3.4.0",
+                    "v3.4.1",
+                    "v3.4.2",
+                    "v3.4.3",
+                    "v3.5.0",
+                    "v3.6.0",
+                    "v3.7.0",
+                    "v3.7.1",
+                    "v3.7.2",
+                    "v3.7.3",
+                    "v3.7.4",
+                    "v3.8.0",
+                    "v3.8.1"
+                  ]
+                },
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/08/GHSA-v5mv-p594-2x33/GHSA-v5mv-p594-2x33.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/guzzle",
+                    "purl": "pkg:composer/guzzlehttp/guzzle"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "8.0.0"
+                        },
+                        {
+                          "fixed": "8.0.1"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "8.0.0"
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-69246"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-180",
+                  "CWE-436",
+                  "CWE-918",
+                  "CWE-941"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-08-03T21:07:26Z",
+                "nvd_published_at": null,
+                "severity": "HIGH"
+              },
+              "details": "### Impact\n\nIn affected versions, Guzzle gives a transport the request URI as text and supplies the `Host` header separately. The cURL handlers set `CURLOPT_URL` to the URI exactly as written and push that `Host` into `CURLOPT_HTTPHEADER`; `StreamHandler` does the same through `fopen()`. libcurl then parses the authority itself, percent-decoding it and, on an IDN-capable build, applying IDNA mapping, and uses the result to resolve, connect, name the TLS peer and address a proxy `CONNECT`, while the supplied `Host` suppresses the aligned one it would have generated. In `http://127.0.0.%31/` the URI host is one `filter_var()` rejects as an IP literal, yet libcurl decodes it to `127.0.0.1` and reaches loopback with no DNS lookup while the server receives `Host: 127.0.0.%31`.\n\nAn attacker who influences a fetched URI can therefore reach a host the application's checks excluded and read whatever it exposes of the response. The same divergence moves Guzzle's own decisions onto a spelling the transport does not use: `no_proxy` selects proxy routing from the literal host, and `RedirectMiddleware` decides from it whether to strip `Authorization` and `Cookie`. The cookie middleware extracts `Set-Cookie` against the URI Guzzle produced, not the authority contacted, so for a raw divergent URI the cookie is stored under the URI host as written. Where Guzzle rewrote that URI but left a divergent `Host`, or where the caller supplied one, the cookie is stored under the canonical name and replayed by ordinary later requests to it. With a third-party `UriInterface`, a host of `blocked.example.com@127.0.0.1` reaches `127.0.0.1` through all three handlers and generates `Authorization: Basic` from userinfo the application never wrote.\n\nExploitation requires the application to build a request URI from untrusted input and to make a host decision before handing it to Guzzle. Applications that only fetch URIs they construct themselves are not affected, and an exact allowlist of canonical names ordinarily fails closed; the exposure is to denylists, private-range and IP-literal checks, and any check that treats an unresolvable name as safe. The raw Unicode class needs an IDNA transformation somewhere: either a libcurl built with IDN support or Guzzle's own `idn_conversion`, off by default on both branches, which rewrites the URI in `Client::buildUri()` before a handler sees it and leaves a prebuilt request's explicit `Host` as written, while a request the client builds derives that header from the rewritten URI and produces no divergence. Noncanonical numeric spellings such as `127.1`, `2130706433`, `0x7f000001` and `0177.0.0.1` remain accepted after the patch and reach whatever the transport reads them as, loopback or a routable public host, and the cURL and stream handlers can differ, so a check comparing a host against an address as text stays bypassable. Guzzle does not offer SSRF protection, and neither cache poisoning nor cross-tenant compromise was established.\n\n### Patches\n\nThis is a summary; the patches are the authority. The issue is fixed in `7.15.2` and `8.0.1`, which validate the request host in all three built-in handlers before any network I/O. A URI host is rejected for a byte outside `0x21` to `0x7E`, a percent escape, a URI authority delimiter, unbalanced brackets, or numeric-looking parts followed by a trailing dot. That last rule is deliberately conservative and also refuses out-of-range forms libcurl keeps as names, such as `256.0.0.1.`. An explicit `Host` header must be printable ASCII, and on `7.15.2` free of percent escapes. The client also regenerates a derived `Host` when it rewrites the request URI. Versions before `7.15.2` and version `8.0.0` are affected.\n\n### Workarounds\n\nIf you cannot upgrade, constrain the host yourself before handing a URI to Guzzle, and constrain any explicit `Host` header separately, on every redirect hop. The URI rule assumes `$uri` is a validated `GuzzleHttp\\Psr7\\Uri`, so re-parse a third-party `UriInterface` with `new Uri((string) $uri)` first.\n\n```php\n$host = $uri->getHost();\n\nif (\n    preg_match('/\\A[\\x21-\\x7E]*\\z/D', $host) !== 1\n    || strpbrk($host, '%@/?#\\\\') !== false\n    || substr($host, -1) === '.'\n) {\n    throw new RuntimeException('Refusing to fetch this URI host.');\n}\n\nif (\n    preg_match('/\\A[\\x21-\\x7E]*\\z/D', $hostHeader) !== 1\n    || strpos($hostHeader, '%') !== false\n) {\n    throw new RuntimeException('Refusing to send this Host header.');\n}\n```\n\nIt differs from the patch in both directions: it refuses `example.com.`, which the patch accepts, and it does not canonicalize `127.1` or `0x7f000001`. Reparsing the URI separates a valid port from the host and rejects malformed bracket forms, so the snippet checks the host component alone. `idn_conversion => true` is not an access control, since IDNA maps `１２７。０。０。１` onto `127.0.0.1` and direct handler use bypasses it, and `Uri::getHost()` is not an SSRF boundary: it is the host as written, not the host a transport connects to. Where the destination matters, resolve the host and check the addresses, and use a separate cookie jar for untrusted origins.",
+              "id": "GHSA-v5mv-p594-2x33",
+              "modified": "2026-09-10T03:51:14.592158153Z",
+              "published": "2026-08-03T21:07:26Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/security/advisories/GHSA-v5mv-p594-2x33"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/pull/3907"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/pull/3908"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/commit/3aeea0406aab88cbbd86531313d7cebf8ae149a4"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/commit/744101956d78b7c1384d0cbf379db13e859167bf"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/guzzle/guzzle"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/releases/tag/7.15.2"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/releases/tag/8.0.1"
+                }
+              ],
+              "schema_version": "1.9.0",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:L/I:L/A:N",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "Guzzle: Noncanonical host can bypass host-based checks"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/06/GHSA-w248-ffj2-4v5q/GHSA-w248-ffj2-4v5q.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/guzzle",
+                    "purl": "pkg:composer/guzzlehttp/guzzle"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "4.0.0"
+                        },
+                        {
+                          "fixed": "6.5.7"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "4.0.0",
+                    "4.0.1",
+                    "4.0.2",
+                    "4.1.0",
+                    "4.1.1",
+                    "4.1.2",
+                    "4.1.3",
+                    "4.1.4",
+                    "4.1.5",
+                    "4.1.6",
+                    "4.1.7",
+                    "4.1.8",
+                    "4.2.0",
+                    "4.2.1",
+                    "4.2.2",
+                    "4.2.3",
+                    "4.2.4",
+                    "5.0.0",
+                    "5.0.1",
+                    "5.0.2",
+                    "5.0.3",
+                    "5.1.0",
+                    "5.2.0",
+                    "5.3.0",
+                    "5.3.1",
+                    "5.3.2",
+                    "5.3.3",
+                    "5.3.4",
+                    "6.0.0",
+                    "6.0.1",
+                    "6.0.2",
+                    "6.1.0",
+                    "6.1.1",
+                    "6.2.0",
+                    "6.2.1",
+                    "6.2.2",
+                    "6.2.3",
+                    "6.3.0",
+                    "6.3.1",
+                    "6.3.2",
+                    "6.3.3",
+                    "6.4.0",
+                    "6.4.1",
+                    "6.5.0",
+                    "6.5.1",
+                    "6.5.2",
+                    "6.5.3",
+                    "6.5.4",
+                    "6.5.5",
+                    "6.5.6"
+                  ]
+                },
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2022/06/GHSA-w248-ffj2-4v5q/GHSA-w248-ffj2-4v5q.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/guzzle",
+                    "purl": "pkg:composer/guzzlehttp/guzzle"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "7.0.0"
+                        },
+                        {
+                          "fixed": "7.4.4"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "7.0.0",
+                    "7.0.1",
+                    "7.1.0",
+                    "7.1.1",
+                    "7.2.0",
+                    "7.3.0",
+                    "7.4.0",
+                    "7.4.1",
+                    "7.4.2",
+                    "7.4.3"
+                  ]
+                }
+              ],
+              "aliases": [
+                "BIT-drupal-2022-31042",
+                "BIT-drupal-2022-31043",
+                "CVE-2022-31042",
+                "CVE-2022-31043",
+                "DRUPAL-CORE-2022-011",
+                "GHSA-f2wf-25xc-69c9"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-200",
+                  "CWE-212",
+                  "CWE-863"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2022-06-09T23:47:23Z",
+                "nvd_published_at": "2022-06-10T00:15:00Z",
+                "severity": "HIGH"
+              },
+              "details": "### Impact\n\n`Authorization` headers on requests are sensitive information. On making a request using the `https` scheme to a server which responds with a redirect to a URI with the `http` scheme, we should not forward the `Authorization` header on. This is much the same as to how we don't forward on the header if the host changes. Prior to this fix, `https` to `http` downgrades did not result in the `Authorization` header being removed, only changes to the host.\n\n### Patches\n\nAffected Guzzle 7 users should upgrade to Guzzle 7.4.4 as soon as possible. Affected users using any earlier series of Guzzle should upgrade to Guzzle 6.5.7 or 7.4.4.\n\n### Workarounds\n\nAn alternative approach would be to use your own redirect middleware, rather than ours, if you are unable to upgrade. If you do not require or expect redirects to be followed, one should simply disable redirects all together.\n\n### References\n\n* [RFC9110 Section 15.4](https://www.rfc-editor.org/rfc/rfc9110.html#name-redirection-3xx)\n\n### For more information\n\nIf you have any questions or comments about this advisory, please get in touch with us in `#guzzle` on the [PHP HTTP Slack](https://php-http.slack.com/). Do not report additional security advisories in that public channel, however - please follow our [vulnerability reporting process](https://github.com/guzzle/guzzle/security/policy).\n",
+              "id": "GHSA-w248-ffj2-4v5q",
+              "modified": "2025-12-10T23:40:57.755467Z",
+              "published": "2022-06-09T23:47:23Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/security/advisories/GHSA-w248-ffj2-4v5q"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2022-31043"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/commit/e3ff079b22820c2029d4c2a87796b6a0b8716ad8"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/FriendsOfPHP/security-advisories/blob/master/guzzlehttp/guzzle/CVE-2022-31043.yaml"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/guzzle/guzzle"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://www.debian.org/security/2022/dsa-5246"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://www.drupal.org/sa-core-2022-011"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://www.rfc-editor.org/rfc/rfc9110.html#name-redirection-3xx"
+                }
+              ],
+              "schema_version": "1.9.0",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "Fix failure to strip Authorization header on HTTP downgrade"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/07/GHSA-wm3w-8rrp-j577/GHSA-wm3w-8rrp-j577.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/guzzle",
+                    "purl": "pkg:composer/guzzlehttp/guzzle"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "7.15.1"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "4.0.0",
+                    "4.0.0-rc.1",
+                    "4.0.0-rc.2",
+                    "4.0.1",
+                    "4.0.2",
+                    "4.1.0",
+                    "4.1.1",
+                    "4.1.2",
+                    "4.1.3",
+                    "4.1.4",
+                    "4.1.5",
+                    "4.1.6",
+                    "4.1.7",
+                    "4.1.8",
+                    "4.2.0",
+                    "4.2.1",
+                    "4.2.2",
+                    "4.2.3",
+                    "4.2.4",
+                    "5.0.0",
+                    "5.0.1",
+                    "5.0.2",
+                    "5.0.3",
+                    "5.1.0",
+                    "5.2.0",
+                    "5.3.0",
+                    "5.3.1",
+                    "5.3.2",
+                    "5.3.3",
+                    "5.3.4",
+                    "6.0.0",
+                    "6.0.1",
+                    "6.0.2",
+                    "6.1.0",
+                    "6.1.1",
+                    "6.2.0",
+                    "6.2.1",
+                    "6.2.2",
+                    "6.2.3",
+                    "6.3.0",
+                    "6.3.1",
+                    "6.3.2",
+                    "6.3.3",
+                    "6.4.0",
+                    "6.4.1",
+                    "6.5.0",
+                    "6.5.1",
+                    "6.5.2",
+                    "6.5.3",
+                    "6.5.4",
+                    "6.5.5",
+                    "6.5.6",
+                    "6.5.7",
+                    "6.5.8",
+                    "7.0.0",
+                    "7.0.0-beta.1",
+                    "7.0.0-beta.2",
+                    "7.0.0-rc.1",
+                    "7.0.1",
+                    "7.1.0",
+                    "7.1.1",
+                    "7.10.0",
+                    "7.10.1",
+                    "7.10.2",
+                    "7.10.3",
+                    "7.10.4",
+                    "7.10.5",
+                    "7.10.6",
+                    "7.11.0",
+                    "7.11.1",
+                    "7.11.2",
+                    "7.12.0",
+                    "7.12.1",
+                    "7.12.2",
+                    "7.12.3",
+                    "7.13.0",
+                    "7.13.1",
+                    "7.13.2",
+                    "7.13.3",
+                    "7.14.0",
+                    "7.14.1",
+                    "7.14.2",
+                    "7.15.0",
+                    "7.2.0",
+                    "7.3.0",
+                    "7.4.0",
+                    "7.4.1",
+                    "7.4.2",
+                    "7.4.3",
+                    "7.4.4",
+                    "7.4.5",
+                    "7.5.0",
+                    "7.5.1",
+                    "7.5.2",
+                    "7.5.3",
+                    "7.6.0",
+                    "7.6.1",
+                    "7.7.0",
+                    "7.7.1",
+                    "7.8.0",
+                    "7.8.1",
+                    "7.8.2",
+                    "7.9.0",
+                    "7.9.1",
+                    "7.9.2",
+                    "7.9.3",
+                    "v1.0.3",
+                    "v1.0.4",
+                    "v2.0.0",
+                    "v2.0.1",
+                    "v2.0.2",
+                    "v2.0.3",
+                    "v2.0.4",
+                    "v2.0.5",
+                    "v2.1.0",
+                    "v2.1.1",
+                    "v2.1.2",
+                    "v2.1.3",
+                    "v2.1.4",
+                    "v2.2.0",
+                    "v2.2.1",
+                    "v2.2.2",
+                    "v2.2.3",
+                    "v2.2.4",
+                    "v2.3.2",
+                    "v2.4.0",
+                    "v2.4.1",
+                    "v2.5.0",
+                    "v2.6.0",
+                    "v2.6.1",
+                    "v2.6.2",
+                    "v2.6.3",
+                    "v2.6.4",
+                    "v2.6.5",
+                    "v2.6.6",
+                    "v2.7.0",
+                    "v2.7.1",
+                    "v2.7.2",
+                    "v2.8.0",
+                    "v2.8.1",
+                    "v2.8.2",
+                    "v2.8.3",
+                    "v2.8.4",
+                    "v2.8.5",
+                    "v2.8.6",
+                    "v2.8.7",
+                    "v2.8.8",
+                    "v3.0.0",
+                    "v3.0.1",
+                    "v3.0.2",
+                    "v3.0.3",
+                    "v3.0.4",
+                    "v3.0.5",
+                    "v3.0.6",
+                    "v3.0.7",
+                    "v3.1.0",
+                    "v3.1.1",
+                    "v3.1.2",
+                    "v3.2.0",
+                    "v3.3.0",
+                    "v3.3.1",
+                    "v3.4.0",
+                    "v3.4.1",
+                    "v3.4.2",
+                    "v3.4.3",
+                    "v3.5.0",
+                    "v3.6.0",
+                    "v3.7.0",
+                    "v3.7.1",
+                    "v3.7.2",
+                    "v3.7.3",
+                    "v3.7.4",
+                    "v3.8.0",
+                    "v3.8.1"
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-67355"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-201",
+                  "CWE-941"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-07-20T23:27:49Z",
+                "nvd_published_at": null,
+                "severity": "MODERATE"
+              },
+              "details": "### Impact\n\nIn affected versions, `CookieJar` does not preserve whether a response cookie was set without a `Domain` attribute or with an empty one. A cookie without `Domain` is host-only and must be returned only to the exact host that set it. Under current cookie processing rules, an empty `Domain` value is also host-only. Guzzle instead stores the request host in the cookie's `Domain` field and later applies ordinary domain matching, as though the server had supplied a valid domain. For example, a host-only `sid=secret` cookie set by `example.com` can subsequently be sent to `child.example.com`. `FileCookieJar` and `SessionCookieJar` also persist the request host without recording the host-only state, so reloading a jar preserves the widened scope.\n\nAn attacker who controls or can observe a child host can therefore receive cookies that were intended only for its parent host. Depending on the cookie, this can disclose session identifiers, authorization tokens, or other sensitive state. Exploitation requires the application to enable Guzzle's cookie support, reuse the same built-in cookie jar, receive a host-only cookie from a parent host, and later make a matching request to a less-trusted child host. The cookie's other restrictions still apply. Its path must match, a `Secure` cookie is sent only over a secure connection, and an expired cookie is not sent.\n\nApplications that do not use Guzzle's cookie support are not affected. Applications are also not affected by this disclosure if they use a separate jar for every host or trust boundary, never request a less-trusted subdomain with the same jar, or only store cookies carrying a valid, non-empty `Domain` attribute. The incorrect behavior occurs between an otherwise valid parent host and its subdomains.\n\n### Patches\n\nThe issue is patched in `7.15.1` and later. Starting in that release, Guzzle records whether a response cookie is host-only and matches it only against the exact host. The host-only flag is part of cookie identity for replacement and response-driven deletion. Cookies carrying a valid, non-empty `Domain` attribute retain their existing domain-matching behavior. A host-only cookie can coexist with an explicit-domain cookie having the same name, domain string, and path.\n\nThe built-in persistent jars now write a boolean `HostOnly` marker for every stored cookie record. They reject records where that marker is missing or is not a boolean, and validate all records before changing the live jar. Persisted cookie records written by an older version are therefore rejected rather than silently interpreted with an unsafe scope. Loading non-empty file or session data written without this marker throws a `RuntimeException` until the data is deleted, regenerated, or correctly annotated. Versions before `7.15.1` are affected.\n\n### Workarounds\n\nIf you cannot upgrade immediately, do not reuse one `CookieJar` instance across parent and child hosts with different trust levels. Use a separate cookie jar for each host or trust boundary, disable cookie handling for requests to less-trusted hosts, or avoid making those requests through a client configured with a shared jar. In particular, avoid `new Client(['cookies' => true])` for a client that may contact both a trusted parent host and less-trusted subdomains, because that option creates one jar for the whole client.\n\nWhen upgrading, delete or rotate existing `FileCookieJar` and `SessionCookieJar` data that contains cookie records written without a `HostOnly` marker. Records may instead be annotated manually only when the original presence or absence of the cookie's `Domain` attribute is known. The stored domain string is not sufficient to infer it safely.\n\n### References\n\n* https://www.rfc-editor.org/rfc/rfc10025.html#section-4.1.2.3\n* https://www.rfc-editor.org/rfc/rfc10025.html#section-5.7\n* https://www.rfc-editor.org/rfc/rfc10025.html#section-5.8.3",
+              "id": "GHSA-wm3w-8rrp-j577",
+              "modified": "2026-09-10T03:51:12.418606242Z",
+              "published": "2026-07-20T23:27:49Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/security/advisories/GHSA-wm3w-8rrp-j577"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-67355"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/pull/3901"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/commit/7b68220d6543f6f80fe62e633361fc9d4ead14d4"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/guzzle/guzzle"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/releases/tag/7.15.1"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://www.vulncheck.com/advisories/guzzlehttp-guzzle-before-host-only-cookie-scope"
+                }
+              ],
+              "schema_version": "1.9.0",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "Guzzle: Host-only cookie scope is not preserved"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/06/GHSA-wpwq-4j6v-78m3/GHSA-wpwq-4j6v-78m3.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/guzzle",
+                    "purl": "pkg:composer/guzzlehttp/guzzle"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "7.12.1"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "4.0.0",
+                    "4.0.0-rc.1",
+                    "4.0.0-rc.2",
+                    "4.0.1",
+                    "4.0.2",
+                    "4.1.0",
+                    "4.1.1",
+                    "4.1.2",
+                    "4.1.3",
+                    "4.1.4",
+                    "4.1.5",
+                    "4.1.6",
+                    "4.1.7",
+                    "4.1.8",
+                    "4.2.0",
+                    "4.2.1",
+                    "4.2.2",
+                    "4.2.3",
+                    "4.2.4",
+                    "5.0.0",
+                    "5.0.1",
+                    "5.0.2",
+                    "5.0.3",
+                    "5.1.0",
+                    "5.2.0",
+                    "5.3.0",
+                    "5.3.1",
+                    "5.3.2",
+                    "5.3.3",
+                    "5.3.4",
+                    "6.0.0",
+                    "6.0.1",
+                    "6.0.2",
+                    "6.1.0",
+                    "6.1.1",
+                    "6.2.0",
+                    "6.2.1",
+                    "6.2.2",
+                    "6.2.3",
+                    "6.3.0",
+                    "6.3.1",
+                    "6.3.2",
+                    "6.3.3",
+                    "6.4.0",
+                    "6.4.1",
+                    "6.5.0",
+                    "6.5.1",
+                    "6.5.2",
+                    "6.5.3",
+                    "6.5.4",
+                    "6.5.5",
+                    "6.5.6",
+                    "6.5.7",
+                    "6.5.8",
+                    "7.0.0",
+                    "7.0.0-beta.1",
+                    "7.0.0-beta.2",
+                    "7.0.0-rc.1",
+                    "7.0.1",
+                    "7.1.0",
+                    "7.1.1",
+                    "7.10.0",
+                    "7.10.1",
+                    "7.10.2",
+                    "7.10.3",
+                    "7.10.4",
+                    "7.10.5",
+                    "7.10.6",
+                    "7.11.0",
+                    "7.11.1",
+                    "7.11.2",
+                    "7.12.0",
+                    "7.2.0",
+                    "7.3.0",
+                    "7.4.0",
+                    "7.4.1",
+                    "7.4.2",
+                    "7.4.3",
+                    "7.4.4",
+                    "7.4.5",
+                    "7.5.0",
+                    "7.5.1",
+                    "7.5.2",
+                    "7.5.3",
+                    "7.6.0",
+                    "7.6.1",
+                    "7.7.0",
+                    "7.7.1",
+                    "7.8.0",
+                    "7.8.1",
+                    "7.8.2",
+                    "7.9.0",
+                    "7.9.1",
+                    "7.9.2",
+                    "7.9.3",
+                    "v1.0.3",
+                    "v1.0.4",
+                    "v2.0.0",
+                    "v2.0.1",
+                    "v2.0.2",
+                    "v2.0.3",
+                    "v2.0.4",
+                    "v2.0.5",
+                    "v2.1.0",
+                    "v2.1.1",
+                    "v2.1.2",
+                    "v2.1.3",
+                    "v2.1.4",
+                    "v2.2.0",
+                    "v2.2.1",
+                    "v2.2.2",
+                    "v2.2.3",
+                    "v2.2.4",
+                    "v2.3.2",
+                    "v2.4.0",
+                    "v2.4.1",
+                    "v2.5.0",
+                    "v2.6.0",
+                    "v2.6.1",
+                    "v2.6.2",
+                    "v2.6.3",
+                    "v2.6.4",
+                    "v2.6.5",
+                    "v2.6.6",
+                    "v2.7.0",
+                    "v2.7.1",
+                    "v2.7.2",
+                    "v2.8.0",
+                    "v2.8.1",
+                    "v2.8.2",
+                    "v2.8.3",
+                    "v2.8.4",
+                    "v2.8.5",
+                    "v2.8.6",
+                    "v2.8.7",
+                    "v2.8.8",
+                    "v3.0.0",
+                    "v3.0.1",
+                    "v3.0.2",
+                    "v3.0.3",
+                    "v3.0.4",
+                    "v3.0.5",
+                    "v3.0.6",
+                    "v3.0.7",
+                    "v3.1.0",
+                    "v3.1.1",
+                    "v3.1.2",
+                    "v3.2.0",
+                    "v3.3.0",
+                    "v3.3.1",
+                    "v3.4.0",
+                    "v3.4.1",
+                    "v3.4.2",
+                    "v3.4.3",
+                    "v3.5.0",
+                    "v3.6.0",
+                    "v3.7.0",
+                    "v3.7.1",
+                    "v3.7.2",
+                    "v3.7.3",
+                    "v3.7.4",
+                    "v3.8.0",
+                    "v3.8.1"
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-55568"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-311",
+                  "CWE-319",
+                  "CWE-636"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-06-19T14:17:59Z",
+                "nvd_published_at": null,
+                "severity": "MODERATE"
+              },
+              "details": "### Impact\n\nThe built-in cURL handlers (`GuzzleHttp\\Handler\\CurlHandler` and `GuzzleHttp\\Handler\\CurlMultiHandler`, used by default whenever the PHP cURL extension is available) accept an `https://` proxy — a proxy reached over a TLS-encrypted connection — through the `proxy` request option, client-level `proxy` defaults, or proxy environment variables such as `http_proxy`, `https_proxy`, `HTTPS_PROXY`, `all_proxy`, and `ALL_PROXY`.\n\nWhen the installed libcurl does not support HTTPS proxies, behavior depends on the libcurl version/build:\n\n- libcurl older than 7.50.2 silently treats an `https://` proxy as a plaintext `http://` proxy. The TLS connection to the proxy is never established, and the proxy leg is cleartext with no error or warning.\n- libcurl 7.50.2 through 7.51.x rejects the unsupported proxy scheme at connect time, so no cleartext exposure occurs, but the failure is late and opaque.\n- libcurl 7.52.0 or newer builds without HTTPS-proxy support also fail at connect time rather than downgrading.\n\nThe security-relevant case is the silent downgrade on libcurl older than 7.50.2. An application is affected when it sends requests through one of the built-in cURL handlers, configures an `https://` proxy expecting the proxy connection itself to be encrypted, and runs with libcurl older than 7.50.2.\n\nIn that configuration, traffic expected to be protected by TLS on the hop to the proxy is transmitted in cleartext. Proxy authentication credentials (the `Proxy-Authorization` header, proxy userinfo in the proxy URL, or `CURLOPT_PROXYUSERPWD`) are sent without encryption, and the `CONNECT` target host and port for tunneled HTTPS requests are exposed. For plain HTTP requests, request headers and bodies are also exposed on the proxy leg. End-to-end HTTPS requests tunneled through the proxy remain protected by their inner TLS session; the exposure is limited to the proxy negotiation and proxy credentials.\n\nApplications that do not configure an `https://` proxy are not affected. Installations running libcurl 7.52.0 or newer built with HTTPS-proxy support are not affected because HTTPS proxies work as intended. Installations running libcurl 7.50.2 through 7.51.x, or libcurl 7.52.0 or newer built without HTTPS-proxy support, are not exposed to the silent cleartext downgrade, but Guzzle now rejects those unsupported configurations up front as well. The built-in stream handler is not affected; the issue is specific to the cURL handlers' proxy handling. Low-level cURL options under the `curl` request option, such as `CURLOPT_PROXY` or `CURLOPT_PROXYTYPE`, are advanced custom configuration and remain the caller's responsibility.\n\n### Patches\n\nThe issue is patched in `7.12.1` and later. Starting in that release, the built-in cURL handlers detect whether the installed libcurl supports HTTPS proxies — requiring both libcurl 7.52.0 or newer and the `CURL_VERSION_HTTPS_PROXY` feature bit — and reject a request configured through Guzzle's first-class proxy handling with an `https://` proxy up front by throwing a `GuzzleHttp\\Exception\\RequestException`. No request bytes reach the network when the proxy cannot be used securely. Versions before `7.12.1` are affected by the silent downgrade when run against libcurl older than 7.50.2.\n\n### Workarounds\n\nIf you cannot upgrade immediately, do not configure an `https://` proxy on an installation whose libcurl lacks HTTPS-proxy support, and verify the capability in application code before using one. Remember to check proxy environment variables as well as any explicit `proxy` option:\n\n```php\n$curl = \\curl_version();\n$httpsProxyBit = \\defined('CURL_VERSION_HTTPS_PROXY') ? \\CURL_VERSION_HTTPS_PROXY : (1 << 21);\n\nif (\\version_compare($curl['version'], '7.52.0', '<') || 0 === ($curl['features'] & $httpsProxyBit)) {\n    throw new \\RuntimeException('Installed libcurl does not support HTTPS proxies.');\n}\n```\n\nUpgrading the system libcurl to 7.52.0 or newer built with HTTPS-proxy support also resolves the underlying unsupported-proxy behavior.",
+              "id": "GHSA-wpwq-4j6v-78m3",
+              "modified": "2026-09-10T03:50:50.904385747Z",
+              "published": "2026-06-19T14:17:59Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/guzzle/security/advisories/GHSA-wpwq-4j6v-78m3"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/guzzle/guzzle"
+                }
+              ],
+              "schema_version": "1.9.0",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "guzzlehttp/guzzle: Silent HTTPS-Proxy Downgrade to Cleartext"
+            }
+          ]
+        },
+        {
+          "package": {
+            "name": "guzzlehttp/psr7",
+            "version": "1.9.1",
+            "ecosystem": "Packagist",
+            "purl": "pkg:composer/guzzlehttp/psr7@1.9.1",
+            "commit": "e4490cabc77465aaee90b20cfc9a770f8c04be6b"
+          },
+          "groups": [
+            {
+              "ids": [
+                "GHSA-34xg-wgjx-8xph"
+              ],
+              "aliases": [
+                "CVE-2026-48998",
+                "GHSA-34xg-wgjx-8xph"
+              ],
+              "max_severity": "5.3"
+            },
+            {
+              "ids": [
+                "GHSA-c2w2-prh8-qm98"
+              ],
+              "aliases": [
+                "CVE-2026-59882",
+                "GHSA-c2w2-prh8-qm98"
+              ],
+              "max_severity": "4.2"
+            },
+            {
+              "ids": [
+                "GHSA-hq7v-mx3g-29hw"
+              ],
+              "aliases": [
+                "CVE-2026-49214",
+                "GHSA-hq7v-mx3g-29hw"
+              ],
+              "max_severity": "5.3"
+            },
+            {
+              "ids": [
+                "GHSA-vm85-hxw5-5432"
+              ],
+              "aliases": [
+                "CVE-2026-55766",
+                "GHSA-vm85-hxw5-5432"
+              ],
+              "max_severity": "4.8"
+            }
+          ],
+          "vulnerabilities": [
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/06/GHSA-34xg-wgjx-8xph/GHSA-34xg-wgjx-8xph.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/psr7",
+                    "purl": "pkg:composer/guzzlehttp/psr7"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "2.10.2"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "1.0.0",
+                    "1.1.0",
+                    "1.2.0",
+                    "1.2.1",
+                    "1.2.2",
+                    "1.2.3",
+                    "1.3.0",
+                    "1.3.1",
+                    "1.4.0",
+                    "1.4.1",
+                    "1.4.2",
+                    "1.5.0",
+                    "1.5.1",
+                    "1.5.2",
+                    "1.6.0",
+                    "1.6.1",
+                    "1.7.0",
+                    "1.8.0",
+                    "1.8.1",
+                    "1.8.2",
+                    "1.8.3",
+                    "1.8.4",
+                    "1.8.5",
+                    "1.9.0",
+                    "1.9.1",
+                    "2.0.0",
+                    "2.0.0-beta1",
+                    "2.0.0-rc1",
+                    "2.1.0",
+                    "2.1.1",
+                    "2.1.2",
+                    "2.10.0",
+                    "2.10.1",
+                    "2.2.0",
+                    "2.2.1",
+                    "2.2.2",
+                    "2.3.0",
+                    "2.4.0",
+                    "2.4.1",
+                    "2.4.2",
+                    "2.4.3",
+                    "2.4.4",
+                    "2.4.5",
+                    "2.5.0",
+                    "2.5.1",
+                    "2.6.0",
+                    "2.6.1",
+                    "2.6.2",
+                    "2.6.3",
+                    "2.7.0",
+                    "2.7.1",
+                    "2.8.0",
+                    "2.8.1",
+                    "2.9.0",
+                    "2.9.1"
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-48998"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-20",
+                  "CWE-918"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-06-11T13:04:53Z",
+                "nvd_published_at": "2026-06-11T13:16:33Z",
+                "severity": "MODERATE"
+              },
+              "details": "## Impact\n\n`guzzlehttp/psr7` improperly interpreted malformed `Host` header values when constructing request URIs from inbound request data. This issue concerns inbound request parsing and server request construction. It does not require serializing a PSR-7 request, and it is not part of the normal outbound request-sending path used by `guzzlehttp/guzzle`.\n\nA vulnerable flow is:\n\n1. An attacker controls a raw HTTP request or server variable containing a `Host` value.\n2. The `Host` value contains URI authority delimiters, such as `trusted.example@evil.example`.\n3. `guzzlehttp/psr7` uses that value to construct a URI.\n4. The URI parser treats the portion before `@` as userinfo and the portion after `@` as the URI host.\n5. The resulting PSR-7 request URI host differs from the original `Host` header value.\n\nFor example, `Host: trusted.example@evil.example` can result in a PSR-7 URI whose host is `evil.example`, while the original Host header value remains `trusted.example@evil.example`.\n\nApplications are affected if they parse attacker-controlled raw HTTP requests with `GuzzleHttp\\Psr7\\Message::parseRequest()` or the legacy 1.x `GuzzleHttp\\Psr7\\parse_request()` function, or if they build server requests from attacker-controlled server variables with `GuzzleHttp\\Psr7\\ServerRequest::fromGlobals()` or `GuzzleHttp\\Psr7\\ServerRequest::getUriFromGlobals()`, and then rely on the resulting URI host for routing, allow-list checks, credential selection, or forwarding decisions. Applications using `guzzlehttp/psr7` only through Guzzle's standard HTTP client APIs are not expected to be affected. In affected forwarding or gateway scenarios, this may cause requests or credentials to be sent to an unintended host.\n\n## Patches\n\nThe issue is patched in `2.10.2` and later. `1.x` is end-of-life and will not receive a patch.\n\n## Workarounds\n\nIf you cannot upgrade immediately, validate Host values before passing untrusted request data to `Message::parseRequest()`, legacy 1.x `parse_request()`, `ServerRequest::fromGlobals()`, or `ServerRequest::getUriFromGlobals()`.\n\nAccept only `uri-host [ \":\" port ]`. Reject values containing whitespace, control characters, userinfo (`@`), path (`/` or `\\`), query (`?`), fragment (`#`), malformed IP literals or bracket syntax, or invalid port syntax.\n\nDo not validate Host by prefixing it with `http://` and passing it to `parse_url()`, because that can reinterpret malformed values as URI userinfo and host.\n\n## References\n\n* https://www.rfc-editor.org/rfc/rfc9112.html#section-3.2\n* https://www.rfc-editor.org/rfc/rfc9112.html#section-3.3\n* https://www.rfc-editor.org/rfc/rfc9110.html#section-4.2.4\n* https://www.rfc-editor.org/rfc/rfc9110.html#section-7.2",
+              "id": "GHSA-34xg-wgjx-8xph",
+              "modified": "2026-09-10T03:51:07.670836428Z",
+              "published": "2026-06-11T13:04:53Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/psr7/security/advisories/GHSA-34xg-wgjx-8xph"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-48998"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/FriendsOfPHP/security-advisories/blob/master/guzzlehttp/psr7/CVE-2026-48998.yaml"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/guzzle/psr7"
+                }
+              ],
+              "schema_version": "1.9.0",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "guzzlehttp/psr7 has Host Confusion via Authority Reinterpretation"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/07/GHSA-c2w2-prh8-qm98/GHSA-c2w2-prh8-qm98.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/psr7",
+                    "purl": "pkg:composer/guzzlehttp/psr7"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "2.12.3"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "1.0.0",
+                    "1.1.0",
+                    "1.2.0",
+                    "1.2.1",
+                    "1.2.2",
+                    "1.2.3",
+                    "1.3.0",
+                    "1.3.1",
+                    "1.4.0",
+                    "1.4.1",
+                    "1.4.2",
+                    "1.5.0",
+                    "1.5.1",
+                    "1.5.2",
+                    "1.6.0",
+                    "1.6.1",
+                    "1.7.0",
+                    "1.8.0",
+                    "1.8.1",
+                    "1.8.2",
+                    "1.8.3",
+                    "1.8.4",
+                    "1.8.5",
+                    "1.9.0",
+                    "1.9.1",
+                    "2.0.0",
+                    "2.0.0-beta1",
+                    "2.0.0-rc1",
+                    "2.1.0",
+                    "2.1.1",
+                    "2.1.2",
+                    "2.10.0",
+                    "2.10.1",
+                    "2.10.2",
+                    "2.10.3",
+                    "2.10.4",
+                    "2.11.0",
+                    "2.11.1",
+                    "2.12.0",
+                    "2.12.1",
+                    "2.12.2",
+                    "2.2.0",
+                    "2.2.1",
+                    "2.2.2",
+                    "2.3.0",
+                    "2.4.0",
+                    "2.4.1",
+                    "2.4.2",
+                    "2.4.3",
+                    "2.4.4",
+                    "2.4.5",
+                    "2.5.0",
+                    "2.5.1",
+                    "2.6.0",
+                    "2.6.1",
+                    "2.6.2",
+                    "2.6.3",
+                    "2.7.0",
+                    "2.7.1",
+                    "2.8.0",
+                    "2.8.1",
+                    "2.9.0",
+                    "2.9.1"
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-59882"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-20",
+                  "CWE-436"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-07-21T18:35:25Z",
+                "nvd_published_at": "2026-07-08T17:17:26Z",
+                "severity": "MODERATE"
+              },
+              "details": "### Impact\n\n`guzzlehttp/psr7` did not reject URI host components containing authority delimiters (`/`, `?`, `#`, `@`, or `\\`), an embedded port such as `host:8080`, or IPv6 brackets that do not frame the host (such as `[::1` or `::1]`). `Uri::assertValidHost()` rejected only control characters, so these malformed hosts were accepted both when parsing a URI string — including through `new Uri()`, an absolute-form request target passed to `Message::parseRequest()`, and the synthetic `SERVER_NAME` or `SERVER_ADDR` fallback used by `ServerRequest::fromGlobals()` — and when setting a host with `Uri::withHost()`. Because the stored host was not validated, `Uri::getHost()` could return a value that does not agree with the URI's authority or with the host that is actually used on the wire. For example, `Uri::withHost('good.com@evil.com')` is accepted, and `new Uri('http://[gggg::1]/')` produces a `getHost()` of `'[gggg:'` while `getAuthority()` returns `'[gggg::1'`.\n\nYou are affected if your application builds a `Uri` or calls `Uri::withHost()` with host data that is wholly or partly attacker-controlled and then relies on `Uri::getHost()` for a security or routing decision, such as host allowlisting or denylisting, an SSRF guard, cookie scoping, or proxy-bypass selection. You are also affected if you parse, forward, proxy, or re-serialize URIs that come from untrusted raw HTTP messages or from synthetic `$_SERVER` values. Because `getHost()` can then disagree with the real connection target, the concrete impact depends on how your application and any downstream HTTP/1.x component use the URI, and may include host-based access-control bypass, server-side request forgery, routing to an unintended host, or `Host` header confusion. You are not affected if every host you place into a `Uri` is already trusted and well formed.\n\nApplications using `guzzlehttp/guzzle` are affected in the same way through Guzzle's use of PSR-7. Guzzle derives the request `Host` header from the request URI, and its cookie matching and `no_proxy` proxy-bypass matching both read `Uri::getHost()`. An application that builds a Guzzle request URI from attacker-controlled host input can therefore have its `Host` header, cookie scope, or proxy-bypass decision computed against a host that differs from the one Guzzle connects to. This is not the normal request-sending path, and an application that passes only trusted, well-formed URIs to Guzzle and never builds a request URI from attacker-controlled host input is not affected through Guzzle's standard client APIs.\n\n### Patches\n\nThe issue is patched in `2.12.3` and later. Starting in that release, `guzzlehttp/psr7` rejects URI host components that contain authority delimiters, an embedded port, or IPv6 brackets that do not frame the host, both when parsing a URI and via `Uri::withHost()`, so `Uri::getHost()` agrees with the URI authority. A framed bracketed literal whose contents are not a valid IPv6 address is preserved rather than rejected, so `getHost()` still agrees with the authority.\n\n### Workarounds\n\nIf you cannot upgrade immediately, validate and normalize host values before you build or modify a `Uri` from untrusted input, and do not treat `Uri::getHost()` as a trust boundary for a host you have not independently checked. Before passing a host to `Uri`, reject any value that contains `/`, `?`, `#`, `@`, or `\\`, that contains a colon outside a bracketed IPv6 literal, or that has unbalanced brackets. Applications that parse, forward, replay, or re-serialize raw HTTP messages, or that run with attacker-controlled `$_SERVER` values, should validate the host before calling `Message::parseRequest()` or `ServerRequest::fromGlobals()`, and should avoid reparsing untrusted input.\n\n### References\n\n* https://datatracker.ietf.org/doc/html/rfc3986#section-3.2.2\n* https://datatracker.ietf.org/doc/html/rfc3986#section-3.2.3\n* https://datatracker.ietf.org/doc/html/rfc6265#section-5.1.3",
+              "id": "GHSA-c2w2-prh8-qm98",
+              "modified": "2026-07-21T18:46:10.537345550Z",
+              "published": "2026-07-21T18:35:25Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/psr7/security/advisories/GHSA-c2w2-prh8-qm98"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-59882"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/psr7/pull/811"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/psr7/commit/ddd64f17d4cc1f7e5ffe6fd2c989ec7221712580"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/guzzle/psr7"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/psr7/releases/tag/2.12.3"
+                }
+              ],
+              "schema_version": "1.9.0",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:N",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "guzzlehttp/psr7: Host Confusion via Weak URI Host Validation"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/06/GHSA-hq7v-mx3g-29hw/GHSA-hq7v-mx3g-29hw.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/psr7",
+                    "purl": "pkg:composer/guzzlehttp/psr7"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "2.10.2"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "1.0.0",
+                    "1.1.0",
+                    "1.2.0",
+                    "1.2.1",
+                    "1.2.2",
+                    "1.2.3",
+                    "1.3.0",
+                    "1.3.1",
+                    "1.4.0",
+                    "1.4.1",
+                    "1.4.2",
+                    "1.5.0",
+                    "1.5.1",
+                    "1.5.2",
+                    "1.6.0",
+                    "1.6.1",
+                    "1.7.0",
+                    "1.8.0",
+                    "1.8.1",
+                    "1.8.2",
+                    "1.8.3",
+                    "1.8.4",
+                    "1.8.5",
+                    "1.9.0",
+                    "1.9.1",
+                    "2.0.0",
+                    "2.0.0-beta1",
+                    "2.0.0-rc1",
+                    "2.1.0",
+                    "2.1.1",
+                    "2.1.2",
+                    "2.10.0",
+                    "2.10.1",
+                    "2.2.0",
+                    "2.2.1",
+                    "2.2.2",
+                    "2.3.0",
+                    "2.4.0",
+                    "2.4.1",
+                    "2.4.2",
+                    "2.4.3",
+                    "2.4.4",
+                    "2.4.5",
+                    "2.5.0",
+                    "2.5.1",
+                    "2.6.0",
+                    "2.6.1",
+                    "2.6.2",
+                    "2.6.3",
+                    "2.7.0",
+                    "2.7.1",
+                    "2.8.0",
+                    "2.8.1",
+                    "2.9.0",
+                    "2.9.1"
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-49214"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-113",
+                  "CWE-20",
+                  "CWE-93"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-06-11T13:04:47Z",
+                "nvd_published_at": "2026-06-11T13:16:33Z",
+                "severity": "MODERATE"
+              },
+              "details": "## Impact\n\n`guzzlehttp/psr7` did not reject ASCII control characters, whitespace, or DEL in first-party URI host components. The issue requires a PSR-7 request to be serialized into a raw HTTP/1.x message, for example with `GuzzleHttp\\Psr7\\Message::toString()` or an equivalent custom serializer. Creating a `Uri`, `Request`, or other PSR-7 object alone is not sufficient. The malformed host must be copied into the serialized `Host` header without further validation.\n\nA vulnerable flow is:\n\n1. An application accepts a user-controlled URL.\n2. The URL is used to construct a PSR-7 `Uri` or `Request`.\n3. The host component contains CRLF or another header-unsafe character.\n4. The request is serialized into a raw HTTP/1.x message without an explicit `Host` header.\n5. The host is copied into the serialized `Host` header.\n6. The serialized request is written to the network or otherwise processed by software that does not independently reject the malformed host.\n\nIn that flow, an attacker can cause the serialized request to contain additional attacker-controlled header lines. For example, a host containing `\"\\r\\nX-Injected: yes\"` can cause the generated `Host` header to span multiple HTTP header lines.\n\nThis is not the normal request-sending path used by `guzzlehttp/guzzle`. Applications using `guzzlehttp/psr7` only through Guzzle's standard HTTP client APIs are not expected to be affected. Applications are most likely to be affected when they manually serialize PSR-7 requests, forward raw HTTP messages, or use custom transports, proxying, crawling, webhook delivery, or similar request-dispatch code that serializes requests without independently validating URI hosts and header data. In deployments involving HTTP/1.1 connection reuse, proxies, gateways, or load balancers, this malformed serialized request may also contribute to request smuggling or cache poisoning, depending on how downstream components parse the request.\n\n## Patches\n\nThe issue is patched in `2.10.2` and later. `1.x` is end-of-life and will not receive a patch.\n\n## Workarounds\n\nIf you cannot upgrade immediately, validate and reject all untrusted URI strings before constructing PSR-7 `Uri` or `Request` instances. Reject input containing ASCII control characters, whitespace, or DEL, including CRLF, tab, space, NUL, or DEL characters:\n\n```php\nif (preg_match('/[\\x00-\\x20\\x7F]/', $untrustedUrl)) {\n    throw new \\InvalidArgumentException('Insecure URL detected');\n}\n```\n\nApplications that manually serialize or forward requests should also ensure the final HTTP client, transport, or serializer rejects invalid URI and header data before writing requests to the network.\n\n## References\n\n* https://www.rfc-editor.org/rfc/rfc9112.html#section-3.2\n* https://www.rfc-editor.org/rfc/rfc9112.html#section-5\n* https://www.rfc-editor.org/rfc/rfc9112.html#section-11.2\n* https://www.rfc-editor.org/rfc/rfc9110.html#section-7.2",
+              "id": "GHSA-hq7v-mx3g-29hw",
+              "modified": "2026-09-10T03:50:49.920925384Z",
+              "published": "2026-06-11T13:04:47Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/psr7/security/advisories/GHSA-hq7v-mx3g-29hw"
+                },
+                {
+                  "type": "ADVISORY",
+                  "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-49214"
+                },
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/FriendsOfPHP/security-advisories/blob/master/guzzlehttp/psr7/CVE-2026-49214.yaml"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/guzzle/psr7"
+                }
+              ],
+              "schema_version": "1.9.0",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:L/A:N",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "guzzlehttp/psr7 has CRLF Injection via URI Host Component"
+            },
+            {
+              "affected": [
+                {
+                  "database_specific": {
+                    "source": "https://github.com/github/advisory-database/blob/main/advisories/github-reviewed/2026/06/GHSA-vm85-hxw5-5432/GHSA-vm85-hxw5-5432.json"
+                  },
+                  "package": {
+                    "ecosystem": "Packagist",
+                    "name": "guzzlehttp/psr7",
+                    "purl": "pkg:composer/guzzlehttp/psr7"
+                  },
+                  "ranges": [
+                    {
+                      "events": [
+                        {
+                          "introduced": "0"
+                        },
+                        {
+                          "fixed": "2.12.1"
+                        }
+                      ],
+                      "type": "ECOSYSTEM"
+                    }
+                  ],
+                  "versions": [
+                    "1.0.0",
+                    "1.1.0",
+                    "1.2.0",
+                    "1.2.1",
+                    "1.2.2",
+                    "1.2.3",
+                    "1.3.0",
+                    "1.3.1",
+                    "1.4.0",
+                    "1.4.1",
+                    "1.4.2",
+                    "1.5.0",
+                    "1.5.1",
+                    "1.5.2",
+                    "1.6.0",
+                    "1.6.1",
+                    "1.7.0",
+                    "1.8.0",
+                    "1.8.1",
+                    "1.8.2",
+                    "1.8.3",
+                    "1.8.4",
+                    "1.8.5",
+                    "1.9.0",
+                    "1.9.1",
+                    "2.0.0",
+                    "2.0.0-beta1",
+                    "2.0.0-rc1",
+                    "2.1.0",
+                    "2.1.1",
+                    "2.1.2",
+                    "2.10.0",
+                    "2.10.1",
+                    "2.10.2",
+                    "2.10.3",
+                    "2.10.4",
+                    "2.11.0",
+                    "2.11.1",
+                    "2.12.0",
+                    "2.2.0",
+                    "2.2.1",
+                    "2.2.2",
+                    "2.3.0",
+                    "2.4.0",
+                    "2.4.1",
+                    "2.4.2",
+                    "2.4.3",
+                    "2.4.4",
+                    "2.4.5",
+                    "2.5.0",
+                    "2.5.1",
+                    "2.6.0",
+                    "2.6.1",
+                    "2.6.2",
+                    "2.6.3",
+                    "2.7.0",
+                    "2.7.1",
+                    "2.8.0",
+                    "2.8.1",
+                    "2.9.0",
+                    "2.9.1"
+                  ]
+                }
+              ],
+              "aliases": [
+                "CVE-2026-55766"
+              ],
+              "database_specific": {
+                "cwe_ids": [
+                  "CWE-113",
+                  "CWE-93"
+                ],
+                "github_reviewed": true,
+                "github_reviewed_at": "2026-06-19T14:35:57Z",
+                "nvd_published_at": null,
+                "severity": "MODERATE"
+              },
+              "details": "### Impact\n\n`guzzlehttp/psr7` did not reject CR/LF characters in certain first-party HTTP start-line fields: the request method, protocol version, and response reason phrase. If an application placed attacker-controlled data into one of those fields and later serialized the PSR-7 message as raw HTTP/1.x, for example with `Message::toString()` or an equivalent serializer, the serialized message could contain attacker-controlled header lines. The issue can also be reached through `Message::parseRequest()` or `Message::parseResponse()` when malformed raw messages are parsed into first-party PSR-7 objects and then serialized again.\n\nCreating or modifying a `Request`, `Response`, or other PSR-7 object alone is not sufficient. The issue requires the malformed message to be serialized and written to the network, forwarded, replayed, or otherwise processed by software that does not independently reject the malformed start line. This is not the normal request-sending path used by `guzzlehttp/guzzle`; applications using `guzzlehttp/psr7` only through Guzzle's standard HTTP client APIs are not expected to be affected.\n\nApplications are most likely to be affected when they manually serialize PSR-7 messages, forward raw HTTP messages, or use custom transports, proxying, crawling, webhook delivery, testing, or similar code. Depending on how downstream HTTP/1.1 components parse the serialized message, this may lead to header injection, response splitting, request smuggling, or cache poisoning.\n\n### Patches\n\nThe issue is patched in `2.12.1` and later. Starting in that release, `guzzlehttp/psr7` rejects CR/LF characters in HTTP method, protocol version, and response reason phrase values before storing them in first-party message objects.\n\n### Workarounds\n\nIf you cannot upgrade immediately, reject CR/LF in untrusted method, protocol version, and reason phrase values before constructing or modifying PSR-7 messages.\n\nApplications that parse, forward, replay, or serialize raw HTTP messages cannot work around the parser entry points by validating only after parsing. They should validate the raw start line before calling `Message::parseRequest()` or `Message::parseResponse()`, avoid reparsing untrusted raw messages, or upgrade. If an application runs with attacker-controlled synthetic `$_SERVER` values, validate `REQUEST_METHOD` and `SERVER_PROTOCOL` before calling `ServerRequest::fromGlobals()`.",
+              "id": "GHSA-vm85-hxw5-5432",
+              "modified": "2026-09-10T03:51:09.646537217Z",
+              "published": "2026-06-19T14:35:57Z",
+              "references": [
+                {
+                  "type": "WEB",
+                  "url": "https://github.com/guzzle/psr7/security/advisories/GHSA-vm85-hxw5-5432"
+                },
+                {
+                  "type": "PACKAGE",
+                  "url": "https://github.com/guzzle/psr7"
+                }
+              ],
+              "schema_version": "1.9.0",
+              "severity": [
+                {
+                  "score": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:L/A:N",
+                  "type": "CVSS_V3"
+                }
+              ],
+              "summary": "guzzlehttp/psr7: CRLF Injection in HTTP Start-Line Serialization"
+            }
+          ]
+        },
+        {
+          "package": {
+            "name": "guzzlehttp/promises",
+            "version": "1.5.3",
+            "ecosystem": "Packagist"
+          }
+        },
+        {
+          "package": {
+            "name": "psr/http-message",
+            "version": "1.1",
+            "ecosystem": "Packagist"
+          }
+        },
+        {
+          "package": {
+            "name": "ralouphie/getallheaders",
+            "version": "3.0.3",
+            "ecosystem": "Packagist"
+          }
+        }
+      ]
+    }
+  ],
+  "experimental_config": {
+    "licenses": {
+      "summary": false,
+      "allowlist": null
+    }
+  }
+}

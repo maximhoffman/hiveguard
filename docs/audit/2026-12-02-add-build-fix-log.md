@@ -77,6 +77,39 @@ Source: Opus fix wave and Sonnet re-review, 2026-12-02.
    check and the install from an empty folder with every relative path made
    absolute.
 
+5. **A plan-phase refusal under `--allow-unchecked` installs without `-P` /
+   `-X utf8`**, because the Python version is not known in the pure plan.
+   Decide in the final review whether the override path asks the version first.
+
+## T8 — composer (`bin/add-resolve-composer.sh`)
+
+Source: Sonnet re-review and Opus round 2, 2026-12-02.
+
+1. **Over-stop: any globally required package stops the check**, plugin or
+   not (a non-empty `require` / `require-dev` or any `allow-plugins` key in
+   the global `composer.json`). Common for PHP developers with global tools.
+   Gentler: stop only on an installed package of type `composer-plugin`.
+2. **Over-stops:** a trailing-dot host, an array-form `allow-plugins`, an
+   existing lock entry with a source only or a dev version stops the whole add.
+3. **symfony/flex without `extra.symfony.require` counts as inert**, yet Flex
+   also unpacks `*-pack` packages after the install. Confirm in the live wave.
+4. **A declared composer-type repository is trusted** for name, version and
+   host; the short host list (GitHub, GitLab, Bitbucket) needs evidence to grow.
+
+## T6 — cargo (`bin/add-resolve-cargo.sh`)
+
+1. **`registry.default` in a cargo config file is not read** (only the
+   environment variable). Live wave.
+2. **A `sparse+` source in a lock is refused**, taken from memory of cargo's
+   behaviour. Confirm with real cargo in the live wave.
+
+## T13 — uv (`bin/add-resolve-uv.sh`)
+
+1. **The tool form stops whenever it runs inside a uv project** (settings
+   walk). Lift if the live wave shows `uv tool install` does not read them.
+2. **No version pin** (it would be written into the tool receipt or the
+   manifest). Owner decision.
+
 ## Shared test helpers (`tests/add-helpers.sh`)
 
 1. **The colour strip fails on invalid bytes under a UTF-8 locale**, so the
