@@ -150,9 +150,11 @@ file. Wave 0b is sonnet: running commands and recording output.
 
 | Task | Waits for |
 |---|---|
-| T5 | the answer to Q8 (D§14) and probe Y4 |
+| T5 | nothing any more: Q8 is answered (D8 — the reader) and Y4 is run (P6) |
 | T13, project form | nothing from the probes any more (U3 is run, P6); the T11 delta, as below |
-| T7 | probe G1 |
+| T7 | nothing any more (G1 is run, P6) |
+| T12 | **T3's commit** (same file, `bin/add-resolve-node.sh`) — the only serial pair of wave 3 |
+| every wave-3 task | the T2 fix wave committed (the §2.2 rules are enforced by `bin/safe-add` from that commit on; the shared install-environment and guard-word tests of §6 need it) |
 | T3, pnpm inside a workspace | Q9 is answered (D9) and N6 is run. What remains is **T3's own macOS listing** (T3 head): until it is recorded empty, a `node_modules` in the pnpm copy is "could not be checked". npm, and pnpm outside a workspace, do not wait |
 | T10, the gem paragraph | nothing any more (G2 is run; the where line of D§5.4 is final) |
 | T2 | the T11 fix brief committed and its Fable review passed |
@@ -237,34 +239,204 @@ whole `bin/` folder, so new files ship without a formula change (T10 confirms by
 
 ### 2.2 Resolver interface
 
-Set by `safe-add` before any call: `MGR`, `USER_ARGS` (array: everything after the
-manager, hiveguard's own flags removed), `TMP` (the run's temp folder, removed by a trap),
-`HG_TIMEOUT`, `HG_CWD` (`pwd -P` of the folder the user is in), `HG_USER_PATH` (the `PATH`
-hiveguard was called with, before anything is prepended to it — D§5.2).
+**As built by T2 and amended by its review (2026-12-02).** Where this section and
+`bin/safe-add` / `bin/add-gate.sh` disagree, the code holds and the implementer reports
+the difference; items marked "(fix wave)" are being built by the T2 fix wave and are
+stated here as the contract the resolvers must already meet.
 
-`hg_plan_<family>` — pure: no network, no manager call, no file outside `$TMP`.
+Set by `safe-add` before any call — **read-only for a resolver**: `MGR` (the manager as
+typed; `safe-add` itself decides from its own read-only copy), `USER_ARGS` (array:
+everything after the manager and after hiveguard's own flags that directly follow it —
+at least one element; the elements are the user's words byte for byte, rule 5 below),
+`TMP` (the run's temp folder in its `pwd -P` form, access for the user only; removed on
+every way out **and before the install starts** — rule 8), `HG_TIMEOUT` (whole seconds,
+≥ 1), `HG_CWD` (`pwd -P` of the folder the user is in), `HG_USER_PATH` (the `PATH`
+hiveguard was called with, before anything is prepended to it — D§5.2), `HG_BIN` (the
+folder of hiveguard's scripts). `PATH` itself is already changed when a resolver runs:
+`HIVEGUARD_TOOL_PATH`, then `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin`,
+then the caller's `PATH`; the install inherits that `PATH`.
+
+Reset by `safe-add` before the resolver file is loaded: every `TREE_*`, `PROJ_*`,
+`GATE_*` variable, `NOTHING_TEXT`, `USAGE_MSG`, `PKG_LABEL` are **unset**;
+`UNCHECKED_REASON=""`, `UNCHECKED_HINT=""`, `INSTALL_ARGV=()`,
+`INSTALL_ARGV_UNCHECKED=()`. A value in the caller's environment therefore never reads
+as a resolver's answer, and "unset" means "not handed over" (rule 9).
+
+The order of calls, fixed in `safe-add` (a resolver cannot change it): load the gate,
+the project helper and the one resolver file → `hg_plan_<family>` → first output line →
+`hg_resolve_<family>` → `hg_project_verify` (when `PROJ_MODE` is non-empty) → where
+line, notes, no-lockfile line → `hg_gate_scan` → count line → finding rows → the
+decision. `safe-add` empties `UNCHECKED_REASON` / `UNCHECKED_HINT` before the verify
+and before the gate: a reason left behind by a resolver that returned 0 is never shown.
+
+`hg_plan_<family>` — pure: no network, no manager call, nothing written outside `$TMP`
+(reading the user's files is allowed where the design asks for it — pip's requirement
+files).
 
 | Return | Must set |
 |---|---|
-| 0 | `PKG_LABEL` (comma-separated, for the first output line), `INSTALL_ARGV` (array, the exact install command), optionally `INSTALL_ARGV_UNCHECKED` (the command under `--allow-unchecked`; default = `INSTALL_ARGV`) |
-| 1 | `UNCHECKED_REASON` (one line, D§2.4), optionally `UNCHECKED_HINT`; `INSTALL_ARGV` still set when a plain install command exists, so that `--allow-unchecked` has something to run |
-| 2 | `USAGE_MSG` |
+| 0 | `PKG_LABEL` (one line, comma-separated, for the first output line; non-empty) and `INSTALL_ARGV` (array, the exact install command, at least one word) — a plan that returns 0 without either ends as `internal: the resolver gave no install command`. Optionally `INSTALL_ARGV_UNCHECKED` (array: the command under `--allow-unchecked`; when it is empty `safe-add` falls back to `INSTALL_ARGV`) |
+| 1 | `UNCHECKED_REASON` (one line, D§2.4; left empty it is shown as `internal: a step failed without a reason`), optionally `UNCHECKED_HINT`. `INSTALL_ARGV` (or `INSTALL_ARGV_UNCHECKED`) set when a plain install command exists, so that `--allow-unchecked` has something to run — with both empty `--allow-unchecked` answers "does not apply: there is no install command for this request" (D§2.4) and nothing is installed. `PKG_LABEL` set whenever the packages could be read: the first output line is printed only then |
+| 2 | `USAGE_MSG` (one line; `safe-add` prints its usage text and this line on stderr, exit 2) |
+| anything else | nothing is read; the run ends as `internal: the resolver's plan failed (exit N)` |
 
 `hg_resolve_<family>` — runs the manager through `run_bounded`.
 
 | Return | Must set |
 |---|---|
-| 0 | `TREE_LOCKS` (array of absolute paths, each file named so the scanner recognises it — for the project-copy managers **`PROJ_NEW_LOCK` as set by `hg_project_settle`, never a path the resolver builds itself**), `TREE_MIN` (parallel array, integers ≥ 1), `TREE_BASE` (parallel array, a baseline lockfile path or empty — `PROJ_BASE`), `TREE_BASE_SUM` (parallel array, the checksum recorded before the manager ran — `PROJ_BASE_SUM` —, or empty), `TREE_NAMES` (array, may be empty), `TREE_FOLD` (`exact`, `lower`, `cargo` or `pep503`), `TREE_SKIP` (array, may be empty), `TREE_WHERE` (one line, D§5), optionally `TREE_NOTES` (array of dim lines), `TREE_NOLOCK` (the lockfile's name when a project has none — prints the "no lockfile" line), `TREE_COUNT_FMT` (cargo's two-number line) |
+| 0 | `TREE_LOCKS` (array of absolute paths, each file named so the scanner recognises it — for the project-copy managers **`PROJ_NEW_LOCK` as set by `hg_project_settle`, never a path the resolver builds itself**), `TREE_MIN` (parallel array, integers ≥ 1: distinct name@version of the lockfile other than the names in `TREE_SKIP`; the gate compares it with what the scanner lists for that lockfile, skipped names left out), `TREE_BASE` (parallel array, a baseline lockfile path or empty — `PROJ_BASE`), `TREE_BASE_SUM` (parallel array, the checksum recorded before the manager ran — `PROJ_BASE_SUM` —, or empty), `TREE_NAMES` (array, may be empty), `TREE_FOLD` (`exact`, `lower`, `cargo` or `pep503`), `TREE_SKIP` (array, may be empty), `TREE_WHERE` (one line, D§5), optionally `TREE_NOTES` (array of dim lines), `TREE_NOLOCK` (the lockfile's name when a project has none — prints the "no lockfile" line), `TREE_COUNT_FMT` (**the whole count line**, printed in place of `tree checked: <N> packages (<manager>)`; every `{N}` in it is replaced by `GATE_COUNT`, a text without `{N}` is printed as it is — cargo, T6), `TREE_GO_VERSION` (go only: the toolchain's version word as `go version` prints it, e.g. `go1.27.3`, read by the resolver through `run_bounded`; `safe-add` never runs `go version` and prints `version unknown` in the Go line of D§2.4 when it is unset) |
 | 1 | `UNCHECKED_REASON`, optionally `UNCHECKED_HINT` |
-| 3 | `NOTHING_TEXT` (D§2.6) |
+| 3 | `NOTHING_TEXT` (D§2.6; one line, non-empty) — **pip only**: from any other manager, or without the text, `safe-add` turns it into "could not be checked" (`internal: the <manager> resolver reported nothing to check` / `… without saying why`) |
+| anything else | `internal: the resolver failed (exit N)` |
 
-Resolvers may replace `INSTALL_ARGV` in `hg_resolve_*` (go mode C adds `@latest`; pip
-puts the chosen Python in front).
+What the gate asks of the hand-over, as built (`_hg_gate_validate`; any miss is
+`internal: resolver handed over an invalid tree`): `TREE_LOCKS`, `TREE_MIN`, `TREE_BASE`,
+`TREE_BASE_SUM`, `TREE_NAMES`, `TREE_SKIP` **all declared by the resolver**, an empty
+one as `TREE_NAMES=()`; the first four of the same length ≥ 1 (no baseline:
+`TREE_BASE=("")`, `TREE_BASE_SUM=("")`); `TREE_FOLD` one of the four words; every lock
+an absolute path of a regular, non-empty file, no two the same file; every baseline an
+absolute path of a regular file that is not a symbolic link, under `$TMP/<manager>/before/`
+(or `$TMP/before/`), not in the folder of any lock and not inside `PROJ_COPY`, with
+`TREE_BASE_SUM` equal to its `hg_sum`. The scanner's Go flag is switched on by the gate
+when a lock or a baseline is named `go.mod`.
+
+Resolvers may replace `INSTALL_ARGV` in `hg_resolve_*` (go mode C adds `@latest`) — as
+one complete assignment (`INSTALL_ARGV=(…)`, and `INSTALL_ARGV_UNCHECKED=(…)` when the
+plan set it), never by appending to a half-built array (rule 4).
+
+#### Rules every resolver obeys (from the T2 review; each one is testable)
+
+1. **`set -e` does not protect a resolver.** `safe-add` calls both functions as
+   `f || rc=$?`, and bash switches `errexit` off for everything called in that
+   position, however deep. A command that fails inside `hg_plan_*` / `hg_resolve_*` or
+   a helper of theirs is simply followed by the next line. So: **every command's status
+   is checked explicitly** (`cmd || { UNCHECKED_REASON=…; return 1; }`, or `rc=0; cmd ||
+   rc=$?`), including `mkdir`, `cp`, `printf > file`, `jq`, `awk`, `grep` used as a
+   test, and every `$(…)` assignment (`v="$(cmd)" || return 1` — never `local v="$(cmd)"`,
+   which hides the status). **Returning 0 is a positive claim**: "the tree was resolved
+   and these files hold it". A function reaches `return 0` only on a path where every
+   step before it was checked; the last line of both functions is an explicit
+   `return 0` or `return 1`, never the status of whatever ran last. A function that sets
+   `UNCHECKED_REASON` or any contract variable is **called directly**, never inside
+   `$(…)`, a pipeline or `( … )` — a subshell loses the assignment.
+2. **Nothing of the main shell's state is changed.** Never `export` (also not
+   `declare -x`, not `VAR=… ` in front of a function call), `cd`, `pushd`, `umask`,
+   `set`, `shopt`, `trap`, `ulimit`, `exec` (in the main shell), `unset` of a variable
+   that is not the resolver's own, and never an assignment to `PATH`, `IFS`, `HOME`, `TMPDIR`, `LC_*`,
+   `LANG` in the main shell (`IFS` only as a prefix of `read`: `IFS= read -r …`, or
+   `local IFS`). Every switch a manager needs is passed **per command**:
+   `run_bounded "$HG_TIMEOUT" "$out" "$err" env VAR=value -u OTHER <manager> …`.
+   A manager that must run in a folder is started through a small helper of the
+   resolver's own — verified under bash 3.2 with the real `run_bounded` on 2026-12-02:
+
+       _hgr_<fam>_in() { cd "$1" || return 97; shift; exec "$@"; }
+       run_bounded "$HG_TIMEOUT" "$out" "$err" _hgr_<fam>_in "$PROJ_COPY_CWD" env VAR=value <manager> …
+
+   `run_bounded` starts its command in the background, so the `cd` and the `exec`
+   happen in that child, not in hiveguard's shell (the main shell's folder is unchanged
+   afterwards; an unusable folder returns 97 and is reported as any failed call).
+   `safe-add` additionally restores a snapshot of its own state before the install
+   (fix wave); **a resolver must not rely on it** — the snapshot is a second line, and
+   a leaked switch (`GOFLAGS`, `UV_PROJECT_ENVIRONMENT`, `XDG_CACHE_HOME`,
+   `COMPOSER_HOME`, `YARN_*`, a changed `PATH`) would otherwise reach the real install.
+   Standard input: `run_bounded` gives its command an empty standard input (a
+   background job reads `/dev/null`; a `< file` on the `run_bounded` call itself does
+   **not** reach the command — observed 2026-12-02). A command that must read a file on
+   standard input (uv's tool form) is started with the file passed as an argument:
+   `run_bounded "$HG_TIMEOUT" "$out" "$err" sh -c 'f="$1"; shift; exec "$@" < "$f"' sh
+   "$file" env VAR=value <manager> …`.
+3. **Names.** A resolver file defines exactly `hg_plan_<fam>`, `hg_resolve_<fam>` and
+   helpers whose names start with `_hgr_<fam>_` (`_hgr_node_`, `_hgr_pip_`, `_hgr_uv_`,
+   `_hgr_gem_`, `_hgr_cargo_`, `_hgr_go_`, `_hgr_composer_`); nothing else, and no code
+   at the top level except function definitions and assignments of its own constants.
+   Its own global variables are named `_HGR_<FAM>_…`; everything that can be `local`
+   is. It never defines or redefines a name `safe-add`, the gate or the project helper
+   owns — `run_bounded`, `say`, every `hg_*` and `_hg_*` and `_hgp_*` function: after
+   loading they are **read-only functions** (fix wave), and a redefinition aborts the
+   run into "could not be checked". It never calls `exit` or `hg_exit` (in the main
+   shell or in a helper called directly; `return` only) and never assigns a variable
+   named `_HG_*`, `_HGP_*`, `HG_*`, `TMP`, `MGR`, `USER_ARGS`, `GATE_*`, `_V_*`, the
+   colour names (`RED GRN YEL DIM BLD NC`), nor any `PROJ_*` (they are the project
+   helper's; a resolver only reads them). The named functions of the two core-E seats
+   follow the same rule: `_hgr_pip_read_args`, `_hgr_node_yarn_generation`.
+4. **`INSTALL_ARGV`.** For npm, pnpm, yarn and bun `INSTALL_ARGV[0]` (and
+   `INSTALL_ARGV_UNCHECKED[0]`) is the **bare manager name** — `npm`, not a path, not
+   `env`, not `command`: the bumblebee guard is a shell function of exactly that name,
+   and anything else in front would step around it; `safe-add` refuses such a command
+   (fix wave). The other managers use the bare name as D§5 writes the install line
+   (`uv`, `gem`, `cargo`, `go`, `composer`); pip is the one exception — the chosen
+   Python's absolute path (D§5.2, defect P16). The array is built **completely or not
+   at all** before any return: one assignment of the whole array, user arguments as
+   `"${USER_ARGS[@]}"`; a return between two appends is a contract breach. It holds
+   words only — no `VAR=value` word in front (that would be run as a command name), no
+   redirection, no `cd`: the install runs as `"${INSTALL_ARGV[@]}"` in `HG_CWD` with
+   the user's environment.
+5. **`USER_ARGS` is hostile text.** An element can be the empty string, contain
+   blanks, tabs, newlines, `*`, `?`, `[`, quotes, a leading `-`, or be `--`. It is
+   always expanded as `"${USER_ARGS[@]}"` or by index in a counted loop
+   (`"${USER_ARGS[$i]}"`), never as `${USER_ARGS[*]}`, never unquoted, never through
+   `eval`, `xargs`, `echo` or a `for w in $string`. The allowlist managers (D§2.3)
+   **refuse** what the table does not know — the empty string, `--`, and any word with
+   a newline or another control character included — with the "not understood"
+   reason, before any manager starts; gem, which passes its arguments on unread,
+   **quotes** them. `PKG_LABEL` and every reason are one line: a word that would break
+   the line is refused, not printed. Each resolver's tests carry one case with an
+   argument that contains a blank and a `*` (in a folder with matching files) and one
+   with an empty argument.
+6. **Return codes.** `hg_plan_*`: 0, 1, 2. `hg_resolve_*`: 0, 1, and 3 **from pip
+   only**, with `NOTHING_TEXT`. Anything else — also a manager's own exit code handed
+   through by a forgotten `return $rc` — becomes an "internal" reason. A resolver
+   therefore never ends with `return "$rc"`; it maps: `hg_resolve_failed <manager> "$rc"
+   "<message>"; return 1`.
+7. **Every process a resolver starts that can take time or touch the network goes
+   through `run_bounded`** — every call of a manager (also `--version`, `config list`,
+   `go env`), `curl`, `tar` on a downloaded file: only so do the time limit and the
+   signal cleanup reach it. Plain text tools on local files (`jq`, `awk`, `sed`,
+   `grep`, `shasum`) are called directly, with their status checked. **Project copy:**
+   a resolver for npm, pnpm, yarn, bun, Composer and for uv's project form resolves
+   only through `hg_project_prepare` (or, outside a project and for node's `-g`,
+   `hg_project_empty`) → the manager → `hg_project_settle`, and leaves `PROJ_MODE` as
+   the helper set it; without `PROJ_MODE` the result of these managers is refused
+   (`internal: the resolver did not confirm where the lockfile was written`; for uv's
+   project form by the fix wave). `hg_project_verify` — called by `safe-add` — checks
+   the checksum the settle step recorded for `PROJ_NEW_LOCK`: setting `PROJ_SETTLED=1`
+   by hand fails, and **a resolver must not write to `PROJ_NEW_LOCK` after the
+   settle** — no normalising, no renaming in place, no re-run of the manager. A
+   resolver that must hand the scanner another name (`npm-shrinkwrap.json`) copies the
+   file to a folder of its own directly under `$TMP/<manager>/` and hands over the copy.
+8. **Nothing of `$TMP` survives into the install.** `safe-add` removes the temp folder
+   before the install starts (it can hold copied settings files with tokens).
+   `INSTALL_ARGV` / `INSTALL_ARGV_UNCHECKED` must not contain a path inside `$TMP`, and
+   — rule 2 — no variable pointing there may be left in the environment. Checked
+   against §6 and D§5 on 2026-12-02: **no resolver as specified needs a file from
+   `$TMP` at install time** (every install line of D§5 is the manager, its verb, the
+   user's arguments and at most a fixed switch). The places where it would happen by
+   accident, each covered by the shared install-environment test of §6: pip's
+   `--report $TMP/pip/report.json` (check argv only), pnpm's `--store-dir` and `XDG_*`,
+   Yarn's folders, uv's `UV_PROJECT_ENVIRONMENT` and compiled `requirements.txt`, go's
+   `GOMODCACHE` / `GOFLAGS`, Composer's `COMPOSER_HOME` and the `svn`-hiding folder on
+   `PATH`. Should a later change need a file at install time (a constraints file, a
+   pinned list), it is not passed from `$TMP`: the task stops and reports — the answer
+   is a design amendment, not a second temp folder.
+9. **Unset means "not handed over".** The gate refuses a tree whose arrays the
+   resolver did not declare itself (above); a resolver never tests "is `TREE_X` set"
+   to decide anything and never reads a contract variable it did not set in this run.
+   `GATE_COUNT` must be ≥ 1 for a "clean" or a "findings" outcome (fix wave: a count of
+   0 is "could not be checked") — a resolver whose `TREE_SKIP` or baseline could leave
+   nothing counted (every listed package skipped) has a defect; the named packages are
+   handed over in `TREE_NAMES` wherever D§5 gives required names, and "a named package
+   always counts".
 
 ### 2.3 Helpers in `bin/add-gate.sh` (T1), used by resolvers
 
 - `run_bounded <secs> <stdout-file> <stderr-file> <cmd…>` — returns the command's exit
-  code, 124 on the limit. Carried over verbatim from the first plan:
+  code, 124 on the limit. **As built it differs from the listing below in one point**
+  (T1 review): the whole process tree is listed before the parent is signalled, so a
+  child cannot outlive the limit by being re-parented. For a resolver: the command runs
+  in the background with an empty standard input, both output files are always
+  written (stderr is never discarded — read the message from the file), each call
+  costs at least one second, and `<cmd…>` may be a function of the resolver's own
+  (§2.2 rule 2). The first plan's listing, for reference:
 
       run_bounded() {
         local secs="$1" out="$2" err="$3" pid t=0; shift 3
@@ -287,13 +459,21 @@ puts the chosen Python in front).
   characters and at the first `<`; when nothing matches, the last non-empty line that
   does not match `<skip-ere>` (a tool's usage line or notice — D§2.4: "the last line" is
   never taken unfiltered). `hg_last_line <file> <ere>` — the last line matching (pip).
+  Both **print** the cleaned line and always return 0 (an empty answer is an empty
+  line): they are the helpers that are meant to be called as `msg="$(hg_first_line …)"`.
 - `hg_resolve_failed <manager> <exit> <message>` — sets the standard reason
   `<manager> could not resolve the tree (exit N): <message>`; exit 124 becomes
-  `resolving took longer than <S>s`.
+  `resolving took longer than <S>s`. It **returns 1** and must be called directly
+  (not in `$(…)`): `hg_resolve_failed npm "$rc" "$msg"; return 1`.
 - `hg_sum <file>` — the file's SHA-256 (`shasum -a 256`), used by the gate and by the
   project helper so that both compute it the same way.
-- `hg_gate_scan` — reads the `TREE_*` variables. Returns 0 with `GATE_JSON` (path of the
-  filtered copy, D§3 last paragraph), `GATE_COUNT` (distinct packages counted),
+- `hg_gate_scan` — called by `safe-add` only, never by a resolver. Reads the `TREE_*`
+  variables (what it asks of them: §2.2) — per lockfile it compares `TREE_MIN` with the
+  number of distinct name@version the scanner lists for that file, the names in
+  `TREE_SKIP` left out; every name in `TREE_NAMES` must be listed (folded by
+  `TREE_FOLD`). Returns 0 with `GATE_JSON` (path of the
+  filtered copy, D§3 last paragraph), `GATE_COUNT` (distinct packages counted — new
+  against the baseline, or named; ≥ 1 for a "clean" or "findings" outcome, §2.2 rule 9),
   `GATE_PREEXISTING` (packages with findings left out by the baseline), `GATE_STDLIB`
   (advisories on the skipped Go standard library; **empty, not 0, when the scanner did
   not list `stdlib` at all** — `safe-add` then prints the "not covered" Go line of
@@ -479,7 +659,7 @@ it for anything that installs.
 Triggered by any "contradicted" or "not established". Input: the probe documents. Output:
 the fourth version of the design and of this plan. **V1 contradicted is a maintainer
 question, not only an amendment** (D6): it is Q8 in D§14, the design and T5 are written
-for its recommended answer, and T5 does not start before the maintainer has answered.
+for its recommended answer, and T5 did not start before the maintainer answered (answered 2026-12-01: D8).
 V3 held. N2 was contradicted for workspaces only: Q9, and the pnpm workspace part of T3
 waits.
 
@@ -1171,6 +1351,80 @@ lockfile, plus the stub scanner, and always include these shared cases:
   literally in the recorded argv or environment);
 - nothing is written to the test's current folder (`assert_tree_unchanged`).
 
+**From the T2 review — shared cases every resolver test file adds** (§2.2 rules 1–9):
+
+- *install environment* (rules 2, 8): in the clean-tree case the install call's
+  recorded environment (`stubs/<manager>.env` of the last call) contains **none** of
+  the variables the check passes to the manager, its `PATH` line contains no folder of
+  the run's temp folder, no word of its argv starts with that folder, and its cwd is
+  the test's current folder. The temp folder's path is taken from the resolution call
+  of the same stub (its cwd or an argv word under `hiveguard-add.`), and that folder no
+  longer exists when the install stub runs (the stub tests `[ -d … ]` itself and
+  records the answer) — as built by the T2 fix wave; until its commit is in, this one
+  assertion is reported, not weakened;
+- *hostile arguments* (rule 5): an argument with a blank and a `*`, in a current
+  folder that holds files the `*` would match → refused with the "not understood" /
+  "not a registry package" reason **naming the argument as typed**, manager stub not
+  run (gem: carried as **one** argv line into the stub); an empty argument (`''`) →
+  refused, stub not run (gem: carried); `--` → refused (gem: carried);
+- *status checks* (rule 1): the manager stub exits 0 and writes **nothing** (no
+  lockfile, no report, no output) → exit 3, never a clean line; the manager stub
+  exits 0 and writes a file the resolver cannot read (binary noise) → exit 3;
+- *return codes* (rule 6): the manager stub exits 3 → exit 3 with the "could not
+  resolve the tree (exit 3)" reason — not "nothing to check", not an "internal" reason;
+- *time limit* (rule 7): `HIVEGUARD_ADD_TIMEOUT=1` and a manager stub that sleeps 5 s →
+  exit 3, `resolving took longer than 1s`, and the stub's process is gone afterwards;
+- *names and state* (rules 2, 3) — a static check inside the test file, on the resolver
+  file's text: every function it defines is `hg_plan_<fam>`, `hg_resolve_<fam>` or
+  starts with `_hgr_<fam>_`; no line outside a comment has, as a command, `export`,
+  `declare -x`, `exit`, `hg_exit`, `trap`, `umask`, `shopt`, `eval`, `set -…`/`set +…`,
+  or a `cd` outside the one `_hgr_<fam>_in` helper; and none assigns `PATH`, `IFS`
+  (other than `IFS= read` / `local IFS`), `TMP`, `MGR`, `USER_ARGS` or a name that
+  starts with `_HG_`, `_HGP_`, `HG_`, `GATE_` or `PROJ_`;
+- *the guard word* (rule 4; npm, pnpm, yarn, bun): the `→ installing: ` line starts
+  with the bare manager name followed by a blank (the stub cannot show its own word 0:
+  the guard's function of that name is what calls it).
+
+**Stub approach, the same for every task** (`tests/add-helpers.sh`, §2.4 — nobody in
+wave 3 edits that file; a missing helper is reported): `add_sandbox` copies the real
+`bin/` (gate, project helper, the resolver under test, the guard file as shipped);
+the manager is a `stub_script` that branches on its argv — the resolution call writes
+the fixture lockfile **into its own cwd** (where the real manager would), the install
+call only records; calls are told apart by `stubs/<manager>.argv.<n>` and
+`$HG_STUB_CALL`; the scanner is `stub_osv` with a spec that lists what the fixture
+lockfile holds (index 1 = the new lockfile, 2 = the baseline). `run_add` gives
+`ADD_RC`, `ADD_OUT`, `ADD_ERR`. Fixtures are read from `tests/fixtures/add-tree/`; a
+task that needs a new fixture adds it under its own prefix (`npm-`, `pnpm-`, `gem-`,
+`pip-`, `uv-`, `cargo-`, `go-`, `composer-`, `yarn1-`, `yarn4-`, `bun-`) and changes no
+existing one. Each test file ends with `add_done` and is picked up by `tests/run.sh`
+by its name alone.
+
+**Mutation list.** Before reporting, the implementer applies each mutation below to
+the resolver, one at a time, runs its own test file, records "red" or "green", and
+reverts; the report carries the table. A mutation that stays green is a missing test —
+the test is added, not the mutation dropped. Common to all eight tasks:
+
+| # | Mutation of the resolver | Must turn red |
+|---|---|---|
+| M1 | the manager's non-zero exit is ignored (the `|| rc=$?` result is not tested) | "manager exits non-zero" |
+| M2 | each safety switch of D§5 removed from the resolution command, one at a time (also each variable passed with `env`) | the literal-switch assertions |
+| M3 | one check-only variable is `export`ed instead of passed with `env` | the install-environment case |
+| M4 | the allowlist's fallback branch accepts an unknown flag | "unknown flag", "hostile arguments" |
+| M5 | `TREE_MIN` set to the constant `1` | the minimum-count case from the fixture |
+| M6 | `"${USER_ARGS[@]}"` replaced by an unquoted expansion in the resolution or install argv | "hostile arguments" |
+| M7 | the last `return 1` of the unreadable-output branch changed to `return 0` | "status checks" |
+| M8 | `hg_resolve_failed …; return 1` changed to `return "$rc"` | "return codes" |
+| M9 | the `run_bounded` wrapper removed from the main manager call | "time limit" |
+| M10 | project-copy resolvers: `TREE_LOCKS` built as `$PROJ_COPY/<lockname>` instead of `PROJ_NEW_LOCK`; `TREE_BASE` left empty although `PROJ_BASE` is set; the settle call skipped; the named packages left out of `TREE_NAMES` | the nested-layout case; "a finding only on a package the project already had"; exit 3 with the "did not confirm" reason; "named package already present with a finding" |
+
+Each task head below adds its own rows and names its files, its test file and its
+review seat on one **Brief** line. File ownership in wave 3 is disjoint by
+construction — one resolver file and one test file per task; the only file with two
+owners is `bin/add-resolve-node.sh` (T3, then T12 in wave 3b, never at the same
+time). Not owned by any wave-3 task and not edited by one: `bin/safe-add`,
+`bin/add-gate.sh`, `bin/add-project.sh`, `tests/add-helpers.sh`, `tests/run.sh`, every
+other test file, the existing fixtures.
+
 Common to the resolvers that use the project copy (T3, T12, T13 project form, T8), in
 addition:
 
@@ -1197,9 +1451,11 @@ addition:
   root.
 
 ### T3 — node: shared part, npm, pnpm (opus). D§4.1, D§5.1; probes V4, N1, N2, N5; Q9.
+**Brief.** Owns: `bin/add-resolve-node.sh` (creates it), `tests/add-node.test.sh`, new fixtures `npm-*` / `pnpm-*`, `docs/audit/2026-12-01-add-tree-probes-T3-macos.md`. Stubs: `npm`, `pnpm` as `stub_script` (resolution call writes the fixture lockfile into its cwd; install call records), `stub_osv`. Review: opus, no critical-core seat. Starts now, in parallel with T4, T5, T13, T6, T7, T8; T12 starts only after this task's commit.
+**After the T2 review (2026-12-02) — in addition; where it disagrees, this holds:** obey §2.2 rules 1–9 and add the shared T2-review cases of this wave. (1) Every switch is passed per call: `run_bounded … _hgr_node_in "$PROJ_COPY_CWD" env XDG_CACHE_HOME=… XDG_STATE_HOME=… pnpm add …` — nothing is exported, hiveguard's shell never changes folder. (2) `INSTALL_ARGV=(npm install "${USER_ARGS[@]}")` / `(pnpm add "${USER_ARGS[@]}")`, built in the plan function in one assignment, word 0 the bare name. (3) `-g`: `hg_project_prepare` is not used, **`hg_project_empty` is called directly** and the settle step runs as in every mode — `safe-add` refuses an npm, pnpm, yarn or bun result without `PROJ_MODE`. (4) Until T12: for `MGR` yarn or bun the plan function returns 1 with `UNCHECKED_REASON="internal: no resolver for $MGR"`, `PKG_LABEL` not set, and `INSTALL_ARGV=(yarn add "${USER_ARGS[@]}")` / `(bun add "${USER_ARGS[@]}")` so that `--allow-unchecked` has a command; one test each. (5) `npm-shrinkwrap.json`: `PROJ_NEW_LOCK` is never renamed or rewritten (rule 7) — after the settle the resolver copies it to `$TMP/npm/scan/package-lock.json` (`cp` and `cmp` checked) and hands that copy over in `TREE_LOCKS`; this is the one case in which a project-copy resolver hands over a path other than `PROJ_NEW_LOCK`. (6) The shared part is written for a second owner: the per-manager `case` has a `yarn|bun)` branch that T12 will replace, and every shared helper (`_hgr_node_…`: spec parsing, flag tables, mode selection, minimum counts, where lines, the tripwire, `_hgr_node_in`) takes the manager as an argument and holds no npm- or pnpm-only assumption — T12 calls them and does not edit them. Own mutation rows: the `node_modules` tripwire removed; the tripwire moved after the settle; `-g` carried into the resolution argv; `-g` path calling neither `hg_project_empty` nor the settle; one of the three hook-file sources (environment, pnpm `config.yaml`, `~/.npmrc`) skipped; the `PROJ_NOCHANGE` note dropped; the workspace switch opened; the shrinkwrap copy replaced by a rename.
 **After the second review and probe P9 — in addition; where it disagrees, this holds:** starts when "T11 — delta after P9" is committed. Honour "Contract changes after the second review and P9" (§2.5). Nothing new to build: stop 13 (installed packages and no lockfile — npm, pnpm), the pnpm `configDependencies` stop and the pnpm `packageManager` stop come from `hg_project_prepare` / `hg_project_settle` with reason and hint; return them unchanged. Two stub tests that they reach the output with the hint (one from prepare, one from settle). Fixtures of every other case must not contain a real-folder `node_modules` without a lockfile. Probe S6 (D§9.4, optional) fits beside this task: if it is run and pnpm does not read the installed tree, stop 13 becomes npm-only by one table entry in the helper.
 **After probe P8 — in addition to everything below; where it disagrees, this holds:** starts when "T11 — delta after P8" is committed. Honour "Contract changes after P8" (§2.5): `PROJ_COPY` only; the `PROJ_NOCHANGE` note line (for npm and pnpm it does not occur with the real managers — R7: both rewrite the lockfile on every add — but the stub tests of the contract are built all the same, the branch is shared with T12). **pnpm user-level hook stop, rewritten (D§5.1, R2 b):** before the add, hiveguard itself tests (a) the environment for a name that, lower-cased, is `pnpm_config_pnpmfile`, `pnpm_config_global_pnpmfile`, `npm_config_pnpmfile` or `npm_config_global_pnpmfile`; (b) `${XDG_CONFIG_HOME:-$HOME/.config}/pnpm/config.yaml` and `$HOME/Library/Preferences/pnpm/config.yaml` and (c) `$HOME/.npmrc` for the word `pnpmfile` on a non-comment line → the D§5.1 reason naming the variable or file. The `pnpm config list` call for this purpose and its stub tests are dropped; tests instead: each of the four variable names (one in upper case), each of the three files, a comment line (no stop), `PNPM_PNPMFILE` (no stop). The project-side stops stay in T11. `--ignore-pnpmfile` stays in the pnpm line. npm: a copied `yarn.lock` may be rewritten by npm in the copy (R1 f) — never read it, never treat it as a result; one stub test in which the npm stub also rewrites `yarn.lock`.
-**After probe P7 (N6) — replaces "waits for Q9 and N6" below:** (1) every pnpm call (the version call, `pnpm config list`, the add) gets `XDG_CACHE_HOME=$TMP/pnpm/xdg/cache` and `XDG_STATE_HOME=$TMP/pnpm/xdg/state` next to `--store-dir`; tests assert both in the stub's recorded environment. (2) The workspace branch is **built** (a `node_modules` in the copy → the note line of D§5.1) **behind one switch that ships closed**: until the macOS listing below is recorded empty in `docs/audit/2026-12-01-add-tree-probes-T3-macos.md`, a `node_modules` in the pnpm copy is `internal: pnpm installed packages into the copy instead of only resolving`. Tests cover both positions of the switch. (3) **Obligation before the pnpm-workspace path is declared done:** on the macOS host, pnpm 11 through the bumblebee guard (never around it), the P7 workspace fixture copied to a temp folder: checksum listing of `~/Library/Caches/pnpm`, `~/Library/pnpm`, `~/Library/Preferences/pnpm`, `~/.cache`, `~/.local`, `~/.config/pnpm` and any `~/.pnpm*` before the D§5.1 line, after it, and after the temp folder is removed — root, `-w`, member. Empty → open the switch, one commit. Not empty → try `--cache-dir $TMP/pnpm/cache` and what the listing names; a write that cannot be moved → the switch stays closed and the orchestrator takes it to the maintainer (D9's condition). (4) No version test: 11.29 writes only the lockfile, 11.23 installs into the copy; the same code serves both.
+**After probe P7 (N6) — replaces "waits for Q9 and N6" below:** (1) every pnpm call (the version call and the add; the `pnpm config list` call is gone since P8) gets `XDG_CACHE_HOME=$TMP/pnpm/xdg/cache` and `XDG_STATE_HOME=$TMP/pnpm/xdg/state` — passed with `env` in that call, never exported — next to `--store-dir`; tests assert both in the stub's recorded environment. (2) The workspace branch is **built** (a `node_modules` in the copy → the note line of D§5.1) **behind one switch that ships closed**: until the macOS listing below is recorded empty in `docs/audit/2026-12-01-add-tree-probes-T3-macos.md`, a `node_modules` in the pnpm copy is `internal: pnpm installed packages into the copy instead of only resolving`. Tests cover both positions of the switch. (3) **Obligation before the pnpm-workspace path is declared done:** on the macOS host, pnpm 11 through the bumblebee guard (never around it), the P7 workspace fixture copied to a temp folder: checksum listing of `~/Library/Caches/pnpm`, `~/Library/pnpm`, `~/Library/Preferences/pnpm`, `~/.cache`, `~/.local`, `~/.config/pnpm` and any `~/.pnpm*` before the D§5.1 line, after it, and after the temp folder is removed — root, `-w`, member. Empty → open the switch, one commit. Not empty → try `--cache-dir $TMP/pnpm/cache` and what the listing names; a write that cannot be moved → the switch stays closed and the orchestrator takes it to the maintainer (D9's condition). (4) No version test: 11.29 writes only the lockfile, 11.23 installs into the copy; the same code serves both.
 **After the T11 review:** honour the contract table at the end of §2.5 (settle call, lockfile and baseline only from its variables, where line from `PROJ_ROOT`, stubs must change the lockfile) and the three extra shared cases of this wave.
 pnpm also gets the user-level hook-file stop of D§5.1.
 **The pnpm workspace part waits for Q9 and probe N6.** Until both are in, build the one
@@ -1213,8 +1469,8 @@ return `internal: no resolver for <manager>` from the plan function. Shared here
 parsing, the flag tables of D§5.1 as data, mode selection (project / outside / `-g`), the
 minimum counts, the where lines.
 Extra tests: scoped spec with a range; every flag of the npm and pnpm rows carried into
-the resolution argv and kept in the install argv; `-g` → `hg_project_prepare` not used,
-"global install" where line, `-g` absent from the resolution argv and present in the
+the resolution argv and kept in the install argv; `-g` → `hg_project_prepare` not used
+(`hg_project_empty` and the settle are), "global install" where line, `-g` absent from the resolution argv and present in the
 install argv; `--registry URL` and `--registry=URL`; `git+https://…`, `./dir`,
 `user/repo`, `name@npm:other` → unchecked; the two install commands (`npm install`,
 `pnpm add`); `add pnpm` with pnpm missing → `pnpm is not installed` although npm is
@@ -1230,6 +1486,8 @@ listing **more** than the minimum (workspace members) is accepted; message selec
 line picked although it has no `ERR_PNPM_` prefix; `npm-shrinkwrap.json` project.
 
 ### T4 — gem (sonnet; readings are core C). D§5.4; probes V7a, V7b.
+**Brief.** Owns: `bin/add-resolve-gem.sh`, `tests/add-gem.test.sh`, new fixtures `gem-*`. Stubs: `gem` as `stub_script` (the `--explain` call prints a fixture; the install call records), `stub_osv`. Review: **fable, core C** — the transform and the generated `Gemfile.lock` only. Starts now.
+**After the T2 review (2026-12-02) — in addition; where it disagrees, this holds:** obey §2.2 rules 1–9 and add the shared T2-review cases of this wave. (1) No project copy: no `PROJ_*` is touched. (2) The one manager call is `run_bounded "$HG_TIMEOUT" "$out" "$err" gem install --explain "${USER_ARGS[@]}"` in the user's own environment and folder — nothing to pass, nothing to `cd` to. (3) gem is the pass-through manager of rule 5: the arguments are **quoted, not judged** — an argument with a blank, a `*`, an empty one and `--` reach the stub as one argv line each; the only refusals are the two of D§5.4 (`.gem` file, a word with `/`). (4) Hand-over: the lockfile is `$TMP/gem/Gemfile.lock`; `TREE_LOCKS=("$TMP/gem/Gemfile.lock")`, `TREE_MIN=(<distinct explain lines>)`, `TREE_BASE=("")`, `TREE_BASE_SUM=("")`, `TREE_NAMES=()`, `TREE_SKIP=()`, `TREE_FOLD=exact` — all seven set, the empty ones too (rule 9). (5) `INSTALL_ARGV=(gem install "${USER_ARGS[@]}")`; `PKG_LABEL`: the arguments that do not start with `-`, comma-separated, with any control character replaced by `?` (a label only — nothing is decided from it); when there is none, plan returns 2 with `USAGE_MSG="no gem named"`. (6) The pipeline around the transform is checked piece by piece (rule 1): the `awk` status, the `sort -u` status and the write of the lockfile each end in "could not be read" when they fail — `set -o pipefail` is not relied on. Own mutation rows: `sort -u` removed; a `?` row accepted; output without the header accepted; the minimum taken from the number of readings; the `.gem` / `/` refusal removed; the transform's `found = 1` line removed.
 **After probe P7 (G2):** the where line is now `checked: every gem this install would use — also the ones already installed, at the version that is installed.` (D§5.4); nothing else changes — no "already installed" split, every listed gem counts. One more fixture test from P7's third state (`rack-3.0.0` on the list while 3.2.9 is the newest): the pair handed to the scanner is `rack 3.0.0`.
 The readings transform is carried over **verbatim** — do not rewrite it:
 
@@ -1259,23 +1517,21 @@ gem lines → unchecked, install not run; `foo.gem` and `./x/foo` → unchecked;
 equals the number of **distinct** explain lines (not of readings, not of repeated
 lines); stub exits 2 with the V7 `ERROR:  Could not find a valid gem …` line followed by
 a second `ERROR:` line → the reason carries the first; the where line is the D§5.4 one,
-verbatim (`checked: the gems RubyGems lists for this install. …`) and does **not**
-contain `already installed packages were not checked`.
+verbatim (`checked: every gem this install would use — also the ones already installed,
+at the version that is installed.` — the P7 line above) and does **not** contain
+`already installed packages were not checked`.
 Fable seat: the transform and the generated `Gemfile.lock` only — can a gem that is in the
 explain output be absent from the lockfile?
 
 ### T5 — pip (opus; the argument reader is core E). D§5.2, D§8 E; probes V1, V2, Y1, Y2, Y3, Y4; Q8.
-**Does not start before the maintainer has answered Q8 (D§14) and probe Y4 is
-recorded.** Written for the recommended answer (hiveguard reads the arguments and
-refuses local paths, archives and URLs). If the answer is "leave it as today", the
-reader shrinks to the flag list and the README loses the sentence that the check runs
-no package code — back to a Fable amendment first.
+**Brief.** Owns: `bin/add-resolve-pip.sh`, `tests/add-pip.test.sh`, new fixtures `pip-*`. Stubs: `python3` / `python` as `stub_script` (also planted at `$VIRTUAL_ENV/bin/python`; branches on `-m pip --version`, `-c`, `-m pip config list`, the dry run — writes the report fixture to the path after `--report` — and the install), `stub_osv`. Review: opus + **fable, core E** — `_hgr_pip_read_args`, the configuration check and their tests only. Starts now: Q8 is answered (decision D8, D§14 — the recommendation) and Y4 is recorded (P6; D§9.2).
+**After the T2 review (2026-12-02) — in addition; where it disagrees, this holds:** obey §2.2 rules 1–9 and add the shared T2-review cases of this wave. (1) **The Python is chosen in the plan function, before the reader** — the choice of the path is pure (`$VIRTUAL_ENV/bin/python` when `VIRTUAL_ENV` is set, else the first `python3`, else `python`, found on `HG_USER_PATH` with `py="$(PATH="$HG_USER_PATH"; type -P python3)"` — the `PATH` change stays inside the `$(…)`): so that `INSTALL_ARGV=("$py" -m pip install "${USER_ARGS[@]}" --only-binary=:all:)` and `INSTALL_ARGV_UNCHECKED=("$py" -m pip install "${USER_ARGS[@]}")` are each built in one assignment and both name the Python the check will use (P16). No Python found, or `VIRTUAL_ENV` without one → return 1 with the reason and **both arrays left empty** (`--allow-unchecked` then answers "there is no install command"); pip is the one manager whose word 0 is a path (rule 4). What needs a process — `-m pip --version`, the `-c` prefix question, `pip config list`, the dry run — is in `hg_resolve_pip`, each through `run_bounded`. (2) `_hgr_pip_read_args` sets `UNCHECKED_REASON`: it is called directly, never in `$(…)` (rule 1); a refusal from it leaves the two arrays as built in (1). (3) Return 3 with `NOTHING_TEXT` is this resolver's alone (rule 6): only for exit 0 **and** a readable report **and** an `install` list that is present and empty; an unreadable or missing report is return 1. (4) `--report $TMP/pip/report.json` is in the check argv only (rule 8). (5) The `PIP_*` variables are read, never changed, and nothing is exported for pip. (6) Hand-over as for gem: all seven `TREE_*` set, `TREE_BASE=("")`, `TREE_BASE_SUM=("")`. Own mutation rows: a bare word that is an existing folder passes the reader; a nested `-r` is not followed; `-rreqs.txt` passed unread; a `-c` file not read; the configuration check skipped or run after the dry run; the `is_direct` check removed; the Python taken from `PATH` instead of `VIRTUAL_ENV` / `HG_USER_PATH`; `--only-binary=:all:` missing in the install argv; an unreadable report returns 3; an empty `install` list returns 0.
 
-The argument reader is **one function**, `hg_pip_read_args`, called from `hg_plan_pip`
-before anything else and pure (it reads files, starts nothing): it walks `USER_ARGS`
-with the table of D§5.2, follows `-r` / `-c` files, and returns 0 or 1 with
-`UNCHECKED_REASON`. A refusal from it leaves `INSTALL_ARGV` set to the plain install so
-that `--allow-unchecked` has something to run. The configuration check (`pip config
+The argument reader is **one function**, `_hgr_pip_read_args`, called from `hg_plan_pip`
+right after the Python is chosen and pure (it reads files, starts nothing): it walks
+`USER_ARGS` with the table of D§5.2, follows `-r` / `-c` files, and returns 0 or 1 with
+`UNCHECKED_REASON`. A refusal from it leaves `INSTALL_ARGV_UNCHECKED` set to the plain
+install so that `--allow-unchecked` has something to run. The configuration check (`pip config
 list`, `PIP_*`) is a second function, called in `hg_resolve_pip` after the Python is
 chosen and before the dry run; its key names come from probe Y4, not from this text.
 
@@ -1323,17 +1579,17 @@ line carries the prefix and "(virtual environment)" / "(not a virtual environmen
 the stub's `-c` answer and the words `already installed packages were not checked`; note
 lines for an inactive `.venv` and for a `uv.lock` in the current folder; no baseline
 handed to the gate.
-Fable seat: `hg_pip_read_args`, the configuration check and their tests only. Question:
+Fable seat: `_hgr_pip_read_args`, the configuration check and their tests only. Question:
 is there an argument, a requirement-file line or a pip setting with which a local
 folder, an archive, a URL or an editable install reaches the dry run?
 
 ### T13 — uv (opus). D§5.3, D§4.1 (the uv content stop); probes V3, U1, U2, U3.
+**Brief.** Owns: `bin/add-resolve-uv.sh`, `tests/add-uv.test.sh`, new fixtures `uv-*`. Stubs: `uv` as `stub_script` (branches on `pip compile` — records its standard input, writes the file after `-o` —, `add` — writes `uv.lock` and `pyproject.toml` into its cwd —, `tool install`), `stub_osv`. Review: opus, no critical-core seat. Starts now, both forms.
+**After the T2 review (2026-12-02) — in addition; where it disagrees, this holds:** obey §2.2 rules 1–9 and add the shared T2-review cases of this wave. (1) **Tool form, standard input:** `run_bounded` gives its command an empty standard input, so the D§5.3 line is started as `run_bounded "$HG_TIMEOUT" "$out" "$err" sh -c 'f="$1"; shift; exec "$@" < "$f"' sh "$TMP/uv/in.txt" uv pip compile - -o "$TMP/uv/requirements.txt" --quiet --no-build` (§2.2 rule 2) — the command uv sees is the probed one, byte for byte; the test that reads the stub's recorded standard input stays. The scanner gets a copy named so that it is recognised (`$TMP/uv/scan/requirements.txt`) or the compiled file itself; the tool form sets **no** `PROJ_*`. (2) **Project form:** `hg_project_prepare uv` → `run_bounded … _hgr_uv_in "$PROJ_COPY_CWD" env UV_PROJECT_ENVIRONMENT="$TMP/uv/env" uv add … --no-sync --no-build` → `hg_project_settle uv`; `PROJ_MODE` stays as the helper set it — `safe-add` refuses a project-form result without it (fix wave), and a hand-built `PROJ_SETTLED=1` fails the verify (rule 7). When prepare answers `none` the resolver returns 1 with the "needs a project" reason before uv runs; it never calls `hg_project_empty`. (3) `UV_PROJECT_ENVIRONMENT` and any cache variable are in the `env` of that one call only (rule 2; the install-environment case proves it). (4) `INSTALL_ARGV`, word 0 `uv`, one assignment each — tool form `(uv tool install "${USER_ARGS[@]}" --no-build)`, unchecked `(uv tool install "${USER_ARGS[@]}")`; project form `(uv "${USER_ARGS[@]}" --no-build)` (the first user word is `add`), unchecked `(uv "${USER_ARGS[@]}")`. (5) The interim state "project form answers `internal: no resolver for uv add`" is not built: both forms go in one commit. Own mutation rows: `--no-build` removed from the compile argv, from the project argv, from the install argv (three rows); the `sh -c … < "$f"` start replaced by a `< file` on the `run_bounded` call; a path or URL spec accepted; a line that is not `name==version` accepted; two packages accepted in the tool form; the project form outside a project calling `hg_project_empty`; `UV_PROJECT_ENVIRONMENT` exported.
 **After probe P8 — in addition; where it disagrees, this holds:** U3 is run (P6): the project form no longer waits for a probe; it starts when "T11 — delta after P8" is committed. Honour "Contract changes after P8" (§2.5). (1) `--no-build` is in **every** resolution argv of the project form — one builder test asserts it over all flag combinations (R5 d: it is now the only thing that makes uv refuse a member or path source without a `[project]` table; the helper's own stop is gone). (2) uv refusing such a project (`No project table found`, `Building source distributions for … is disabled`, `is missing a pyproject.toml`) → the ordinary "could not resolve" reason with uv's first error line; stub tests for the three sentences. (3) `PROJ_COPY` may have a `uv.toml` above it (R5 c): the stub records its cwd; assert it equals `PROJ_COPY_CWD`, and `UV_PROJECT_ENVIRONMENT` and the cache stay directly under `$TMP/uv/`. (4) The no-change case is real for uv (`uv add idna` when it is already a dependency — R7): the stub test of the contract, plus one **live** check in T9's list: `uv add` of an existing dependency in a copy ends in the note line, not in exit 3 (it proves the layout comparison of the delta's item 9 on a real uv).
 **After the T11 review:** honour the contract table at the end of §2.5 (settle call, lockfile and baseline only from its variables, where line from `PROJ_ROOT`, stubs must change the lockfile) and the three extra shared cases of this wave.
-Both forms are built (D7). **The tool form starts with wave 3; the project form does
-not start before probe U3 is recorded** — the two forms are separate branches of the
-two functions, so the file can be committed with the project form answering `internal:
-no resolver for uv add` in between.
+Both forms are built (D7), as separate branches of the two functions, and both start
+with wave 3 (U3 is run — the P8 line above; the T11 deltas are committed).
 Extra tests, tool form: one package only (two → unchecked), `--with` carried,
 `--no-build` in both the compile and the install argv, stdin content of the compile call
 (the stub records stdin), unchecked install argv without `--no-build`, the where line;
@@ -1362,6 +1618,8 @@ finding on the new version → counted, not in the dim line; install argv `uv ad
 D§5.3 wording.
 
 ### T6 — cargo (opus; lockfile states are core C). D§5.5.
+**Brief.** Owns: `bin/add-resolve-cargo.sh`, `tests/add-cargo.test.sh`, new fixtures `cargo-*`. Stubs: `cargo` (`generate-lockfile` writes the fixture next to the manifest named after `--manifest-path`; `install` records), `curl` and `tar` as `stub_script` (`tar -tzf` prints a listing, `tar -xzOf` prints the member), `stub_osv`. Review: opus + **fable, core C** — the published-lockfile state decision only. Starts now.
+**After the T2 review (2026-12-02) — in addition; where it disagrees, this holds:** obey §2.2 rules 1–9 and add the shared T2-review cases of this wave. (1) No project copy, no `PROJ_*`, no `cd`: cargo gets `--manifest-path "$TMP/cargo/<i>/Cargo.toml"`. (2) `cargo generate-lockfile`, `curl` and **both** `tar` calls go through `run_bounded` (rule 7); the member is taken from `run_bounded`'s stdout file. The three states are decided from explicitly tested statuses and file sizes, in the order of the D§5.5 table — the row "anything else" is the `else`, never a fall-through after an unchecked command (rule 1; this is the Fable seat's question). (3) Each lockfile is handed over under the name `Cargo.lock` in a folder of its own: the fresh one where cargo wrote it (`$TMP/cargo/<i>/Cargo.lock`), the published one at `$TMP/cargo/<i>/published/Cargo.lock`; `TREE_BASE` / `TREE_BASE_SUM` hold one empty string per lockfile; `TREE_SKIP=(hiveguard-resolve)`; `TREE_FOLD=cargo`; `TREE_NAMES` the crates. (4) **The count line.** `TREE_COUNT_FMT` is the whole line and only `{N}` is replaced, by the gate's one number (distinct packages over all lockfiles) — the gate has no per-lockfile numbers to give. The resolver therefore writes the D§5.5 line with **its own** two numbers and no `{N}`: `TREE_COUNT_FMT="tree checked: <F> packages freshly resolved + <P> from published lockfiles (cargo)"`, F and P being the sums of `TREE_MIN` over the fresh and over the published lockfiles (P is `0` when no crate has a published lockfile). They are the lockfiles' own counts, which the gate has confirmed as floors. This reading is reported to the orchestrator with the task (open point, D§5.5): if the maintainer wants the gate's number in the line, the change is one string. (5) `INSTALL_ARGV=(cargo install "${USER_ARGS[@]}")`. Own mutation rows: a failed `curl` read as "no published lockfile"; an empty `tar` listing read as "no such member"; an empty extraction accepted; the time limit (124) on `curl` read as "no member"; the character-set check of the crate name removed; the `=X` rule for a bare version dropped; the published version taken from the user's text; `TREE_SKIP` left empty; the published lockfile written beside the fresh one under another name.
 Manifest template, the validation character sets and the `=X` version rule:
 
     [package]
@@ -1387,11 +1645,11 @@ Fable seat: the state decision only — is there a path where a failed download 
 extraction reads as "no published lockfile"?
 
 ### T7 — go (opus; mode B transfer is core C). D§5.6; probes V6, V5(d), G1.
-**Does not start before probe G1 is recorded** (how the module path of the project is
-read; fallback in D§9.3: a text match on the first `module` directive).
+**Brief.** Owns: `bin/add-resolve-go.sh`, `tests/add-go.test.sh`, new fixtures `go-*`. Stubs: `go` as `stub_script` (branches on `env`, `version`, `mod edit -json`, `mod init`, `get`, `list`, `install`; writes `go.mod` into its cwd where the real tool would), `stub_osv`. Review: opus + **fable, core C** — the mode B transfer only. Starts now: G1 is recorded (P6; D§9.2 — `go mod edit -json` gives the module path and writes nothing; an empty module path with exit 0 counts as unreadable).
+**After the T2 review (2026-12-02) — in addition; where it disagrees, this holds:** obey §2.2 rules 1–9 and add the shared T2-review cases of this wave. (1) **The four variables are never set in hiveguard's shell.** Each later call carries them: `run_bounded … env GOMODCACHE="$TMP/go/modcache" GOFLAGS=-modcacherw GOTOOLCHAIN=local GOWORK=off go …`; the first call, `go env GOMOD GOWORK`, is the same without them — that is what "in the user's own environment" means below. A leaked `GOFLAGS` or `GOMODCACHE` would reach the real `go install` after the temp folder is gone (rule 8). (2) Calls that belong in the user's folder (`go env`, `go mod edit -json`) need no `cd` — hiveguard's shell is still there; calls in a temp folder go through `_hgr_go_in "$TMP/go/<i>" env … go …`. All through `run_bounded`; mode selection therefore happens in `hg_resolve_go`, not in the plan function (which stays pure: target forms, flags, "mixed targets" → 2). (3) `INSTALL_ARGV=(go install "${USER_ARGS[@]}")` from the plan; in mode C `hg_resolve_go` replaces it by one complete assignment with `@latest` on each target. (4) **`TREE_GO_VERSION`:** the resolver reads `go version` (through `run_bounded`, with the four variables) and sets `TREE_GO_VERSION` to its third word (`go1.27.3`) on every path that returns 0; `safe-add` never asks Go itself. Where the version is needed for the synthetic `go.mod` (mode B, D§5.6 step 6) an unreadable answer is return 1; it is never invented. (5) `TREE_SKIP=(stdlib)`, `TREE_FOLD=exact`, every lock a file named `go.mod` in a folder of its own, `TREE_BASE` / `TREE_BASE_SUM` one empty string per lock. (6) No `PROJ_*`: mode B copies its two files itself to `$TMP/go/proj/` as D§5.6 says (the shared project copy is not used for Go) and compares their checksums afterwards. Own mutation rows: `-mod=readonly` dropped; a `main=true` line ignored; a `replace=` with an empty version accepted; a replaced module written under its original path; the own-module test moved after `go list`; a `GOWORK` path ignored; `GOTOOLCHAIN=local` dropped; the lock written under a name other than `go.mod`; `@latest` missing from the mode C install argv; `TREE_GO_VERSION` set to a constant.
 Extra tests: mode selection (versioned / unversioned in a project / unversioned outside)
-from a stub `go env GOMOD GOWORK` **called in the user's own environment, before the
-four variables are set** — `GOWORK` answered as an empty line or as `off` → no
+from a stub `go env GOMOD GOWORK` **called in the user's own environment — a call
+without the four variables** — `GOWORK` answered as an empty line or as `off` → no
 workspace; a path → unchecked with the workspace reason, `go list` not started; mixed
 targets → exit 2; the four environment variables present in every later stub call; mode
 A minimum from the stub's `go list` output; mode B with fixture `go-list-modb.txt`:
@@ -1416,6 +1674,8 @@ from the synthetic file? can a package of the project itself or of a local folde
 the scanner as if it were checked?
 
 ### T8 — composer (opus). D§5.7, D§4.1 (the Composer content stop); probes V8, V9, V11; fixtures `composer-*.lock.json`.
+**Brief.** Owns: `bin/add-resolve-composer.sh`, `tests/add-composer.test.sh`, new fixtures `composer-*`, and — only if the Mac half of C2 is run — one note `docs/audit/2026-12-02-add-tree-probes-T8-svn-macos.md`. Stubs: `composer` as `stub_script` (the `require --no-install` call writes `composer.json` and `composer.lock` into its cwd; the install call records), `svn` as `stub_tool`, `stub_osv`. Review: opus, no critical-core seat. Starts now.
+**After the T2 review (2026-12-02) — in addition; where it disagrees, this holds:** obey §2.2 rules 1–9 and add the shared T2-review cases of this wave. (1) **`svn` is hidden in the one call, not in the shell:** `run_bounded … _hgr_composer_in "$PROJ_COPY_CWD" env -u COMPOSER -u COMPOSER_NO_SECURITY_BLOCKING COMPOSER_HOME="$TMP/composer/home" COMPOSER_CACHE_DIR="$TMP/composer/cache" PATH="$TMP/composer/nosvn:$PATH" composer require --no-install …` — the `PATH=` word is present only in the hidden state; `PATH` is never assigned (rule 2). `env` finds `composer` on the new `PATH`, where it is the same file. (2) Always through the project helper: `hg_project_prepare composer`, on `none` `hg_project_empty composer`, then the call, then `hg_project_settle composer`; `safe-add` refuses a Composer result without `PROJ_MODE`. (3) `INSTALL_ARGV=(composer require "${USER_ARGS[@]}")`, word 0 bare, in the plan, one assignment; the install inherits the user's environment — the shared install-environment case asserts in particular that its `PATH` has no `nosvn` folder and that `COMPOSER_HOME` is not set by hiveguard. (4) The reading of the global `config.json` files is `jq` on local files, called directly with its status checked: "cannot be read" is a refusal, not an empty answer (rule 1). Own mutation rows: the hiding applied by assigning `PATH`; the "complete folder" test inverted; one of the four names of a complete `~/.subversion` not tested; the "folder appeared" check removed; the trailing usage line taken as the reason; Composer's own advisory refusal reported as findings; a `repositories` key in a global `config.json` ignored; the `COMPOSER=` stop removed; `-u COMPOSER_NO_SECURITY_BLOCKING` dropped.
 **After the second review and probe P9 — this holds over both lines below:** C2 is run (P9; D§9.2, D§5.7). **There is no step 0 and no fail-closed stop any more** — disregard both in the P8 line. Build the rule of D§5.7 directly: `svn` found on `PATH` and `$HOME/.subversion` missing **or incomplete** (complete = `README.txt`, `config`, `servers` are regular files and `auth` is a folder) → prepend `$TMP/composer/nosvn/` with an `svn` that exits 127, for the resolution call only; complete → the user's `PATH`. After a run with `svn` hidden: the folder appeared → `internal: the check created <path>`; it existed and the list of names directly in it changed → `internal: the check wrote into <path>`. A Composer failure in the hidden state carries the hint `the check hid svn from Composer so that it would not write into ~/.subversion; run svn once yourself, then repeat`. Tests (replace the P7 and P8 `svn` tests): folder absent + `svn` stub → hiding folder first in the composer stub's `PATH`, the real stub never started; folder with only `config` and `servers` → hidden as well; complete folder → not hidden; no `svn` on `PATH` → nothing prepended; composer stub creates the folder → internal reason; composer stub adds `README.txt` to an incomplete folder → internal reason; composer stub fails while hidden → "could not resolve" with the hint; the install step's `PATH` never contains the hiding folder. Mac half of C2 (Subversion from Homebrew): if `svn` is installed on the acceptance machine, run the two C2 observations through the guard and record them; otherwise write "not run" — it blocks nothing.
 **After probe P8 — in addition; where it disagrees with the P7 line below, this holds:** starts when "T11 — delta after P8" is committed. **Step 0, before any code: run probe C2 in Docker** (the C2 row of wave 0c, §3; image `composer:2.8.12`) and record it in `docs/audit/` (exact commands, exit codes, lockfile checksums, listing of `~/.subversion`); the macOS half only through the guard, otherwise "not run". **Build order:** first the fail-closed rule of D§5.7 — `svn` on `PATH` and no `$HOME/.subversion` → unchecked before Composer starts, `svn is installed and has not been set up here; Composer would start it and it would create ~/.subversion`, hint `run svn once yourself, then repeat` — with its tests (stub `composer` not run). Only if C2 is recorded as holding (exit 0 and the same lockfile with `svn` hidden; an existing `~/.subversion` unchanged) is that stop replaced by the hiding of the P7 line; if not, the stop stays and the hiding tests of the P7 line are not written. Report which of the two was built. The "folder appeared → `internal: the check created <path>`" rule is built either way. Honour "Contract changes after P8" (§2.5): the no-change case is real for Composer (`composer require psr/log` when it is already required — R7); `config.lock: false` arrives as a stop from the helper (stub not run).
 **After probe P7 (C1):** D§5.7 "Written" — before the resolution call: if `$HOME/.subversion` does not exist and `svn` is found on `PATH`, prepend `$TMP/composer/nosvn/` holding an `svn` script that exits 127 (resolution call only, never the install); after the call, the folder existing where it did not → unchecked, `internal: the check created <path>`. A Composer failure in the hidden state carries the D§5.7 hint. Tests: folder absent + `svn` stub on `PATH` → the composer stub sees the hiding folder first in `PATH` and the real `svn` stub is never run; folder present → `PATH` unchanged; composer stub creates `$HOME/.subversion` → exit 3 with the internal reason; the install argv and environment never contain the hiding folder. Probe C2 (P8) may turn the hiding into a stop; it does not block this task.
@@ -1449,17 +1709,20 @@ hint, exit 3, never "findings" and never a retry with a switch**; install argv i
 with findings) → findings outcome naming `guzzlehttp/guzzle` and `guzzlehttp/psr7`.
 
 ### Wave 3b — T12: node, yarn and bun (opus; the Yarn generation choice is core E). D§4.1, D§5.1, D§8 E; probes N3, N4, N5.
+**Brief.** Owns: the `yarn|bun)` branches of `bin/add-resolve-node.sh` and new functions `_hgr_node_yarn_…` / `_hgr_node_bun_…` in it — **after T3's commit, never beside it**; `tests/add-node-yarn-bun.test.sh`; new fixtures `yarn1-*` / `yarn4-*` / `bun-*`. Not owned: T3's npm and pnpm branches, T3's shared `_hgr_node_…` helpers and `tests/add-node.test.sh` — read and called, not edited; a change T12 needs in them is reported. Stubs: `yarn` (answers `--version`; the add writes `yarn.lock` into its cwd), `bun` (writes `bun.lock`), `stub_osv`. Review: opus + **fable, core E** — `_hgr_node_yarn_generation`, the two command builders and their tests only. **Waits for T3.**
+**After the T2 review (2026-12-02) — in addition; where it disagrees, this holds:** obey §2.2 rules 1–9 and add the shared T2-review cases of this wave. (1) **`_hgr_node_yarn_generation` does not print its answer** (the text below said "prints"): a function called in `$(…)` runs in a subshell and its `UNCHECKED_REASON` is lost. It is called directly, returns 0 with `_HGR_NODE_YARN_GEN` set to `1` or `berry`, or returns 1 with `UNCHECKED_REASON`; it empties `_HGR_NODE_YARN_GEN` first, and the builders refuse any other value. (2) The version call and the add are each `run_bounded … _hgr_node_in "$PROJ_COPY_CWD" env <the settings of that generation> yarn …` — the six `YARN_*` settings exist only in the `env` of those calls (rule 2; the cross-over tests read them from the stub's recorded environment, the install-environment case proves none reaches `yarn add`). (3) `INSTALL_ARGV=(yarn add "${USER_ARGS[@]}")` / `(bun add "${USER_ARGS[@]}")`, word 0 bare (rule 4): yarn and bun are guard functions too. (4) T3's interim plan branch for yarn and bun (`internal: no resolver for <manager>`) and its two tests are replaced by this task — the one edit in T3's test file that is expected; it is named in the report. Own mutation rows: a first number `2` mapped to `berry`; `3` mapped to "not covered"; an empty or non-numeric version mapped to `1`; the Yarn 1 line built for a `berry` answer and the reverse; `YARN_ENABLE_SCRIPTS=false` dropped; `--mode=update-lockfile` dropped; a second call after a usage error; `--ignore-scripts` dropped from the Yarn 1 and from the bun line; a `bun.lockb` accepted; the `PROJ_MIGRATED_FROM` note dropped; the generation function called inside `$(…)`.
 **After the second review and probe P9 — in addition; where it disagrees, this holds:** starts when "T11 — delta after P9" is committed. Honour "Contract changes after the second review and P9" (§2.5). bun: (1) `PROJ_MIGRATED_FROM` non-empty → the note line of D§5.1 in `TREE_NOTES` (one name / "one of <a>, <b>"); (2) `PROJ_BASE` is handed to the gate as it comes — it may be `before/package-lock.json`, `before/yarn.lock` or `before/pnpm-lock.yaml` beside a new `bun.lock`; empty → the "no lockfile" line; the where line and the minimum count come from `bun.lock` as always; (3) the bun call gets no `.env` of any kind and no variable read from one — stop 14 is the helper's and arrives as a reason with a hint. Stub tests: a fixture with `package-lock.json` and no `bun.lock`, the stub writes `bun.lock` → note line printed, the gate receives the `before/package-lock.json` baseline, and a package present at the same version on both sides is reported as already in the project; a fixture with a `.env` that sets `BUN_CONFIG_REGISTRY` → unchecked with the hint, **stub not called**. Yarn: nothing new (stops 13 and 14 do not apply; a manifest above already stops).
 **After probe P8 — in addition; where it disagrees, this holds:** starts when T3 and "T11 — delta after P8" are committed. Honour "Contract changes after P8" (§2.5). (1) The copy may lie at `$TMP/yarn/up/…/proj` with `.yarnrc`, `.yarnrc.yml`, `.npmrc` above it (R3 b): the version call and the add both run in `PROJ_COPY_CWD`; the Yarn 1 `--modules-folder` and `--cache-folder` and every folder of the six settings stay directly under `$TMP/yarn/`; one test with a helper fixture that has a `.yarnrc.yml` above the top asserts the stub's cwd and that no resolver temp folder lies under `$TMP/yarn/up`. (2) The no-change case is real for Yarn 1, Yarn 4 and bun (same range; Yarn 1 `-D` — R7): the stub tests of the contract for each of the three lines. (3) Yarn 4 answering exit 1 with `doesn't seem to be part of the project declared in` (a nested project without its own `yarn.lock`, R3 a-2) or `already listed as a regular dependency` (`-D`, R7) → "could not resolve" carrying that sentence; no retry. (4) bun: `save = false` in a project `bunfig.toml` arrives as a stop from the helper (stub not run); the same setting where the copy cannot see it shows as the helper's "changed package.json and wrote no lockfile" reason — one stub test (stub adds to the manifest only). (5) The `plugins:` stop is the helper's and unchanged.
-**After probe P7 (N7) — replaces "2 and 3 unchecked" wherever it appears below:** `hg_yarn_generation`: first number `1` → Yarn 1 line; `3` or more → the newer line; `2` → unchecked with the D§5.1 reason `Yarn <version> is not covered: 'yarn add' of Yarn 2 cannot resolve without installing`. Tests: `3.8.7` → the newer line with all six settings; `2.4.3` → unchecked, **stub not called again after the version call**; `3.8.7` whose stub answers the add with a usage error → "could not resolve", **no second call** (no retry without `--mode`). One builder test asserts that every argv the newer-line builder can produce contains `add` and `--mode=update-lockfile` and that no code path calls `yarn install` (D§5.1 "the link step must never be reached" — on Yarn 2 and 3 the scripts setting does not stop the project's own scripts in a full install). The alias count rule is confirmed; use fixture `yarn4-alias.yarn.lock` (count 2). The Fable seat on core E reads this change.
+**After probe P7 (N7) — replaces "2 and 3 unchecked" wherever it appears below:** `_hgr_node_yarn_generation`: first number `1` → Yarn 1 line; `3` or more → the newer line; `2` → unchecked with the D§5.1 reason `Yarn <version> is not covered: 'yarn add' of Yarn 2 cannot resolve without installing`. Tests: `3.8.7` → the newer line with all six settings; `2.4.3` → unchecked, **stub not called again after the version call**; `3.8.7` whose stub answers the add with a usage error → "could not resolve", **no second call** (no retry without `--mode`). One builder test asserts that every argv the newer-line builder can produce contains `add` and `--mode=update-lockfile` and that no code path calls `yarn install` (D§5.1 "the link step must never be reached" — on Yarn 2 and 3 the scripts setting does not stop the project's own scripts in a full install). The alias count rule is confirmed; use fixture `yarn4-alias.yarn.lock` (count 2). The Fable seat on core E reads this change.
 **After the T11 review:** honour the contract table at the end of §2.5 (settle call, lockfile and baseline only from its variables, where line from `PROJ_ROOT`, stubs must change the lockfile) and the three extra shared cases of this wave.
 Starts when T3 is committed; adds the yarn and bun branches to `bin/add-resolve-node.sh`
 and changes nothing in the npm and pnpm branches (the T3 test file must stay green
 untouched).
-The generation choice is **one function**, `hg_yarn_generation`: it runs `yarn
+The generation choice is **one function**, `_hgr_node_yarn_generation`: it runs `yarn
 --version` once, in the copy, with the same environment the add will get (so the
 project's own Yarn release and `packageManager` pin answer, not the global one), and
-prints `1`, `berry` or nothing with `UNCHECKED_REASON`. The two command lines are built
+sets `_HGR_NODE_YARN_GEN` to `1` or `berry` and returns 0, or returns 1 with
+`UNCHECKED_REASON` (it prints nothing — see point (1) above). The two command lines are built
 from its answer and from nothing else.
 Extra tests (`tests/add-node-yarn-bun.test.sh`):
 - generation: `1.22.22` → the Yarn 1 line with `--ignore-scripts`, `--non-interactive`,
@@ -1489,7 +1752,7 @@ Extra tests (`tests/add-node-yarn-bun.test.sh`):
   line; bun `error:` line;
 - the two install commands (`yarn add`, `bun add`); `add yarn` with yarn missing → `yarn
   is not installed`, npm stub not called.
-Fable seat: `hg_yarn_generation`, the two command builders and their tests only.
+Fable seat: `_hgr_node_yarn_generation`, the two command builders and their tests only.
 Question: is there a version answer, a project pin or an environment with which a
 newer Yarn is started with the Yarn 1 line, or any Yarn without its script switch?
 
@@ -1582,7 +1845,7 @@ script run once by the orchestrator with its table pasted into the hand-over.
 | B — outcome decision | `bin/safe-add`: `hg_decide`, flag parsing, the install call | fable after T2 |
 | C — own transfers | `add-resolve-gem.sh` readings; `add-resolve-go.sh` mode B module list; `add-resolve-cargo.sh` published-lockfile states | one fable review after wave 3, three narrow diffs |
 | D — project detection and copy | `bin/add-project.sh`, whole file: the stops 1–11, the copy, the record and **`hg_project_settle`** (D§4.1 as amended after the first review) | fable after T11 (done: defects → fix brief), **fable again after the fix** |
-| E — what the check itself starts | `add-resolve-pip.sh`: `hg_pip_read_args` and the configuration check; `add-resolve-node.sh`: `hg_yarn_generation` and the two Yarn command builders | fable after T5; fable after T12 — one function group each |
+| E — what the check itself starts | `add-resolve-pip.sh`: `_hgr_pip_read_args` and the configuration check; `add-resolve-node.sh`: `_hgr_node_yarn_generation` and the two Yarn command builders | fable after T5; fable after T12 — one function group each |
 
 D came with decision D5, and D5 also moves the baseline split of A from one manager to
 six (D§8 explains why the gate cannot catch an error in D). **E is new with the wave 0

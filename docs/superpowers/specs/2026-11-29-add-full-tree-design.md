@@ -264,12 +264,20 @@ is checked (or overridden).
     resolving the dependency tree without installing (<manager>; can take a few minutes)…
     <where line — per manager, section 5>
     <note lines, dim, optional — section 5>
+    this project has no <lockfile>: every package in the tree counts, not only what this add brings
     tree checked: <N> packages (<manager>)
       <TAG>  <name>@<version>   <advisory ids>            one row per package with findings
     already in your project and unchanged by this add: <n> packages with known vulnerabilities — not counted here, see the daily report (or run: hiveguard scan)
-    this project has no <lockfile>: every package in the tree counts, not only what this add brings
     your Go toolchain has <n> known advisories — update Go (not counted here)
     the Go toolchain itself (<go version>) is not covered by this check
+
+**The order is the one above, as built (T2, 2026-12-02):** the where line, the notes
+and the no-lockfile line are printed before the scan starts, because they say what is
+about to be checked and stay on the screen when the scan then fails; the count line
+comes after the gate has accepted the scanner's answer, then the finding rows, then the
+dim "already in your project" and Go lines, then an empty line and the outcome. A
+resolver may replace the count line as a whole (cargo, 5.5); `<go version>` is what the
+Go resolver read from `go version`, or the words `version unknown`.
 
 The "already in your project" line and the two Go lines are dim and never change the
 outcome or the exit code (decisions D1, D3). Exactly one of the Go lines is printed for
@@ -296,6 +304,68 @@ Override and end lines:
     ✖ install failed (<command> exit <N>)
     the vulnerability service refused the request (HTTP 403) — retrying (<k> of 3)…
     nothing to check: <text from the resolver>
+
+**Lines printed outside the outcome decision** (as built by T2 and its fix wave,
+2026-12-02; texts exact). The decision function prints every line above; these are the
+ends it cannot reach, and each of them is still exactly one of "not checked, nothing
+installed" or "install failed" — never silence:
+
+    ✖ NOT CHECKED — hiveguard add was interrupted
+    Nothing was installed.
+
+Ctrl-C, a terminate or a hang-up signal before the install step: the manager and the
+scanner started by the check are stopped, the temp folder is removed, exit code 128 +
+the signal number (130, 143, 129). During the install step nothing is added: the
+manager's own output is the last word, the exit code is the same.
+
+    ✖ NOT CHECKED — internal: hiveguard add stopped unexpectedly
+    Nothing was installed.
+
+The run ended before an outcome was printed, or a resolver or helper ended it on its
+own (exit 3). The same stop during the install step cannot say "nothing was installed":
+
+    ✖ install failed (hiveguard add stopped during the install step)
+
+(exit 4). When the outcome allows an install and there is no command to run:
+
+    ✖ install failed (no install command)
+
+(exit 4; an internal fault — a resolver that returns "checked" without an install
+command is refused earlier as `internal: the resolver gave no install command`). When
+"could not be checked" meets `--allow-unchecked` and the request never got as far as an
+install command (unknown situation before the arguments were read, no Python for pip):
+
+    --allow-unchecked does not apply: there is no install command for this request
+    Nothing was installed.
+
+(exit 3). And in the install step, right after `→ installing: …`, dim:
+
+    bumblebee guard not found — installing without it
+
+printed when the guard file is absent or cannot be loaded (6.1); the install then runs
+unguarded and says so. Internal reasons the flow itself gives (all "could not be
+checked", exit 3): `internal: no resolver for <manager>`, `internal: the resolver's plan
+failed (exit <N>)`, `internal: the resolver gave no install command`, `internal: the
+resolver failed (exit <N>)`, `internal: the <manager> resolver reported nothing to
+check`, `internal: the resolver did not confirm where the lockfile was written`,
+`internal: the install command does not start with <manager>` (npm, pnpm, yarn, bun —
+a command that starts with a path or a wrapper would run around the guard; with it
+`--allow-unchecked` has no command either), `internal: the gate gave no package count`,
+`internal: the gate counted no packages in the tree`.
+
+**Usage and where hiveguard's flags go.** A usage error (exit 2) prints on stderr:
+
+    usage: hiveguard add [--check-only] [--force] [--allow-unchecked] <manager> <package…> [manager flags]
+    managers: npm pnpm yarn bun pip uv gem cargo go composer
+    hiveguard's own flags go before the first package; everything after it goes to the manager
+    <message, optional: `no package given`, `unknown manager: '<x>'`, a resolver's own>
+
+`--help` carries the same rule with the two examples: hiveguard's own flags are read
+only before the manager name or right after it, before the first package.
+`hiveguard add npm --force left-pad` — `--force` is hiveguard's.
+`hiveguard add npm left-pad --force` — `--force` goes to npm (and is then an argument
+the check must understand, 2.3; for npm it is not on the list, so the run is "could not
+be checked" rather than a silent override).
 
 Reasons are one line, concrete, and carry the tool's own message. The complete list:
 
@@ -1921,9 +1991,28 @@ of known-compromised packages, and only then let the scripts run.
   guard appended its flags and ran a rebuild step).
 - **The install step does pass through it**, as today: before the real install,
   hiveguard sources the guard when it finds it (next to its own scripts, else in
-  `~/bin`). This is unchanged by this build. One consequence for the output: the guard
-  reports every failed install as exit 1, so the number in `✖ install failed (… exit N)`
-  is the guard's (2.4).
+  `~/bin`). One consequence for the output: the guard reports every failed install as
+  exit 1, so the number in `✖ install failed (… exit N)` is the guard's (2.4).
+- **An absent or unloadable guard is said, never silent** (T2 review, 2026-12-02; as
+  built by the T2 fix wave). When the guard file is in neither place, cannot be loaded,
+  or loads without defining its functions, the install step prints the dim line
+  `bumblebee guard not found — installing without it` right after `→ installing: …` and
+  installs. It is a line, not a stop: the check of this build has already run, and the
+  guard is a second layer the user may not have set up. The line is printed for every
+  manager, also the ones the guard does not wrap.
+- **The guard is never bypassed by the shape of the install command.** The guard works
+  by the bare names `npm`, `pnpm`, `yarn`, `bun`: an install command whose first word is
+  a path, `env` or `command` would run the binary around it. For these four managers
+  the first word of the install command is therefore the bare manager name, and a
+  resolver that hands over anything else ends the run as "could not be checked"
+  (`internal: the install command does not start with <manager>`) with no command left
+  for `--allow-unchecked`. The guard is sourced inside the install step only — in a
+  subshell that has the user's environment as it was before the check (exported
+  variables, `PATH`, umask, folder), after hiveguard's temp folder is gone — so no
+  switch of the check reaches the guarded install and the check itself never sees the
+  guard's functions. Before the guard is loaded the first word must be a program or
+  not found at all; a function or alias of that name left by anything else stops the
+  install (exit 126, reported as `✖ install failed`).
 - **Nothing in this design works around the guard.** No command of the check needs it
   switched off, and no test may shim or bypass it (plan, rules for every task).
 - **README (T10) says both halves in one paragraph:** the check runs the manager
