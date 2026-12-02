@@ -53,12 +53,20 @@ _hgr_go_run() {
 }
 
 # _hgr_go_msg <file> — the first non-empty line that is not a download notice.
+# When that line only opens an import chain ("go: m@v imports", "… requires"),
+# the cause is on the chain's last line: both, joined into one line.
 _hgr_go_msg() {
   awk '
     { sub(/\r$/, "") }
     /^[ \t]*$/ { next }
     /^go: (downloading|finding|extracting) / { next }
-    { if (!done) { print; done = 1 } }
+    { if (!done) { first = $0; done = 1 } else { last = $0 } }
+    END {
+      if (!done) exit 0
+      if (first ~ / (imports|requires)$/ && last != "") {
+        sub(/^[ \t]+/, "", last); print first " … " last
+      } else print first
+    }
   ' "$1" 2>/dev/null
   return 0
 }
@@ -659,7 +667,23 @@ hg_resolve_go() {
     esac
     if [ "$mode" = C ] && [ "$_HGR_GO_LOCAL" = 1 ]; then
       for t in "${_HGR_GO_TARGETS[@]}"; do
-        case "$t" in .*) _hgr_go_nr "$t"; return 1 ;; esac
+        # Outside a module go install refuses a package of the folder: there
+        # is no install command, not even an unchecked one.
+        case "$t" in .*) INSTALL_ARGV=(); INSTALL_ARGV_UNCHECKED=(); _hgr_go_nr "$t"; return 1 ;; esac
+      done
+    fi
+    # Outside a module go install refuses a package without a version; the
+    # check reads it as @latest, and so does the unchecked install.
+    if [ "$mode" = C ]; then
+      INSTALL_ARGV_UNCHECKED=(go install)
+      i=0
+      while [ "$i" -lt "${#USER_ARGS[@]}" ]; do
+        a="${USER_ARGS[$i]}"
+        for j in "${_HGR_GO_TIDX[@]}"; do
+          [ "$j" = "$i" ] && a="$a@latest"
+        done
+        INSTALL_ARGV_UNCHECKED+=("$a")
+        i=$((i + 1))
       done
     fi
   fi
@@ -696,10 +720,10 @@ hg_resolve_go() {
   # 6. Modes A and C install exactly the version that was checked: a query
   # (@latest, @upgrade, a branch, @v1, none at all in mode C) would be
   # resolved a second time by go install. --allow-unchecked keeps what was
-  # typed.
+  # typed (mode C: with @latest, set above).
   notes=()
   if [ "$mode" != B ]; then
-    INSTALL_ARGV_UNCHECKED=(go install "${USER_ARGS[@]}")
+    [ "$mode" = C ] || INSTALL_ARGV_UNCHECKED=(go install "${USER_ARGS[@]}")
     argv=(go install)
     i=0
     while [ "$i" -lt "${#USER_ARGS[@]}" ]; do

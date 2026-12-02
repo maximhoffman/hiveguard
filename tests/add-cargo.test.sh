@@ -179,7 +179,8 @@ no_install() {  # label
   check "$1: cargo install not run" "! grep -q -x -s install \"\$STUBS\"/cargo.argv.*"
 }
 
-WHERE='two trees per crate: a fresh resolution and the lockfile the crate was published with (cargo may use either)'
+WHERE='checked per crate: a fresh resolution and the lockfile the crate was published with; the install uses the published lockfile (--locked)'
+WHERE_UNLOCKED='checked per crate: a fresh resolution, and the lockfile the crate was published with where there is one; the install runs without --locked and resolves again, as the fresh resolution did'
 
 # ===============================================================================
 echo "# 1. clean tree, both lockfiles (state row 1)"
@@ -610,6 +611,53 @@ for v in corp ''; do
   check "CARGO_REGISTRY_DEFAULT='$v': hint" "has_line \"\$ADD_OUT\" '  unset CARGO_REGISTRY_DEFAULT, then repeat'"
   assert_not_run cargo
 done
+
+# Cargo configuration that the install reads and that moves it off crates.io
+# (final fix wave B8): the home files, CARGO_HOME, and .cargo folders from the
+# current folder upward. Stopped before any cargo call.
+CONF_STOP="sets another default registry (or replaces crates.io); the check would look at crates.io while the install uses the other; not covered"
+CONF_UNREAD="could not be read, and cargo reads its registry settings from it; not covered"
+CW="$SB/cw"; mkdir -p "$CW/a/b"
+conf_case() {  # label file content expect(stop|unread|pass) [folder]
+  reset_all
+  mkdir -p "$(dirname "$2")"; printf '%s\n' "$3" > "$2"
+  stub_osv 0 "$SB/spec.both"
+  cd "${5:-$WORK}" || exit 1
+  run_add cargo time
+  cd "$WORK" || exit 1
+  case "$4" in
+    stop)   reason_is "$1" "$2 $CONF_STOP"; assert_not_run cargo ;;
+    unread) reason_is "$1" "$2 $CONF_UNREAD"; assert_not_run cargo ;;
+    pass)   check "$1: exit 0" 0 "$ADD_RC"
+            check "$1: installed" "grep -q -x -s install \"\$STUBS\"/cargo.argv.*" ;;
+  esac
+  rm -f "$2"
+}
+H="$HOME/.cargo"
+conf_case "home config.toml [registry] default" "$H/config.toml" "$(printf '[registry]\ndefault = "corp"')" stop
+conf_case "home config.toml dotted registry.default" "$H/config.toml" "$(printf '# a comment\nregistry.default = "corp"\n\n[net]\nretry = 3\n\n[registries.corp]\nindex = "sparse+https://corp.example/"')" stop
+conf_case "home legacy config, crates-io replaced" "$H/config" "$(printf '[source.crates-io]\nreplace-with = "mirror"\n\n[source.mirror]\nregistry = "sparse+https://m.example/"')" stop
+conf_case "home config, quoted table name" "$H/config.toml" "$(printf '[source."crates-io"]\n  replace-with = "vendored"')" stop
+conf_case "home config, inline [source] table" "$H/config.toml" "$(printf '[source]\ncrates-io = { replace-with = "m" }')" stop
+export CARGO_HOME="$SB/cargohome"
+conf_case "CARGO_HOME config.toml" "$CARGO_HOME/config.toml" "$(printf 'registry = { default = "corp" }')" stop
+conf_case "CARGO_HOME set: ~/.cargo is not read" "$H/config.toml" "$(printf '[registry]\ndefault = "corp"')" pass
+unset CARGO_HOME
+conf_case "parent folder .cargo/config.toml" "$CW/.cargo/config.toml" "$(printf "[source.crates-io]\nreplace-with = 'vendored-sources'")" stop "$CW/a/b"
+conf_case "current folder .cargo/config (legacy)" "$CW/a/b/.cargo/config" "$(printf '[registry]\ndefault = "corp"')" stop "$CW/a/b"
+conf_case "a .cargo folder below the current one is not read" "$CW/a/b/.cargo/config.toml" "$(printf '[registry]\ndefault = "corp"')" pass "$CW/a"
+conf_case "unrelated configuration passes" "$H/config.toml" "$(printf '[build]\njobs = 4\nrustflags = [\n  "-C", "target-cpu=native",\n]\n\n[net]\nretry = 3\ngit-fetch-with-cli = true\n\n[registries.corp]\nindex = "sparse+https://corp.example/"\n\n[registry]\nglobal-credential-providers = ["cargo:token"]\n\n[source.mirror]\nregistry = "sparse+https://m.example/"\n\n[alias]\nb = "build"')" pass
+conf_case "registry setting in a form not read" "$H/config.toml" "$(printf '[registry]\ndefault = [\n"corp"]')" stop
+conf_case "a broken registry header" "$H/config.toml" "$(printf '[registry\ndefault = "corp"')" unread
+conf_case "multi-line inline table naming the source" "$CW/.cargo/config.toml" "$(printf 'source = {\n  crates-io = { replace-with = "m" } }')" unread "$CW/a/b"
+reset_all
+mkdir -p "$H"; printf '[build]\njobs = 1\n' > "$H/config.toml"; chmod 000 "$H/config.toml"
+stub_osv 0 "$SB/spec.both"
+run_add cargo time
+chmod 600 "$H/config.toml"; rm -f "$H/config.toml"
+reason_is "unreadable home config" "$H/config.toml $CONF_UNREAD"
+assert_not_run cargo
+
 reset_all
 export CS_CARGO=exit3
 stub_osv 0 "$SB/spec.both"
@@ -761,6 +809,8 @@ check "locked s2: argv without --locked" "install
 time@0.1.45" "$(cat "$STUBS/cargo.argv.2" 2>/dev/null)"
 check "locked s2: re-resolve note" "has_line \"\$ADD_OUT\" \"\$RR\""
 check "locked s2: no locked note" "! has_text \"\$ADD_OUT\" 'installing with --locked'"
+check "locked s2: where line for an install without --locked" "has_line \"\$ADD_OUT\" \"\$WHERE_UNLOCKED\""
+check "locked s2: not the --locked where line" "! has_text \"\$ADD_OUT\" \"\$WHERE\""
 # User-typed --locked, state 1: one flag, in place.
 reset_all
 stub_osv 0 "$SB/spec.both"

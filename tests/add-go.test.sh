@@ -281,6 +281,16 @@ check "fail: install not run" "" "$(go_call install)"
 check "fail: list not run" "" "$(go_call list)"
 assert_not_run osv-scanner
 
+# An import chain: the first line carries no cause, the last one does (final fix wave B9).
+mk_go; osv_keep 0 "$SPEC_A3"
+echo 1 > "$STUBS/go.fail.get"
+printf 'go: downloading github.com/coredns/coredns v1.6.0\ngo: github.com/coredns/coredns@v1.6.0 imports\n\tgithub.com/coredns/coredns/plugin/x imports\n\tgithub.com/miekg/dns: cannot find module providing package github.com/miekg/dns\n\n' > "$STUBS/go.err.get"
+run_add go github.com/coredns/coredns@v1.6.0
+check "import chain: exit 3" 3 "$ADD_RC"
+check "import chain: reason names the first and the last line, on one line" \
+  'line_in "✖ NOT CHECKED — go could not resolve the tree (exit 1): go: github.com/coredns/coredns@v1.6.0 imports … github.com/miekg/dns: cannot find module providing package github.com/miekg/dns" "$ADD_OUT"'
+check "import chain: install not run" "" "$(go_call install)"
+
 echo "--- 3b. go version and go mod init fail"
 mk_go; osv_keep 0 "$SPEC_A3"; echo 2 > "$STUBS/go.fail.version"; echo "go: broken toolchain" > "$STUBS/go.err.version"
 run_add go rsc.io/quote@v1.5.2
@@ -619,6 +629,22 @@ mk_go; osv_keep 0 "$SPEC_A3"; printf '/dev/null\n' > "$STUBS/go.gomod"
 run_add go ./cmd/tool
 check "C local path: exit 3" 3 "$ADD_RC"
 check "C local path: reason" 'has "✖ NOT CHECKED — '"'./cmd/tool'"' is not a registry package (git, URL, file and alias installs are not covered)"'
+# The unchecked install must be one go accepts (final fix wave B4): outside a
+# module go install needs a version; the check read the target as @latest.
+mk_go; printf '/dev/null\n' > "$STUBS/go.gomod"; osv_keep 0 "$(spec "1 $XTEXT" '1 rsc.io/quote v1.5.2')"
+run_add --allow-unchecked go -v rsc.io/quote
+check "C allow-unchecked: exit 0" 0 "$ADD_RC"
+check "C allow-unchecked: the check did not finish" 'has "the scanner read fewer packages than were resolved"'
+check "C allow-unchecked: install carries @latest" "$(printf 'install\n-v\nrsc.io/quote@latest')" "$(argv_of "$(go_call install)")"
+mk_go; printf '/dev/null\n' > "$STUBS/go.gomod"; osv_keep 0 "$SPEC_A3"
+run_add --allow-unchecked go ./cmd/tool
+check "C local path, --allow-unchecked: exit 3" 3 "$ADD_RC"
+check "C local path, --allow-unchecked: no install command" 'has "--allow-unchecked does not apply: there is no install command for this request"'
+check "C local path, --allow-unchecked: nothing installed" "" "$(go_call install)"
+mk_go; printf '%s\n' "$WORK/proj/go.mod" > "$STUBS/go.gomod"; osv_keep 0 "$(spec "1 $XTEXT" '1 rsc.io/quote v1.5.2')"
+in_proj --allow-unchecked go rsc.io/quote
+check "B allow-unchecked: exit 0" 0 "$ADD_RC"
+check "B allow-unchecked: install keeps the project's form" "$(printf 'install\nrsc.io/quote')" "$(argv_of "$(go_call install)")"
 
 echo "--- 16. -tags"
 mk_go; osv_keep 0 "$SPEC_A3"

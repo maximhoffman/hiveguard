@@ -523,6 +523,78 @@ _hgr_cargo_published() {
   return 0
 }
 
+# _hgr_cargo_conf_file <file> — prints S when the file sets a default
+# registry or replaces crates.io, U when a line that may concern the registry
+# or a source is in a form this reader does not follow; nothing otherwise.
+# Simple TOML lines only: [table] headers, key = value on one line (dotted and
+# quoted keys folded), one-line inline tables. Unrelated settings ([build],
+# [net], multi-line arrays outside the registry and source tables) pass.
+_hgr_cargo_conf_file() {
+  awk -v sq="'" '
+    function norm(s) { gsub(/[ \t"]/, "", s); gsub(sq, "", s); return s }
+    function hit(k, v) {
+      if (k == "registry.default" || k == "source.crates-io.replace-with") return 1
+      if (k == "registry" && v ~ /default/) return 1
+      if ((k == "source" || k == "source.crates-io") && v ~ /replace-with/ && (k != "source" || v ~ /crates-io/)) return 1
+      return 0
+    }
+    {
+      l = $0; sub(/\r$/, "", l)
+      if (index(l, "\"") == 0 && index(l, sq) == 0) sub(/#.*/, "", l)
+      else if (l ~ /^[ \t]*#/) next
+      sub(/^[ \t]+/, "", l); sub(/[ \t]+$/, "", l)
+      if (l == "") next
+      if (l ~ /^\[\[?[^][]+\]\]?$/) {
+        t = l; gsub(/^\[\[?|\]\]?$/, "", t); tbl = norm(t)
+        if (tbl ~ /^registry\./) u = 1
+        next
+      }
+      k = l; sub(/=.*/, "", k); kk = k; gsub(sq, "", kk)
+      if (index(l, "=") > 1 && kk ~ /^[A-Za-z0-9_." -]+$/) {
+        k = norm(k); v = l; sub(/^[^=]*=/, "", v)
+        if (tbl != "") k = tbl "." k
+        if (hit(k, v)) { s = 1; next }
+        if (k ~ /^(registry|source)($|\.)/ && v ~ /^[ \t]*\{/ && v !~ /\}[ \t]*$/) u = 1
+        next
+      }
+      if (tbl ~ /^(registry|source)($|\.)/ || l ~ /registry|source|replace-with/) u = 1
+    }
+    END { if (s) print "S"; else if (u) print "U" }
+  ' "$1"
+}
+
+# _hgr_cargo_conf — the cargo configuration `cargo install` reads for its
+# registry: CARGO_HOME (or ~/.cargo) and the .cargo folders from the current
+# folder upward, config.toml and the legacy config. A default registry or a
+# replaced crates.io would make the install fetch from elsewhere than the
+# check → 1 with UNCHECKED_REASON. Runs before any cargo call.
+_hgr_cargo_conf() {
+  local d="$PWD" f r
+  local -a files
+  files=("${CARGO_HOME:-$HOME/.cargo}/config.toml" "${CARGO_HOME:-$HOME/.cargo}/config")
+  while :; do
+    files+=("${d%/}/.cargo/config.toml" "${d%/}/.cargo/config")
+    [ -z "$d" ] || [ "$d" = / ] && break
+    d="${d%/*}"; [ -n "$d" ] || d=/
+  done
+  for f in "${files[@]}"; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    if [ ! -f "$f" ] || [ ! -r "$f" ]; then
+      UNCHECKED_REASON="$f could not be read, and cargo reads its registry settings from it; not covered"; UNCHECKED_HINT=""
+      return 1
+    fi
+    r="$(_hgr_cargo_conf_file "$f")" \
+      || { UNCHECKED_REASON="$f could not be read, and cargo reads its registry settings from it; not covered"; UNCHECKED_HINT=""; return 1; }
+    case "$r" in
+      S) UNCHECKED_REASON="$f sets another default registry (or replaces crates.io); the check would look at crates.io while the install uses the other; not covered"
+         UNCHECKED_HINT=""; return 1 ;;
+      U) UNCHECKED_REASON="$f could not be read, and cargo reads its registry settings from it; not covered"
+         UNCHECKED_HINT=""; return 1 ;;
+    esac
+  done
+  return 0
+}
+
 hg_resolve_cargo() {
   local n="${#_HGR_CARGO_CRATES[@]}" i=0 j=0 f=0 p=0 nw="${#USER_ARGS[@]}" nopub="" typed w
   local -a locks mins bases rnames rvers argv notes
@@ -532,6 +604,7 @@ hg_resolve_cargo() {
     UNCHECKED_HINT="unset CARGO_REGISTRY_DEFAULT, then repeat"
     return 1
   fi
+  _hgr_cargo_conf || return 1
   hg_need cargo || return 1
   hg_need curl || return 1
   hg_need tar || return 1
@@ -604,7 +677,11 @@ hg_resolve_cargo() {
   TREE_NAMES=("${_HGR_CARGO_CRATES[@]}")
   TREE_SKIP=("$_HGR_CARGO_ROOT")
   TREE_FOLD=cargo
-  TREE_WHERE="two trees per crate: a fresh resolution and the lockfile the crate was published with (cargo may use either)"
+  if [ -z "$nopub" ]; then
+    TREE_WHERE="checked per crate: a fresh resolution and the lockfile the crate was published with; the install uses the published lockfile (--locked)"
+  else
+    TREE_WHERE="checked per crate: a fresh resolution, and the lockfile the crate was published with where there is one; the install runs without --locked and resolves again, as the fresh resolution did"
+  fi
   # The count line with the resolver's own two numbers (plan T6 (4)): the
   # lockfiles' own counts, which the gate has confirmed as floors; no {N}.
   TREE_COUNT_FMT="tree checked: $f packages freshly resolved + $p from published lockfiles (cargo)"
