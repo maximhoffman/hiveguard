@@ -120,7 +120,10 @@ spec_pnpm() {  # fixture count named
 }
 
 mkproj() {  # dir [package.json text]
-  mkdir -p "$1/.git"; printf '%s\n' "${2:-{\"name\":\"app\"\}}" > "$1/package.json"
+  # (final wave) the default was written as {"name":"app"\} (not JSON) by the
+  # ${2:-…} expansion; the package.json scan now reads every copied manifest.
+  local j='{"name":"app"}'
+  mkdir -p "$1/.git"; printf '%s\n' "${2:-$j}" > "$1/package.json"
 }
 P="$HOME/p1"; mkproj "$P"
 cd "$P" || exit 1
@@ -158,6 +161,7 @@ t "pnpm clean: the temp folder was read from the resolution cwd" [ -n "$TMPR" ]
 t "pnpm clean: resolution argv, the four switches last" filel "$STUBS/pnpm.argv.1" "$(nl add left-pad --lockfile-only --ignore-scripts --ignore-pnpmfile --store-dir "$TMPR/pnpm/store")"
 t "pnpm clean: XDG_CACHE_HOME passed" grep -q -x "XDG_CACHE_HOME=$TMPR/pnpm/xdg/cache" "$STUBS/pnpm.env.res"
 t "pnpm clean: XDG_STATE_HOME passed" grep -q -x "XDG_STATE_HOME=$TMPR/pnpm/xdg/state" "$STUBS/pnpm.env.res"
+t "A6 pnpm clean: XDG_RUNTIME_DIR (store locks) under the temp folder" grep -q -x "XDG_RUNTIME_DIR=$TMPR/pnpm/xdg/run" "$STUBS/pnpm.env.res"
 t "pnpm clean: install argv, pinned" filel "$STUBS/pnpm.argv.2" "$(nl add left-pad@1.3.0)"
 t "pnpm clean: the guard word" outl "→ installing: pnpm add left-pad@1.3.0"
 t "pnpm clean: the pin note" outl "checked left-pad@latest = 1.3.0; installing exactly that"
@@ -337,7 +341,7 @@ t "outside, nothing written: no hint" nouth "hiveguard scan"
 # --- 8. project copy: baseline, findings split, nested layout, members ----------------
 B="$HOME/pb"; mkproj "$B"; cp "$NPML" "$B/package-lock.json"
 LPMS="$SB/lpms.package-lock.json"
-jq '.packages["node_modules/ms"] = {"version":"2.0.0","resolved":"https://registry.npmjs.org/ms/-/ms-2.0.0.tgz"}' "$NPML" > "$LPMS"
+jq '.packages["node_modules/ms"] = {"version":"2.0.0","resolved":"https://registry.npmjs.org/ms/-/ms-2.0.0.tgz","integrity":"sha512-MS"}' "$NPML" > "$LPMS"
 cd "$B" || exit 1
 clr; nstub npm 0 "$(cpto "$LPMS" package-lock.json)"
 osv "$(spec split '1 left-pad 1.3.0 GHSA-old 5.0' '1 ms 2.0.0 GHSA-new 5.0' '2 left-pad 1.3.0 GHSA-old 5.0')" 1
@@ -651,16 +655,26 @@ for r in 1.3.0 '^1.0.0' '~1.3' '1.x' 'x' '*' '>=1.0.0 <2' '1.0.0 - 2.0.0' '^1 ||
 done
 clr; run_add --allow-unchecked npm left-pad --foo
 t "pin: --allow-unchecked keeps the user's words" filel "$STUBS/npm.argv" "$(nl install left-pad --foo)"
-jq '.packages["node_modules/left-pad"].link = true | .packages["node_modules/ms"] = {"version":"2.0.0"}' "$NPML" > "$SB/link.lock"
-jq 'del(.packages["node_modules/left-pad"]) | .packages["node_modules/ms"] = {"version":"2.0.0"}' "$NPML" > "$SB/nolp.lock"
+jq '.packages["node_modules/left-pad"].link = true | .packages["node_modules/ms"] = {"version":"2.0.0","resolved":"https://registry.npmjs.org/ms/-/ms-2.0.0.tgz","integrity":"sha512-MS"}' "$NPML" > "$SB/link.lock"
+jq 'del(.packages["node_modules/left-pad"]) | .packages["node_modules/ms"] = {"version":"2.0.0","resolved":"https://registry.npmjs.org/ms/-/ms-2.0.0.tgz","integrity":"sha512-MS"}' "$NPML" > "$SB/nolp.lock"
 jq '.packages["node_modules/left-pad"].version = "file:../x"' "$NPML" > "$SB/badv.lock"
 jq '.packages["node_modules/left-pad"].name = "other"' "$NPML" > "$SB/alias.lock"
-for c in link nolp badv alias; do
+# (final wave) a file: version is stopped earlier, as not a registry package.
+clr; nstub npm 0 "$(cpto "$SB/badv.lock" package-lock.json)"; osv "$SP_LP"
+run_add npm left-pad
+t "pin, npm lockfile 'badv': not a registry package" why "the tree npm resolved names left-pad, which is not a registry package; the check does not cover it; not covered"
+t "pin, npm lockfile 'badv': nothing installed" calls npm 1
+for c in link nolp; do
   clr; nstub npm 0 "$(cpto "$SB/$c.lock" package-lock.json)"; osv "$SP_LP"
   run_add npm left-pad
   t "pin, npm lockfile '$c': not certain" why "the version npm chose for left-pad could not be read from package-lock.json with certainty; installing it as typed could pick a different one"
   t "pin, npm lockfile '$c': nothing installed" calls npm 1
 done
+# (A10) an entry named for another package than its archive stops before the pin.
+clr; nstub npm 0 "$(cpto "$SB/alias.lock" package-lock.json)"; osv "$SP_LP"
+run_add npm left-pad
+t "pin, npm lockfile 'alias': the archive names another package" why "the tree npm resolved names other but fetches it from an archive named for another package or version (https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz); not covered"
+t "pin, npm lockfile 'alias': nothing installed" calls npm 1
 clr; run_add --allow-unchecked npm left-pad
 t "pin not certain + --allow-unchecked: the user's words" filel "$STUBS/npm.argv.2" "$(nl install left-pad)"
 clr; nstub npm 0 "$(cpto "$NPML" package-lock.json)"; osv "$SP_LP"
@@ -668,7 +682,7 @@ run_add npm left-pad -w ws-a
 t "pin, npm -w: the workspace is not followed → not certain" why "the version npm chose for left-pad could not be read from package-lock.json with certainty; installing it as typed could pick a different one"
 # npm member: the member's own node_modules first, then the root
 cd "$W/packages/a" || exit 1
-jq '.packages["packages/a/node_modules/ms"] = {"version":"3.0.0"}' "$LPMS" > "$SB/memb.lock"
+jq '.packages["packages/a/node_modules/ms"] = {"version":"3.0.0","resolved":"https://registry.npmjs.org/ms/-/ms-3.0.0.tgz","integrity":"sha512-MS3"}' "$LPMS" > "$SB/memb.lock"
 clr; nstub npm 0 "$(cpto "$SB/memb.lock" ../../package-lock.json)"; osv "$(spec memb '1 left-pad 1.3.0' '1 ms 2.0.0' '1 ms 3.0.0' '2 left-pad 1.3.0')"
 run_add npm ms
 t "pin, npm member: the member's own copy" filel "$STUBS/npm.argv.2" "$(nl install ms@3.0.0)"
@@ -739,6 +753,288 @@ for m in yarn bun; do
   t "$m --allow-unchecked: the guard word" outl "→ installing: $m add left-pad --foo"
 done
 
+# --- 14a. (A1, final wave) where the packages come from: npm and pnpm --------------
+GN="npm would fetch that repository during the check; not covered"
+GP="pnpm would fetch that repository during the check; not covered"
+# npml_with <out> <key> <entry json>: the left-pad lockfile plus one entry
+npml_with() { jq --arg k "$2" --argjson e "$3" '.packages[$k] = $e' "$NPML" > "$SB/$1"; printf '%s' "$SB/$1"; }
+INT='"integrity":"sha512-AAAA"'
+SP_LPX="$(spec lpx '1 left-pad 1.3.0' '1 x 1.0.0')"
+A1="$HOME/pa1"; mkproj "$A1"; cd "$A1" || exit 1
+
+# after the run, npm
+F="$(npml_with a1g.json node_modules/x '{"version":"1.0.0","resolved":"git+ssh://git@github.com/a/x.git#0123abc",'"$INT"'}')"
+clr; nstub npm 0 "$(cpto "$F" package-lock.json)"; osv "$SP_LPX"
+run_add npm left-pad
+check "A1 npm after, git: exit 3" 3 "$ADD_RC"
+t "A1 npm after, git: reason" why "the tree npm resolved names a package fetched from a git repository (x); the check does not cover git packages; not covered"
+t "A1 npm after, git: scanner not run" notrun osv-scanner
+for c in "codeload|https://codeload.github.com/a/x/tar.gz/0123abc" "github|github:a/x#0123abc" "gitlab|https://gitlab.com/a/x/-/archive/v1/x-v1.tgz"; do
+  F="$(npml_with "a1g-${c%%|*}.json" node_modules/x '{"version":"1.0.0","resolved":"'"${c#*|}"'",'"$INT"'}')"
+  clr; nstub npm 0 "$(cpto "$F" package-lock.json)"; osv "$SP_LPX"
+  run_add npm left-pad
+  t "A1 npm after, git (${c%%|*}): reason" why "the tree npm resolved names a package fetched from a git repository (x); the check does not cover git packages; not covered"
+done
+F="$(npml_with a1k.json node_modules/x '{"version":"1.0.0","resolved":"file:../x-1.0.0.tgz",'"$INT"'}')"
+clr; nstub npm 0 "$(cpto "$F" package-lock.json)"; osv "$SP_LPX"
+run_add npm left-pad
+t "A1 npm after, file:: reason" why "the tree npm resolved names x, which is not a registry package; the check does not cover it; not covered"
+F="$(npml_with a1i.json node_modules/x '{"version":"1.0.0","resolved":"https://registry.npmjs.org/x/-/x-1.0.0.tgz"}')"
+clr; nstub npm 0 "$(cpto "$F" package-lock.json)"; osv "$SP_LPX"
+run_add npm left-pad
+t "A1 npm after, no integrity: reason" why "the tree npm resolved names x without an integrity checksum; the check cannot tell what would be installed; not covered"
+F="$(npml_with a1t.json node_modules/x '{"version":"1.0.0","resolved":"https://h.example/x-1.0.0.tgz",'"$INT"'}')"
+clr; nstub npm 0 "$(cpto "$F" package-lock.json)"; osv "$SP_LPX"
+run_add npm left-pad
+check "A1 npm after, new URL tarball: exit 3" 3 "$ADD_RC"
+t "A1 npm after, new URL tarball: reason" why "the tree npm resolved fetches x from a URL (https://h.example/x-1.0.0.tgz) that this project did not name before the add; the scanner would trust the version that file claims; not covered"
+F="$(npml_with a1r.json node_modules/x '{"version":"1.0.0","resolved":"https://r.corp.example/api/npm/x/-/x-1.0.0.tgz",'"$INT"',"funding":{"url":"https://github.com/sponsors/a"}}')"
+printf 'registry=https://r.corp.example/api/npm/\n' > "$A1/.npmrc"
+clr; nstub npm 0 "$(cpto "$F" package-lock.json)"; osv "$SP_LPX"
+run_add npm left-pad
+check "A1 npm after, another registry and a funding link: exit 0" 0 "$ADD_RC"
+t "A1 npm after, another registry: clean" outl "✓ checked and clean — no known vulnerabilities in the tree"
+rm -f "$A1/.npmrc"
+# a URL tarball the project's lockfile already named stays as it was
+A1T="$HOME/pa1t"; mkproj "$A1T"
+npml_with a1tpre.json node_modules/x '{"version":"1.0.0","resolved":"https://h.example/x-1.0.0.tgz",'"$INT"'}' > /dev/null
+cp "$SB/a1tpre.json" "$A1T/package-lock.json"; cd "$A1T" || exit 1
+clr; nstub npm 0 "$(cpto "$SB/a1tpre.json" package-lock.json)"; osv "$SP_LPX"
+run_add npm left-pad
+check "A1 npm after, URL tarball already in the project: exit 0" 0 "$ADD_RC"
+t "A1 npm after, URL tarball already in the project: no reason" nouth "NOT CHECKED"
+
+# before the run, npm
+A1B="$HOME/pa1b"; cd "$HOME" || exit 1
+for c in "dependencies|{\"dependencies\":{\"x\":\"github:a/x\"}}" "overrides|{\"overrides\":{\"y\":{\"x\":\"git+https://h.example/x.git\"}}}" \
+         "pnpm.overrides|{\"pnpm\":{\"overrides\":{\"x\":\"a/x#v1\"}}}"; do
+  rm -rf "$A1B"; mkproj "$A1B" "${c#*|}"; cd "$A1B" || exit 1
+  clr; nstub npm 0 "$(cpto "$NPML" package-lock.json)"; osv "$SP_LP"
+  run_add npm left-pad
+  check "A1 npm before, ${c%%|*}: exit 3" 3 "$ADD_RC"
+  t "A1 npm before, ${c%%|*}: reason" why "package.json names a package fetched from a git repository (x); $GN"
+  t "A1 npm before, ${c%%|*}: npm not run" notrun npm
+done
+rm -rf "$A1B"; mkproj "$A1B"; cp "$SB/a1g.json" "$A1B/package-lock.json"; cd "$A1B" || exit 1
+clr; nstub npm 0 "$(cpto "$NPML" package-lock.json)"; osv "$SP_LP"
+run_add npm left-pad
+t "A1 npm before, git in the lockfile: reason" why "package-lock.json names a package fetched from a git repository (x); $GN"
+t "A1 npm before, git in the lockfile: npm not run" notrun npm
+rm -rf "$A1B"; mkproj "$A1B"; cp "$SB/a1r.json" "$A1B/package-lock.json"; cd "$A1B" || exit 1
+clr; nstub npm 0 "$(cpto "$SB/a1r.json" package-lock.json)"; osv "$SP_LPX"
+run_add npm left-pad
+check "A1 npm before, a funding link to github.com in the lockfile: exit 0" 0 "$ADD_RC"
+
+# after the run, pnpm
+pnpml_with() {  # out key resolution-line [extra line]
+  { cat "$PNPL" | sed '/^snapshots:/,$d'
+    printf '  %s:\n    resolution: %s\n' "$2" "$3"; [ -z "${4:-}" ] || printf '    %s\n' "$4"
+    printf '\nsnapshots:\n\n  left-pad@1.3.0: {}\n'; } > "$SB/$1"
+  printf '%s' "$SB/$1"
+}
+A1P="$HOME/pa1p"; mkproj "$A1P"; cd "$A1P" || exit 1
+for c in "tarball|x@https://codeload.github.com/a/x/tar.gz/0123abc|{tarball: https://codeload.github.com/a/x/tar.gz/0123abc}" \
+         "git|x@git+https://h.example/x.git#0123abc|{commit: 0123abc, repo: https://h.example/x.git, type: git}"; do
+  IFS='|' read -r cn ck cr <<< "$c"
+  F="$(pnpml_with "a1p-$cn.yaml" "'$ck'" "$cr" "version: 1.0.0")"
+  clr; nstub pnpm 0 "$(cpto "$F" pnpm-lock.yaml)"; osv "$SP_LPX"
+  run_add pnpm left-pad
+  check "A1 pnpm after, $cn: exit 3" 3 "$ADD_RC"
+  t "A1 pnpm after, $cn: reason" why "the tree pnpm resolved names a package fetched from a git repository ($ck); the check does not cover git packages; not covered"
+done
+F="$(pnpml_with a1p-t.yaml "'x@https://h.example/x-1.0.0.tgz'" "{integrity: sha512-AAAA, tarball: https://h.example/x-1.0.0.tgz}" "version: 1.0.0")"
+clr; nstub pnpm 0 "$(cpto "$F" pnpm-lock.yaml)"; osv "$SP_LPX"
+run_add pnpm left-pad
+t "A1 pnpm after, new URL tarball: reason" why "the tree pnpm resolved fetches x from a URL (https://h.example/x-1.0.0.tgz) that this project did not name before the add; the scanner would trust the version that file claims; not covered"
+F="$(pnpml_with a1p-i.yaml "x@1.0.0" "{}")"
+clr; nstub pnpm 0 "$(cpto "$F" pnpm-lock.yaml)"; osv "$SP_LPX"
+run_add pnpm left-pad
+t "A1 pnpm after, no integrity: reason" why "the tree pnpm resolved names x@1.0.0 without an integrity checksum; the check cannot tell what would be installed; not covered"
+F="$(pnpml_with a1p-k.yaml "x@latest" "{integrity: sha512-AAAA}")"
+clr; nstub pnpm 0 "$(cpto "$F" pnpm-lock.yaml)"; osv "$SP_LPX"
+run_add pnpm left-pad
+t "A1 pnpm after, a key that is not name@version: reason" why "the tree pnpm resolved names x@latest, which is not a registry package; the check does not cover it; not covered"
+F="$(pnpml_with a1p-r.yaml "x@1.0.0" "" "  integrity: sha512-AAAA")"
+clr; nstub pnpm 0 "$(cpto "$F" pnpm-lock.yaml)"; osv "$SP_LPX"
+run_add pnpm left-pad
+t "A1 pnpm after, a resolution it cannot read: reason" why "pnpm-lock.yaml could not be read by the check (an entry it cannot read: x@1.0.0); not covered"
+F="$(pnpml_with a1p-ok.yaml "x@1.0.0" "{integrity: sha512-AAAA, tarball: https://r.corp.example/x/-/x-1.0.0.tgz}")"
+printf 'registry=https://r.corp.example/\n' > "$A1P/.npmrc"
+clr; nstub pnpm 0 "$(cpto "$F" pnpm-lock.yaml)"; osv "$SP_LPX"
+run_add pnpm left-pad
+check "A1 pnpm after, another registry's tarball: exit 0" 0 "$ADD_RC"
+rm -f "$A1P/.npmrc"
+
+# before the run, pnpm: package.json, pnpm-workspace.yaml, catalogs
+A1Q="$HOME/pa1q"
+pq() {  # package.json [pnpm-workspace.yaml text]
+  cd "$HOME" || exit 1; rm -rf "$A1Q"; mkproj "$A1Q" "$1"
+  [ -z "${2:-}" ] || printf '%s\n' "$2" > "$A1Q/pnpm-workspace.yaml"
+  cd "$A1Q" || exit 1
+  clr; nstub pnpm 0 "$(cpto "$PNPL" pnpm-lock.yaml)"; osv "$SP_LP"
+  run_add pnpm left-pad
+}
+pq '{"dependencies":{"x":"gitlab:a/x"}}'
+t "A1 pnpm before, dependencies: reason" why "package.json names a package fetched from a git repository (x); $GP"
+t "A1 pnpm before, dependencies: pnpm not run" notrun pnpm
+pq '{"name":"app"}' "$(nl 'overrides:' '  "x@<2": github:a/x')"
+t "A1 pnpm before, workspace overrides: reason" why "pnpm-workspace.yaml names a package fetched from a git repository (x@<2); $GP"
+pq '{"name":"app"}' "$(nl 'catalogs:' '  old:' '    x: git+ssh://git@h.example/x.git')"
+t "A1 pnpm before, workspace catalogs: reason" why "pnpm-workspace.yaml names a package fetched from a git repository (x); $GP"
+pq '{"name":"app"}' 'overrides: {x: "github:a/x"}'
+t "A1 pnpm before, an inline map it does not read: reason" why "pnpm-workspace.yaml could not be read by the check (overrides or a catalog it cannot read); not covered"
+pq '{"dependencies":{"x":"catalog:"}}'
+t "A1 pnpm before, catalog: with no catalog: reason" why "package.json takes a package from a catalog (x) that the check cannot read; not covered"
+pq '{"dependencies":{"x":"catalog:"},"catalog":{"x":"^1"}}'
+t "A1 pnpm before, a package.json catalog does not count for pnpm: reason" why "package.json takes a package from a catalog (x) that the check cannot read; not covered"
+pq '{"dependencies":{"x":"catalog:"}}' "$(nl 'packages:' '  - "."' 'catalog:' '  x: ^1.0.0   # pinned')"
+check "A1 pnpm before, catalog read from pnpm-workspace.yaml: exit 0" 0 "$ADD_RC"
+
+# --- 14d. (A10, final wave) a tarball URL must name the entry's own package and
+# version, on a registry this run uses (the public ones, the registry settings
+# of the .npmrc files, a host the project's lockfile already named)
+TA() { printf 'the tree %s resolved fetches %s from a URL (%s) that this project did not name before the add; the scanner would trust the version that file claims; not covered' "$@"; }
+MA() { printf 'the tree %s resolved names %s but fetches it from an archive named for another package or version (%s); not covered' "$@"; }
+A10="$HOME/pa10"; mkproj "$A10"; cd "$A10" || exit 1
+a10n() {  # label key entry-json expected(ok|reason)
+  F="$(npml_with "a10-${1//[^A-Za-z0-9]/_}.json" "$2" "$3")"
+  clr; nstub npm 0 "$(cpto "$F" package-lock.json)"; osv "$SP_LPX"
+  run_add npm left-pad
+  [ "$4" != ok ] || [ "$ADD_RC" = 0 ] || printf "  diag: %s\n" "$(printf "%s\n" "$ADD_OUT" "$ADD_ERR" | grep -m 2 "NOT CHECKED\|✖")"
+  if [ "$4" = ok ]; then check "A10 npm $1: exit 0" 0 "$ADD_RC"
+  else check "A10 npm $1: exit 3" 3 "$ADD_RC"; t "A10 npm $1: reason" why "$4"; t "A10 npm $1: scanner not run" notrun osv-scanner; fi
+}
+U='https://evil.example/zzz/-/zzz-4.17.21.tgz'
+a10n "name mismatch, foreign host" node_modules/lodash '{"version":"4.17.21","resolved":"'"$U"'",'"$INT"'}' "$(MA npm lodash "$U")"
+U='https://registry.npmjs.org/zzz/-/zzz-1.0.0.tgz'
+a10n "name mismatch, public host" node_modules/x '{"version":"1.0.0","resolved":"'"$U"'",'"$INT"'}' "$(MA npm x "$U")"
+U='https://registry.npmjs.org/x/-/x-1.0.1.tgz'
+a10n "version mismatch" node_modules/x '{"version":"1.0.0","resolved":"'"$U"'",'"$INT"'}' "$(MA npm x "$U")"
+U='https://evil.example/x/-/x-1.0.0.tgz'
+a10n "foreign host, registry form" node_modules/x '{"version":"1.0.0","resolved":"'"$U"'",'"$INT"'}' "$(TA npm x "$U")"
+U='https://evil.example/anything/x/-/x-1.0.0.tgz'
+a10n "foreign host, extra path" node_modules/x '{"version":"1.0.0","resolved":"'"$U"'",'"$INT"'}' "$(TA npm x "$U")"
+U='http://registry.npmjs.org/x/-/x-1.0.0.tgz'
+a10n "http scheme of a public host" node_modules/x '{"version":"1.0.0","resolved":"'"$U"'",'"$INT"'}' "$(TA npm x "$U")"
+U='https://registry.npmjs.org.evil.example/x/-/x-1.0.0.tgz'
+a10n "a host that only starts like the public one" node_modules/x '{"version":"1.0.0","resolved":"'"$U"'",'"$INT"'}' "$(TA npm x "$U")"
+a10n "uppercase scheme and host of the public registry" node_modules/x '{"version":"1.0.0","resolved":"HTTPS://REGISTRY.NPMJS.ORG/x/-/x-1.0.0.tgz",'"$INT"'}' ok
+a10n "the yarn registry, a port and a fragment" node_modules/x '{"version":"1.0.0","resolved":"https://registry.yarnpkg.com:443/x/-/x-1.0.0.tgz#abc",'"$INT"'}' ok
+a10n "alias entry, real name in the URL" node_modules/foo '{"name":"x","version":"1.0.0","resolved":"https://registry.npmjs.org/x/-/x-1.0.0.tgz",'"$INT"'}' ok
+U='https://registry.npmjs.org/foo/-/foo-1.0.0.tgz'
+a10n "alias entry, the alias in the URL" node_modules/foo '{"name":"x","version":"1.0.0","resolved":"'"$U"'",'"$INT"'}' "$(MA npm x "$U")"
+a10n "scoped, %2f form" node_modules/@s/x '{"version":"1.0.0","resolved":"https://registry.npmjs.org/@s%2fx/-/x-1.0.0.tgz",'"$INT"'}' ok
+U='https://registry.npmjs.org/@t/x/-/x-1.0.0.tgz'
+a10n "scoped, another scope" node_modules/@s/x '{"version":"1.0.0","resolved":"'"$U"'",'"$INT"'}' "$(MA npm @s/x "$U")"
+printf '@s:registry = "https://R.Corp.example/api/npm/"\n' > "$A10/.npmrc"
+a10n "scoped registry host from the project .npmrc" node_modules/@s/x '{"version":"1.0.0","resolved":"https://r.corp.example/api/npm/@s/x/-/x-1.0.0.tgz",'"$INT"'}' ok
+rm -f "$A10/.npmrc"
+printf 'registry=http://r.local:4873/\n' > "$HOME/.npmrc"
+a10n "an http registry from ~/.npmrc" node_modules/x '{"version":"1.0.0","resolved":"http://r.local:4873/x/-/x-1.0.0.tgz",'"$INT"'}' ok
+U='https://r.local:4873/x/-/x-1.0.0.tgz'
+a10n "the https form of an http-only registry" node_modules/x '{"version":"1.0.0","resolved":"'"$U"'",'"$INT"'}' "$(TA npm x "$U")"
+rm -f "$HOME/.npmrc"
+# a host the project's lockfile already named, for another package
+npml_with a10pre.json node_modules/y '{"version":"2.0.0","resolved":"https://r2.example/y/-/y-2.0.0.tgz",'"$INT"'}' > /dev/null
+cp "$SB/a10pre.json" "$A10/package-lock.json"
+F="$(jq 'del(.packages["node_modules/y"]) | .packages["node_modules/x"] = {"version":"1.0.0","resolved":"https://r2.example/x/-/x-1.0.0.tgz","integrity":"sha512-AAAA"}' "$SB/a10pre.json" > "$SB/a10post.json"; printf '%s' "$SB/a10post.json")"
+clr; nstub npm 0 "$(cpto "$F" package-lock.json)"; osv "$SP_LPX"
+run_add npm left-pad
+[ "$ADD_RC" = 0 ] || printf "  diag: %s\n" "$(printf "%s\n" "$ADD_OUT" "$ADD_ERR" | grep -m 2 "NOT CHECKED\|✖")"
+check "A10 npm a host the pre-add lockfile named: exit 0" 0 "$ADD_RC"
+rm -f "$A10/package-lock.json"
+# pnpm
+a10p() {  # label key resolution expected(ok|reason)
+  F="$(pnpml_with "a10p-${1//[^A-Za-z0-9]/_}.yaml" "$2" "$3")"
+  clr; nstub pnpm 0 "$(cpto "$F" pnpm-lock.yaml)"; osv "$SP_LPX"
+  run_add pnpm left-pad
+  if [ "$4" = ok ]; then check "A10 pnpm $1: exit 0" 0 "$ADD_RC"
+  else check "A10 pnpm $1: exit 3" 3 "$ADD_RC"; t "A10 pnpm $1: reason" why "$4"; fi
+}
+U='https://registry.npmjs.org/zzz/-/zzz-1.0.0.tgz'
+a10p "name mismatch" x@1.0.0 "{integrity: sha512-AAAA, tarball: $U}" "$(MA pnpm x "$U")"
+U='https://registry.npmjs.org/x/-/x-2.0.0.tgz'
+a10p "version mismatch" "x@1.0.0(y@1.0.0)" "{integrity: sha512-AAAA, tarball: $U}" "$(MA pnpm x "$U")"
+U='https://evil.example/x/-/x-1.0.0.tgz'
+a10p "foreign host" x@1.0.0 "{integrity: sha512-AAAA, tarball: $U}" "$(TA pnpm x "$U")"
+U='http://registry.npmjs.org/x/-/x-1.0.0.tgz'
+a10p "http scheme" x@1.0.0 "{integrity: sha512-AAAA, tarball: $U}" "$(TA pnpm x "$U")"
+a10p "uppercase public host" x@1.0.0 "{integrity: sha512-AAAA, tarball: https://Registry.NPMJS.org/x/-/x-1.0.0.tgz}" ok
+U='https://evil.example/@s/c/-/c-1.0.0.tgz'
+a10p "scoped, foreign host" "'@s/c@1.0.0'" "{integrity: sha512-AAAA, tarball: $U}" "$(TA pnpm @s/c "$U")"
+printf '@s:registry=https://evil.example/\n' > "$A10/.npmrc"
+a10p "scoped registry host from the project .npmrc" "'@s/c@1.0.0'" "{integrity: sha512-AAAA, tarball: https://evil.example/@s/c/-/c-1.0.0.tgz}" ok
+rm -f "$A10/.npmrc"
+
+# --- 14c. (A7, A8, final wave) git switched off and no Corepack prompt in every check call
+# gitoff_ok <env file>: git refuses every transport and reads no system or user
+# configuration; Corepack never asks to download.
+gitoff_ok() {
+  grep -q -x 'GIT_ALLOW_PROTOCOL=hiveguard-none' "$1" && grep -q -x 'GIT_TERMINAL_PROMPT=0' "$1" \
+    && grep -q -x 'GIT_CONFIG_NOSYSTEM=1' "$1" && grep -q -x 'GIT_CONFIG_GLOBAL=/dev/null' "$1" \
+    && grep -q -x 'COREPACK_ENABLE_DOWNLOAD_PROMPT=0' "$1" \
+    && ! grep -q '^GIT_CONFIG_PARAMETERS=\|^GIT_CONFIG_COUNT=' "$1"
+}
+gitoff_none() { ! grep -q '^GIT_ALLOW_PROTOCOL=hiveguard-none\|^GIT_CONFIG_GLOBAL=/dev/null\|^COREPACK_ENABLE_DOWNLOAD_PROMPT=' "$1"; }
+cd "$P" || exit 1
+for m in npm pnpm; do
+  case "$m" in npm) L="$NPML"; LN=package-lock.json ;; *) L="$PNPL"; LN=pnpm-lock.yaml ;; esac
+  clr; nstub "$m" 0 "$(cpto "$L" "$LN")"; osv "$SP_LP"
+  GIT_CONFIG_PARAMETERS="'protocol.allow'='always'" GIT_CONFIG_COUNT=1 GIT_ALLOW_PROTOCOL=https run_add "$m" left-pad
+  check "A7 $m: exit 0" 0 "$ADD_RC"
+  t "A7 $m: git switched off in the check call, the user's git settings removed" gitoff_ok "$STUBS/$m.env.res"
+  t "A7 $m: nothing of it in the install's environment" gitoff_none "$STUBS/$m.env"
+  t "A7 $m: the user's own git settings reach the install" grep -q -x 'GIT_ALLOW_PROTOCOL=https' "$STUBS/$m.env"
+done
+clr; nstub npm 128 "printf 'npm error command git --no-replace-objects ls-remote https://h.example/x.git\nnpm error fatal: transport '\\''https'\\'' not allowed\nnpm error A complete log\n' >&2"; osv "$SP_LP"
+run_add npm left-pad
+check "A7 npm git refused: exit 3" 3 "$ADD_RC"
+t "A7 npm git refused: reason" why "npm needed a git repository to resolve the tree (npm error fatal: transport 'https' not allowed); packages fetched from git are not covered"
+clr; nstub pnpm 1 "printf ' ERR_PNPM_LS_REMOTE  Failed to resolve x\nfatal: transport '\\''ssh'\\'' not allowed\n'"; osv "$SP_LP"
+run_add pnpm left-pad
+t "A7 pnpm git refused (stdout): reason" why "pnpm needed a git repository to resolve the tree (fatal: transport 'ssh' not allowed); packages fetched from git are not covered"
+# (A11, final wave) a git stub first on PATH (and as npm's git): a manager that
+# skips an optional git dependency still leaves a trace. The guard: a manager
+# stub calls git only when the git it finds is the run's stub (never a real one).
+GS='_g="$(command -v git)"; printf "%s\n" "$_g" > "$_d/gitpath"; ls -ld "${_g%/git}" > "$_d/gitdir"; printf "%s\n" "${npm_config_git:-}" > "$_d/npmgit"'
+GSRUN='case "$_g" in */hiveguard-add.*/gitbin/git) '
+for m in npm pnpm; do
+  case "$m" in npm) L="$NPML"; LN=package-lock.json ;; *) L="$PNPL"; LN=pnpm-lock.yaml ;; esac
+  clr; nstub "$m" 0 "$GS; ${GSRUN}git ls-remote -h -t https://h.example/x.git >/dev/null 2>&1 ;; esac; $(cpto "$L" "$LN")"; osv "$SP_LP"
+  run_add "$m" left-pad
+  check "A11 $m: a skipped git fetch, exit 0 from $m: exit 3" 3 "$ADD_RC"
+  t "A11 $m: reason" why "$m needed a git repository to resolve the tree (git ls-remote -h -t https://h.example/x.git); packages fetched from git are not covered"
+  t "A11 $m: scanner not run" notrun osv-scanner
+  t "A11 $m: the stub is the git first on PATH, in the run's temp folder" grep -q '/hiveguard-add\.[^/]*/'"$m"'/gitbin/git$' "$STUBS/gitpath"
+  t "A11 $m: its folder is the owner's only" grep -q '^drwx------' "$STUBS/gitdir"
+  t "A11 $m: npm's git setting names the stub" grep -q '/hiveguard-add\.[^/]*/'"$m"'/gitbin/git$' "$STUBS/npmgit"
+done
+clr; nstub npm 0 "$GS; ${GSRUN}\"\$npm_config_git\" clone https://u:secret@h.example/y.git /tmp/none >/dev/null 2>&1 ;; esac; $(cpto "$NPML" package-lock.json)"; osv "$SP_LP"
+run_add npm left-pad
+t "A11 npm: npm's own git setting, credentials not shown: reason" why "npm needed a git repository to resolve the tree (git clone https://h.example/y.git /tmp/none); packages fetched from git are not covered"
+clr; nstub npm 0 "$GS; ${GSRUN}git --version > \"\$_d/gitver\"; git config --get user.name >/dev/null 2>&1; git -C . rev-parse --show-toplevel >/dev/null 2>&1 ;; esac; $(cpto "$NPML" package-lock.json)"; osv "$SP_LP"
+run_add npm left-pad
+check "A11 npm: git --version, config and rev-parse probes only: exit 0" 0 "$ADD_RC"
+t "A11 npm: the stub answers --version" grep -q -x 'git version [0-9.]*' "$STUBS/gitver"
+t "A11 npm: the install's PATH has no stub folder" eval '! grep -q "gitbin" "$STUBS/npm.env"'
+t "A11 npm: the install has no npm git setting of the check" eval '! grep -q -i "^npm_config_git=" "$STUBS/npm.env"'
+clr; nstub pnpm 0 "printf 'WARN  Skipping optional x: fatal: transport '\\''https'\\'' not allowed\n'; $(cpto "$PNPL" pnpm-lock.yaml)"; osv "$SP_LP"
+run_add pnpm left-pad
+check "A11 pnpm: the refused text on exit 0: exit 3" 3 "$ADD_RC"
+t "A11 pnpm: the refused text on exit 0: reason" why "pnpm needed a git repository to resolve the tree (WARN  Skipping optional x: fatal: transport 'https' not allowed); packages fetched from git are not covered"
+
+# --- 14b. (A5, final wave) notes on what resolves again at install -------------------
+cd "$P" || exit 1
+clr; nstub npm 0 "$(cpto "$NPML" package-lock.json)"; osv "$SP_LP"
+run_add npm left-pad@^1.0.0
+t "A5 typed range: the note" outl "left-pad@^1.0.0 is installed as typed: the manager resolves it again at install; a release published in between was not checked"
+t "A5 typed range: installed as typed" filel "$STUBS/npm.argv.2" "$(nl install left-pad@^1.0.0)"
+t "A5 one package, no dependencies: no dependency note" nouth "dependencies of the named packages resolve again at install"
+clr; nstub npm 0 "$(cpto "$LPMS" package-lock.json)"; osv "$(spec a5 '1 left-pad 1.3.0' '1 ms 2.0.0')"
+run_add npm left-pad
+t "A5 a tree beyond the named package: the note" outl "dependencies of the named packages resolve again at install"
+t "A5 exact pin: no typed-range note" nouth "is installed as typed"
+
 # --- 15. names and state (rules 2, 3): a static check of the resolver's text ----------
 # Comment lines and single-quoted text (awk and jq programs) are left out.
 SRC="$(grep -v -E '^[[:space:]]*#' "$HG_REPO/bin/add-resolve-node.sh" | sed "s/'[^']*'/''/g")"
@@ -753,7 +1049,7 @@ check "state: no export, exit, trap, umask, shopt, eval, set" "" "$bad"
 bad="$(printf '%s\n' "$SRC" | grep -E "${CMDPOS}cd([[:space:]]|\$)" | grep -v '^_hgr_node_in()')"
 check "state: no cd outside _hgr_node_in" "" "$bad"
 bad="$(printf '%s\n' "$SRC" | grep -E '(^|[^A-Za-z0-9_$])(PATH|IFS|TMP|MGR|USER_ARGS|LANG|HOME|TMPDIR|LC_[A-Z_]*|_HG_[A-Za-z0-9_]*|_HGP_[A-Za-z0-9_]*|HG_[A-Za-z0-9_]*|GATE_[A-Za-z0-9_]*|PROJ_[A-Za-z0-9_]*)(\[[^]]*\])?\+?=' \
-       | grep -v -E '(^|[^A-Za-z0-9_])IFS= read|local IFS|env LC_ALL=C')"
+       | grep -v -E '(^|[^A-Za-z0-9_])IFS= read|local IFS|env LC_ALL=C' | grep -v -F '"PATH=$_HGR_NODE_GITDIR:$PATH"')"
 check "state: no assignment to the protected names" "" "$bad"
 t "rule 4: INSTALL_ARGV built in one assignment per manager" eval '[ "$(printf "%s\n" "$SRC" | grep -c "INSTALL_ARGV=(")" -ge 4 ] && ! _srcq "INSTALL_ARGV+="'
 t "rule 6: never return \"\$rc\"" eval '! _srcq -E "return \"?\\\$"'

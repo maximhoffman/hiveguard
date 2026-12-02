@@ -154,7 +154,35 @@ seven_ok() {
     && grep -q -x 'YARN_ENABLE_MIRROR=false' "$1" && grep -q -x "YARN_GLOBAL_FOLDER=$2/yarn/global" "$1" \
     && grep -q -x 'YARN_DISABLE_SELF_UPDATE_CHECK=true' "$1" && grep -q -x 'COREPACK_ENABLE_AUTO_PIN=0' "$1"
 }
+# berry_ok <env file> <temp root> — the newer line's resolution (final wave A4):
+# the six settings and no auto-pin, NOT the Yarn 1 setting
+# YARN_DISABLE_SELF_UPDATE_CHECK (Yarn 3/4 reject an unknown YARN_* setting),
+# and every YARN_* name a real setting of the newer line.
+BERRY_SETS=" YARN_ENABLE_SCRIPTS YARN_ENABLE_IMMUTABLE_INSTALLS YARN_ENABLE_GLOBAL_CACHE YARN_CACHE_FOLDER YARN_ENABLE_MIRROR YARN_GLOBAL_FOLDER YARN_ENABLE_TELEMETRY YARN_NPM_REGISTRY_SERVER "
+berry_ok() {
+  local n
+  grep -q -x 'YARN_ENABLE_SCRIPTS=false' "$1" && grep -q -x 'YARN_ENABLE_IMMUTABLE_INSTALLS=false' "$1" \
+    && grep -q -x 'YARN_ENABLE_GLOBAL_CACHE=false' "$1" && grep -q -x "YARN_CACHE_FOLDER=$2/yarn/cache" "$1" \
+    && grep -q -x 'YARN_ENABLE_MIRROR=false' "$1" && grep -q -x "YARN_GLOBAL_FOLDER=$2/yarn/global" "$1" \
+    && ! grep -q '^YARN_DISABLE_SELF_UPDATE_CHECK=' "$1" && grep -q -x 'COREPACK_ENABLE_AUTO_PIN=0' "$1" || return 1
+  for n in $(grep -E '^YARN_' "$1" | sed 's/=.*//'); do
+    case "$BERRY_SETS" in *" $n "*) ;; *) return 1 ;; esac
+  done
+  return 0
+}
+# gitoff_ok <env file> (final wave A7, A8): git refuses every transport and
+# reads no system or user configuration; Corepack never asks to download.
+gitoff_ok() {
+  grep -q -x 'GIT_ALLOW_PROTOCOL=hiveguard-none' "$1" && grep -q -x 'GIT_TERMINAL_PROMPT=0' "$1" \
+    && grep -q -x 'GIT_CONFIG_NOSYSTEM=1' "$1" && grep -q -x 'GIT_CONFIG_GLOBAL=/dev/null' "$1" \
+    && grep -q -x 'COREPACK_ENABLE_DOWNLOAD_PROMPT=0' "$1" \
+    && ! grep -q '^GIT_CONFIG_PARAMETERS=\|^GIT_CONFIG_COUNT=' "$1"
+}
+gitoff_none() { [ -f "$1" ] && ! grep -q '^GIT_ALLOW_PROTOCOL=hiveguard-none\|^GIT_CONFIG_GLOBAL=/dev/null\|^COREPACK_ENABLE_DOWNLOAD_PROMPT=' "$1"; }
 yenv() { grep -E '^(YARN_|COREPACK_ENABLE_AUTO_PIN=)' "$1" | sort; }
+# the same settings apart from the Yarn 1 one (version calls keep it)
+yenv1() { yenv "$1" | grep -v '^YARN_DISABLE_SELF_UPDATE_CHECK='; }
+sameyenv1() { [ -f "$1" ] && [ -f "$2" ] && [ "$(yenv1 "$1")" = "$(yenv1 "$2")" ] && [ -n "$(yenv1 "$1")" ]; }
 ypin() { printf 'checked %s = %s; installing exactly that; yarn saves exactly %s to package.json (not a range)' "$1" "$2" "$2"; }
 sameyenv() { [ -f "$1" ] && [ -f "$2" ] && [ "$(yenv "$1")" = "$(yenv "$2")" ] && [ -n "$(yenv "$1")" ]; }
 noargv() {  # stub word — no recorded call holds the word
@@ -195,6 +223,8 @@ t "yarn1 install env: cwd" filel "$STUBS/yarn.cwd" "$P"
 t "yarn1 install env: temp folder gone" filel "$STUBS/yarn.tmpstate" gone
 t "yarn1 install env: no YARN_ setting, no temp path" eval '! grep -q "^YARN_\|hiveguard-add\." "$STUBS/yarn.env.4"'
 t "yarn1: lockfile handed over" cmp -s "$STUBS/L.1" "$Y1L"
+t "A7/A8 yarn1: git off and no Corepack prompt in all three calls before the install" eval 'gitoff_ok "$STUBS/yarn.env.1" && gitoff_ok "$STUBS/yarn.env.2" && gitoff_ok "$STUBS/yarn.env.3"'
+t "A7/A8 yarn1: none of it in the install's environment" gitoff_none "$STUBS/yarn.env.4"
 assert_tree_unchanged "$P" "$SB/y1.before"
 
 # --- 2. the newer line: 3.8.7, 4.0.0, 4.19.0, 5.0.0 -------------------------------------------
@@ -204,13 +234,16 @@ for v in 3.8.7 4.0.0 4.19.0; do
   check "yarn $v: exit 0" 0 "$ADD_RC"
   TR="$(tmpr yarn)"
   t "yarn $v: the newer line" filel "$STUBS/yarn.argv.3" "$(nl add left-pad --mode=update-lockfile)"
-  t "yarn $v: all seven settings, folders under the temp folder" seven_ok "$STUBS/yarn.env.res" "$TR"
-  t "yarn $v: both version calls had the same seven settings" eval 'sameyenv "$STUBS/yarn.env.1" "$STUBS/yarn.env.res" && sameyenv "$STUBS/yarn.env.2" "$STUBS/yarn.env.res"'
+  t "yarn $v: the six settings without the Yarn 1 one, folders under the temp folder" berry_ok "$STUBS/yarn.env.res" "$TR"
+  t "yarn $v: both version calls had the seven settings" eval 'seven_ok "$STUBS/yarn.env.1" "$TR" && seven_ok "$STUBS/yarn.env.2" "$TR"'
+  t "yarn $v: both version calls had the add's settings apart from the Yarn 1 one" eval 'sameyenv1 "$STUBS/yarn.env.1" "$STUBS/yarn.env.res" && sameyenv1 "$STUBS/yarn.env.2" "$STUBS/yarn.env.res"'
   t "yarn $v: the version calls ran in the copy and in the real folder" eval '[ "$(cat "$STUBS/yarn.vercwd.1")" = "$(cat "$STUBS/yarn.rescwd")" ] && filel "$STUBS/yarn.vercwd.2" "$P"'
   t "yarn $v: install pinned" filel "$STUBS/yarn.argv.4" "$(nl add left-pad@1.3.0)"
   t "yarn $v: install env without the seven" eval '! grep -q "^YARN_" "$STUBS/yarn.env.4"'
   t "yarn $v: cross-over — no Yarn 1 switch in any call" eval 'noargv yarn --modules-folder && noargv yarn --ignore-scripts && noargv yarn --non-interactive'
   t "yarn $v: lockfile handed over" cmp -s "$STUBS/L.1" "$Y4L"
+  t "A7/A8 yarn $v: git off and no Corepack prompt in the version calls and the add" eval 'gitoff_ok "$STUBS/yarn.env.1" && gitoff_ok "$STUBS/yarn.env.2" && gitoff_ok "$STUBS/yarn.env.res"'
+  t "A7/A8 yarn $v: none of it in the install's environment" gitoff_none "$STUBS/yarn.env.4"
 done
 clr; ystub '1.22.22\n' 0 0 "$YW1"; osv "$SP_LP"; run_add yarn left-pad
 t "cross-over 1.x: no call carries --mode" noargv yarn --mode=update-lockfile
@@ -557,7 +590,7 @@ run_add yarn left-pad
 check "above the top: exit 0" 0 "$ADD_RC"
 TR="$(tmpr yarn)"
 t "above the top: version call and add in the copy's current folder" eval '[ "$(cat "$STUBS/yarn.vercwd.1")" = "$(cat "$STUBS/yarn.rescwd")" ] && grep -q -E "/yarn/up/(u/)*proj/sub\$" "$STUBS/yarn.rescwd"'
-t "above the top: the settings folders directly under \$TMP/yarn" seven_ok "$STUBS/yarn.env.res" "$TR"
+t "above the top: the settings folders directly under \$TMP/yarn" berry_ok "$STUBS/yarn.env.res" "$TR"
 t "above the top: no resolver folder under \$TMP/yarn/up" eval '! grep "^YARN_" "$STUBS/yarn.env.res" | grep -q "/yarn/up/"'
 t "above the top: where line" outl "resolved by yarn in a throwaway copy of this project (~/wk/app) — your project was not touched"
 cd "$WK/app/sub" || exit 1
@@ -600,6 +633,17 @@ t "bun .env: reason" why "bun would read BUN_CONFIG_REGISTRY from .env when it r
 t "bun .env: hint" hint "set BUN_CONFIG_REGISTRY in your shell instead of in .env, then repeat"
 t "bun .env: stub not called" notrun bun
 t "bun .env: the value is not printed" eval '! printf "%s\n%s\n" "$ADD_OUT" "$ADD_ERR" | grep -q "s3cr3t\|r\.example"'
+# (final wave A9) the cache folder from a .env: the check's writes would go there
+for e in 'BUN_INSTALL_CACHE_DIR=/srv/cache' 'BUN_INSTALL=/srv/bun' 'export BUN_INSTALL_CACHE_DIR = "/srv/cache"'; do
+  printf '%s\n' "$e" > "$BM/.env"
+  clr; bstub 0 "$(cpto "$SB/bun-lpms.bun.lock" bun.lock)"; osv "$SP_LP"
+  run_add bun ms
+  check "A9 bun .env cache folder ($e): exit 3" 3 "$ADD_RC"
+  n="${e#export }"; n="${n%%[ =]*}"
+  t "A9 bun .env cache folder ($e): reason" why ".env sets $n, which moves what bun reads or writes where the check does not look; not covered"
+  t "A9 bun .env cache folder ($e): stub not called" notrun bun
+  t "A9 bun .env cache folder ($e): the value is not printed" eval '! printf "%s\n%s\n" "$ADD_OUT" "$ADD_ERR" | grep -q "/srv/"'
+done
 rm -f "$BM/.env"
 printf '[install.lockfile]\nsave = false\n' > "$BM/bunfig.toml"
 clr; run_add bun ms
@@ -688,7 +732,8 @@ envstop "BUN_CONFIG_SKIP_SAVE_LOCKFILE" bun "BUN_CONFIG_SKIP_SAVE_LOCKFILE=1" BU
 clr; ystub '4.19.0\n' 0 0 "$YW4"; osv "$SP_LP"
 YARN_ENABLE_SCRIPTS=true YARN_CACHE_FOLDER=/elsewhere YARN_ENABLE_TELEMETRY=0 YARN_DISABLE_SELF_UPDATE_CHECK=false YARN_NPM_REGISTRY_SERVER=https://r.example/ run_add yarn left-pad
 check "env: the six and display settings do not stop: exit 0" 0 "$ADD_RC"
-t "env: the user's YARN_ENABLE_SCRIPTS=true is overridden in the check" seven_ok "$STUBS/yarn.env.res" "$(tmpr yarn)"
+t "env: the user's YARN_ENABLE_SCRIPTS=true is overridden in the check" berry_ok "$STUBS/yarn.env.res" "$(tmpr yarn)"
+t "env: the user's Yarn 1 setting is removed from the newer line's add" eval '! grep -q "^YARN_DISABLE_SELF_UPDATE_CHECK=" "$STUBS/yarn.env.res"'
 t "env: the user's YARN_ENABLE_SCRIPTS=true is overridden in the version call" grep -q -x YARN_ENABLE_SCRIPTS=false "$STUBS/yarn.env.1"
 clr; bstub 0 "$(cpto "$BNL" bun.lock)"; osv "$SP_LP"
 BUN_INSTALL="$HOME/.bun" BUN_CONFIG_REGISTRY=https://r.example/ run_add bun left-pad
@@ -923,6 +968,67 @@ clr; bstub 0 "$(cpto "$SB/gitafter.bun.lock" bun.lock)"; osv "$SP_LP"
 run_add bun left-pad
 t "C after the run, bun: reason" why "the tree bun resolved names a package fetched from a git repository (dep); the check does not cover git packages; not covered"
 t "C after the run, bun: scanner not run" notrun osv-scanner
+# (final wave A10) a tarball URL must name the entry's own package and version,
+# on a registry this run uses
+TA() { printf 'the tree %s resolved fetches %s from a URL (%s) that this project did not name before the add; the scanner would trust the version that file claims; not covered' "$@"; }
+MA() { printf 'the tree %s resolved names %s but fetches it from an archive named for another package or version (%s); not covered' "$@"; }
+a10y() {  # label header version url expected(ok|reason)
+  printf '%s\n' "$(nl '# yarn lockfile v1' '' 'left-pad@^1.3.0:' '  version "1.3.0"' \
+    '  resolved "https://registry.yarnpkg.com/left-pad/-/left-pad-1.3.0.tgz#5b8a"' '  integrity sha512-A' '' \
+    "$2:" "  version \"$3\"" "  resolved \"$4\"" '  integrity sha512-B')" > "$SB/a10y.lock"
+  clr; ystub '1.22.22\n' 0 0 "$PKGLP; $(cpto "$SB/a10y.lock" yarn.lock)"
+  if [ -n "${6:-}" ]; then osv "$(spec a10y '1 left-pad 1.3.0' "1 $6 $3")"; else osv "$SP_LP"; fi
+  run_add yarn left-pad
+  [ "$5" != ok ] || [ "$ADD_RC" = 0 ] || printf "  diag: %s\n" "$(printf "%s\n" "$ADD_OUT" "$ADD_ERR" | grep -m 2 "NOT CHECKED\|✖")"
+  if [ "$5" = ok ]; then check "A10 yarn1 $1: exit 0" 0 "$ADD_RC"
+  else check "A10 yarn1 $1: exit 3" 3 "$ADD_RC"; t "A10 yarn1 $1: reason" why "$5"; t "A10 yarn1 $1: scanner not run" notrun osv-scanner; fi
+}
+U='https://registry.yarnpkg.com/zzz/-/zzz-4.17.21.tgz#abc'
+a10y "name mismatch" 'lodash@^4.17.0' 4.17.21 "$U" "$(MA yarn 'lodash@^4.17.0' "$U")"
+U='https://registry.yarnpkg.com/lodash/-/lodash-4.17.20.tgz'
+a10y "version mismatch" 'lodash@^4.17.0' 4.17.21 "$U" "$(MA yarn 'lodash@^4.17.0' "$U")"
+U='https://evil.example/lodash/-/lodash-4.17.21.tgz'
+a10y "foreign host" 'lodash@^4.17.0' 4.17.21 "$U" "$(TA yarn 'lodash@^4.17.0' "$U")"
+U='http://registry.yarnpkg.com/lodash/-/lodash-4.17.21.tgz'
+a10y "http scheme" 'lodash@^4.17.0' 4.17.21 "$U" "$(TA yarn 'lodash@^4.17.0' "$U")"
+a10y "uppercase public host, two specs" 'lodash@^4.17.0, lodash@~4.17.1' 4.17.21 'https://REGISTRY.npmjs.org/lodash/-/lodash-4.17.21.tgz' ok lodash
+a10y "alias entry" '"foo@npm:lodash@^4"' 4.17.21 'https://registry.yarnpkg.com/lodash/-/lodash-4.17.21.tgz' ok
+U='https://registry.yarnpkg.com/foo/-/foo-4.17.21.tgz'
+a10y "alias entry, the alias in the URL" '"foo@npm:lodash@^4"' 4.17.21 "$U" "$(MA yarn 'foo@npm:lodash@^4' "$U")"
+a10y "scoped" '"@s/x@^1"' 1.0.0 'https://registry.yarnpkg.com/@s/x/-/x-1.0.0.tgz' ok @s/x
+printf '"@s:registry" "https://r.corp.example/"\n' > "$P/.yarnrc"
+a10y "scoped registry host from the project .yarnrc" '"@s/x@^1"' 1.0.0 'https://r.corp.example/@s%2fx/-/x-1.0.0.tgz' ok @s/x
+rm -f "$P/.yarnrc"
+printf '@s:registry=https://r.corp.example/\n' > "$P/.npmrc"
+a10y "scoped registry host from the project .npmrc" '"@s/x@^1"' 1.0.0 'https://r.corp.example/@s/x/-/x-1.0.0.tgz' ok @s/x
+rm -f "$P/.npmrc"
+U='https://registry.npmjs.org/x/-/x-1.0.0.tgz'
+a10y "a URL spec on the public registry" "\"x@$U\"" 1.0.0 "$U" ok x
+# Yarn 3/4 and bun keep no tarball URL for a registry package: any URL resolution stops
+for v in 4.19.0; do
+  printf '%s\n' "$(nl '__metadata:' '  version: 8' '' '"left-pad@npm:^1.3.0":' '  version: 1.3.0' '  resolution: "left-pad@npm:1.3.0"' '' \
+    '"x@https://registry.npmjs.org/x/-/x-1.0.0.tgz":' '  version: 1.0.0' '  resolution: "x@https://registry.npmjs.org/x/-/x-1.0.0.tgz"')" > "$SB/a10b.lock"
+  clr; ystub "$v\n" 0 0 "$PKGLP; $(cpto "$SB/a10b.lock" yarn.lock)"; osv "$SP_LP"
+  run_add yarn left-pad
+  t "A10 Yarn $v: a registry-form URL resolution: reason" why "$(TA yarn x@https://registry.npmjs.org/x/-/x-1.0.0.tgz https://registry.npmjs.org/x/-/x-1.0.0.tgz)"
+done
+nl '{' '  "lockfileVersion": 1,' '  "packages": {' '    "left-pad": ["left-pad@1.3.0", "", {}, "sha512-A"],' \
+  '    "x": ["x@https://registry.npmjs.org/x/-/x-1.0.0.tgz", {}],' '  }' '}' > "$SB/a10.bun.lock"
+clr; bstub 0 "$(cpto "$SB/a10.bun.lock" bun.lock)"; osv "$SP_LP"
+run_add bun left-pad
+t "A10 bun: a registry-form URL resolution: reason" why "$(TA bun x https://registry.npmjs.org/x/-/x-1.0.0.tgz)"
+# (final wave A11) Yarn 1 skips an optional git dependency it could not fetch
+# and exits 0: the run's git stub keeps the trace. The stub body calls git only
+# when the git it finds is the run's stub.
+clr; ystub '1.22.22\n' 0 0 "$YW1; case \"\$(command -v git)\" in */hiveguard-add.*/gitbin/git) git clone -q https://h.example/x.git x >/dev/null 2>&1 ;; esac"; osv "$SP_LP"
+run_add yarn left-pad
+check "A11 yarn1: a skipped git fetch: exit 3" 3 "$ADD_RC"
+t "A11 yarn1: reason" why "yarn needed a git repository to resolve the tree (git clone -q https://h.example/x.git x); packages fetched from git are not covered"
+t "A11 yarn1: no install" calls yarn 3
+clr; ystub '4.19.0\n' 0 0 "$YW4; case \"\$(command -v git)\" in */hiveguard-add.*/gitbin/git) git --version >/dev/null ;; esac"; osv "$SP_LP"
+run_add yarn left-pad
+check "A11 Yarn 4: a git --version probe only: exit 0" 0 "$ADD_RC"
+t "A11 Yarn 4: the install's PATH has no stub folder" eval '! grep -q gitbin "$STUBS/yarn.env.4"'
 # R1: git hosts over https, gist, patch over git, any case
 for s in 'https://github.com/u/r' 'https://github.com/u/r#main' 'https://github.com/u/r/tarball/main' 'https://gitlab.com/u/r' \
          'https://www.github.com/u/r' 'https://me@bitbucket.org/u/r' 'http://GitHub.com/u/r' 'gist:abc' 'GIT+https://h.example/r' \
@@ -1016,7 +1122,22 @@ printf 'preload = ["./setup.ts"]\n' > "$P/bunfig.toml"
 brun; filestop "project bunfig.toml preload" bun "bunfig.toml names code bun loads before it runs (preload); the check does not run it; not covered"
 printf '# preload = ["x"]\n[install]\nregistry = "https://r.example/"\n' > "$P/bunfig.toml"
 brun; fileok "project bunfig.toml: a comment and a registry"
+t "A7/A8 bun: git off and no Corepack prompt in the check call" gitoff_ok "$STUBS/bun.env.res"
+t "A7/A8 bun: none of it in the install's environment" gitoff_none "$STUBS/bun.env"
+# (final wave A9) the cache folder named in a bunfig: the check's writes would go there
+for c in '[install]|cache = "/srv/cache"' '[install.cache]|dir = "/srv/cache"' '[ "install" . cache ]|dir = "/srv/cache"' \
+         '[install]|cache.dir = "/srv/cache"' '[install]|"cache" = { dir = "/srv/cache" }' '|install.cache = "/srv/cache"'; do
+  printf '%s\n%s\n' "${c%%|*}" "${c#*|}" > "$P/bunfig.toml"
+  brun; filestop "A9 project bunfig.toml cache ($c)" bun "bunfig.toml sets the bun cache folder (install.cache), which moves what bun reads or writes where the check does not look; not covered"
+done
+printf '[install.cache]\ndir = "/srv/cache"\n' > "$HOME/.bunfig.toml"
+brun; filestop "A9 ~/.bunfig.toml cache dir" bun "~/.bunfig.toml sets the bun cache folder (install.cache), which moves what bun reads or writes where the check does not look; not covered"
+rm -f "$HOME/.bunfig.toml"
+printf '[install.cache]\ndisableManifest = true\n# dir = "/x"\n[install]\nregistry = "https://r.example/"\n' > "$P/bunfig.toml"
+brun; fileok "A9 project bunfig.toml: other cache keys and a comment"
 rm -f "$P/bunfig.toml"
+clr; bstub 1 "printf 'error: git clone failed\nfatal: transport '\\''https'\\'' not allowed\n' >&2"; osv "$SP_LP"; run_add bun left-pad
+t "A7 bun git refused: reason" why "bun needed a git repository to resolve the tree (fatal: transport 'https' not allowed); packages fetched from git are not covered"
 
 # --- 16. npm/pnpm follow-ups (G1–G3) -----------------------------------------------------------------------------------
 PNPL="$HG_FIX/pnpm-leftpad.pnpm-lock.yaml"

@@ -26,11 +26,71 @@ _HGR_NODE_RANGE_RE='^[A-Za-z0-9 .*^~<>=|_+-]+$'
 _HGR_NODE_VTOK_RE='^(<=|>=|<|>|=|~>|~|\^)?v?(x|X|\*|[0-9]+)(\.(x|X|\*|[0-9]+))?(\.(x|X|\*|[0-9]+))?(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'
 _HGR_NODE_OPTOK_RE='^(<=|>=|<|>|=|~>|~|\^|\|\||-)$'
 _HGR_NODE_VER_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'
+_HGR_NODE_GITNO_RE="transport '[^']*' not allowed"
 _HGR_NODE_WS_NOTE="note: pnpm resolves a workspace only by installing it — the packages were downloaded into a temporary folder and deleted; no script was run"
 
 # The one place a folder is changed: inside run_bounded's background job,
-# never in hiveguard's shell.
-_hgr_node_in() { cd "$1" || return 97; shift; exec "$@"; }
+# never in hiveguard's shell. Every check call (never the install) runs with
+# git switched off (final wave A7): no transport is allowed, git never asks
+# for a password, and neither the system nor the user's git configuration nor
+# a configuration passed in the environment is read, so a manager that needs a
+# git repository fails instead of fetching it. Corepack never asks to
+# download a release (A8), and no call reads the terminal.
+# (A11, final wave) A manager may skip an optional dependency it could not
+# fetch from git and still exit 0, leaving no trace in the lockfile: the run's
+# own git stub (_hgr_node_gitstub) comes first on PATH and is npm's git, so
+# every git call leaves a line in the run's temp folder (_hgr_node_git_used).
+# The child's PATH only; hiveguard's own PATH is never changed.
+_HGR_NODE_GITOFF=(-u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT -u NPM_CONFIG_GIT GIT_ALLOW_PROTOCOL=hiveguard-none
+  GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null COREPACK_ENABLE_DOWNLOAD_PROMPT=0)
+_HGR_NODE_GITDIR=""
+_hgr_node_in() { cd "$1" || return 97; shift; exec env "${_HGR_NODE_GITOFF[@]}" ${_HGR_NODE_GITDIR:+"PATH=$_HGR_NODE_GITDIR:$PATH" "npm_config_git=$_HGR_NODE_GITDIR/git"} "$@" < /dev/null; }
+
+# The git stub of one run: <dir>/gitbin/git (folder and file mode 700). It
+# answers --version like git and refuses everything else (128), after adding
+# the call's words (at most 200 bytes, one line) to <dir>/hgr.git.
+_hgr_node_gitstub() {  # dir (under $TMP)
+  local g="$1/gitbin" m="$1/hgr.git"
+  _HGR_NODE_GITDIR=""
+  if ! { mkdir -p "$g" && chmod 700 "$g" && : > "$m" && {
+         printf '#!/bin/sh\n'
+         printf 'hg_git() {\n'
+         printf '  case "$1" in --version|version) echo "git version 2.43.0"; return 0 ;; esac\n'
+         printf '  { printf %%s "$*" | tr "\\n\\r" "  " | cut -c1-200; } >> %s\n' "$(printf '%q' "$m")"
+         printf '  return 128\n'
+         printf '}\n'
+         printf 'hg_git "$@"\n'
+       } > "$g/git" && chmod 700 "$g/git"; }; then
+    UNCHECKED_REASON="internal: the working folder for ${MGR:-the manager} could not be made"; return 1
+  fi
+  _HGR_NODE_GITDIR="$g"
+  return 0
+}
+# After every check call, exit 0 or not: a git call that fetches (the stub's
+# record), or git's own refusal in the output, means the tree needed a git
+# repository. Probes (--version, config, rev-parse) do not count. bun may
+# fetch git with its own code, without git: the after-scan of bun.lock is its
+# guard.
+_HGR_NODE_GITCMD_AWK='!found { n = split($0, w, " "); for (i = 1; i <= n; i++) { if (w[i] == "-c" || w[i] == "-C") { i++; continue } if (substr(w[i], 1, 1) == "-") continue; if (w[i] ~ /^(clone|fetch|fetch-pack|ls-remote|archive|init|checkout|remote|rev-list|pull|submodule)$/) { print; found = 1 } break } }'
+_hgr_node_git_used() {  # manager dir [output files…]
+  local mgr="$1" d="$2" l="" f
+  shift 2
+  if [ ! -f "$d/hgr.git" ] || ! l="$(env LC_ALL=C awk "$_HGR_NODE_GITCMD_AWK" "$d/hgr.git" 2>/dev/null)"; then
+    UNCHECKED_REASON="internal: the git record of the check could not be read"; return 1
+  fi
+  if [ -n "$l" ]; then
+    l="git $(printf '%s' "$l" | env LC_ALL=C sed -E 's#(://)[^/@ ]*@#\1#g')"
+  else
+    for f in "$@"; do
+      [ -z "$l" ] && [ -f "$f" ] && env LC_ALL=C grep -E -q -e "$_HGR_NODE_GITNO_RE" "$f" 2>/dev/null \
+        && l="$(hg_first_line "$f" "$_HGR_NODE_GITNO_RE")"
+    done
+  fi
+  [ -n "$l" ] || return 0
+  _hgr_node_git_shown "$l"
+  UNCHECKED_REASON="$mgr needed a git repository to resolve the tree ($_HGR_NODE_T); packages fetched from git are not covered"
+  return 1
+}
 
 # The flag table of D§5.1 as data. Sets, as blank-padded word lists:
 #   _HGR_NODE_B  flags without a value
@@ -554,6 +614,9 @@ _hgr_node_pin() {  # manager lockfile
             notes+=("checked $nm@${rg:-latest} = $_HGR_NODE_RV; installing exactly that")
           fi
           a="$nm@$_HGR_NODE_RV"
+        else
+          # (A5) A range is kept as typed: the install resolves it again.
+          notes+=("$nm@$rg is installed as typed: the manager resolves it again at install; a release published in between was not checked")
         fi
       fi
       k=$((k + 1))
@@ -722,6 +785,23 @@ _hgr_node_bun_preload() {  # file → 0 names preload, 1 not, 2 unreadable
   esac
   return 2
 }
+# (final wave A9) A bunfig that names the cache folder: install.cache as a
+# string or an inline table, install.cache.dir, in any table or dotted-key
+# spelling (quotes and spaces dropped). Prints "cache" when named; other keys of
+# [install.cache] (disable, disableManifest) pass. Text-based; it prefers the
+# stop when a line cannot be told apart.
+_HGR_NODE_BUNCACHE_AWK='
+{ l = $0; sub(/^[ \t]+/, "", l) }
+l == "" || l ~ /^#/ { next }
+l ~ /^\[/ { h = l; sub(/^\[\[?/, "", h); sub(/\]\]?[^]]*$/, "", h); gsub(/[ \t"\047]/, "", h); next }
+index(l, "=") > 0 {
+  k = substr(l, 1, index(l, "=") - 1); v = substr(l, index(l, "=") + 1)
+  gsub(/[ \t"\047]/, "", k)
+  p = (h == "" ? k : h "." k)
+  if (p == "install.cache" || p == "install.cache.dir") found = 1
+  if (p == "install" && v ~ /cache/) found = 1
+}
+END { if (found) print "cache" }'
 _hgr_node_bun_sets() {  # dir (under $TMP)
   local d="$1" f h="${HOME:-}" rc
   local -a files
@@ -742,6 +822,13 @@ _hgr_node_bun_sets() {  # dir (under $TMP)
       0) UNCHECKED_REASON="$_HGR_NODE_T names code bun loads before it runs (preload); the check does not run it; not covered"
          return 1 ;;
       1) ;;
+      *) UNCHECKED_REASON="internal: $_HGR_NODE_T could not be read"; return 1 ;;
+    esac
+    rc="$(env LC_ALL=C awk "$_HGR_NODE_BUNCACHE_AWK" "$f" 2>/dev/null)" || rc=unreadable
+    case "$rc" in
+      cache) UNCHECKED_REASON="$_HGR_NODE_T sets the bun cache folder (install.cache), which moves what bun reads or writes where the check does not look; not covered"
+         return 1 ;;
+      "") ;;
       *) UNCHECKED_REASON="internal: $_HGR_NODE_T could not be read"; return 1 ;;
     esac
   done
@@ -945,7 +1032,8 @@ _hgr_node_member_name() {  # → _HGR_NODE_MN, the package folder's name
 # read from package.json. Prints "G<tab>name" for the first such value,
 # "C<tab>name" for the first value taken from a catalog, "K" when the file
 # holds a catalog. jq fails on anything that is not an object: a stop too.
-_HGR_NODE_GIT_JQ='def spec: ascii_downcase | if startswith("npm:") then sub("^npm:(@[^/@]+/)?[^/@]+@"; "") else . end;'$'\n''def gitlike: spec | (test("^(git|git\\+[a-z0-9.+-]*|ssh|github|gitlab|bitbucket|gist|exec|portal):") or (startswith("patch:") and test("git|bitbucket|gist")) or test("^https?://([^/@]+@)?(www\\.)?(github\\.com|gitlab\\.com|bitbucket\\.org)([:/#?]|$)") or (sub("#.*$"; "") | test("^[a-z][a-z0-9+.-]*://.*\\.git/?$")) or test("^[a-z0-9._-]+@[a-z0-9.-]+:") or test("^[a-z0-9][a-z0-9._-]*/[a-z0-9._-]+(#.*)?$"));'$'\n''def strs(o): o | objects | . as $o | paths(type == "string") as $p | [($p[-1] | tostring), ($o | getpath($p))];'$'\n''def deps: [ ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "resolutions", "overrides") as $s | strs(.[$s]) ];'$'\n''def cats: [ strs(.catalog), strs(.catalogs), strs(.workspaces | objects | .catalog), strs(.workspaces | objects | .catalogs) ];'$'\n''(deps + cats | map(select(.[1] | gitlike)) | .[0] // empty | "G\t" + .[0]),'$'\n''(deps | map(select(.[1] | ascii_downcase | startswith("catalog:"))) | .[0] // empty | "C\t" + .[0]),'$'\n''([ .catalog, .catalogs, (.workspaces | objects | (.catalog, .catalogs)) | objects ] | if length > 0 then "K" else empty end)'
+_HGR_NODE_GIT_DEFS='def spec: ascii_downcase | if startswith("npm:") then sub("^npm:(@[^/@]+/)?[^/@]+@"; "") else . end;'$'\n''def gitlike: spec | (test("^(git|git\\+[a-z0-9.+-]*|ssh|github|gitlab|bitbucket|gist|exec|portal):") or (startswith("patch:") and test("git|bitbucket|gist")) or test("^https?://([^/@]+@)?(www\\.)?(github\\.com|gitlab\\.com|bitbucket\\.org)([:/#?]|$)") or (sub("#.*$"; "") | test("^[a-z][a-z0-9+.-]*://.*\\.git/?$")) or test("^[a-z0-9._-]+@[a-z0-9.-]+:") or test("^[a-z0-9][a-z0-9._-]*/[a-z0-9._-]+(#.*)?$"));'
+_HGR_NODE_GIT_JQ="$_HGR_NODE_GIT_DEFS"$'\n''def strs(o): o | objects | . as $o | paths(type == "string") as $p | [($p[-1] | tostring), ($o | getpath($p))];'$'\n''def deps: [ (("dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "resolutions", "overrides") as $s | strs(.[$s])), strs(.pnpm | objects | .overrides) ];'$'\n''def cats: [ strs(.catalog), strs(.catalogs), strs(.workspaces | objects | .catalog), strs(.workspaces | objects | .catalogs) ];'$'\n''(deps + cats | map(select(.[1] | gitlike)) | .[0] // empty | "G\t" + .[0]),'$'\n''(deps | map(select(.[1] | ascii_downcase | startswith("catalog:"))) | .[0] // empty | "C\t" + .[0]),'$'\n''([ .catalog, .catalogs, (.workspaces | objects | (.catalog, .catalogs)) | objects ] | if length > 0 then "K" else empty end)'
 # A lockfile line that names one (registry integrity text removed first);
 # prints the entry's head (Yarn) or key (bun.lock): 10 found, 0 none.
 _HGR_NODE_GIT_AWK='/^[^ \t#{}]/ { h = $0; sub(/:[ \t]*$/, "", h) }'$'\n''/^    "[^"]+": \[/ { h = $0; sub(/^    "/, "", h); sub(/".*$/, "", h) }'$'\n''{ l = $0; gsub(/sha(1|256|384|512)-[A-Za-z0-9+\/=]+/, "", l); l = tolower(l) }'$'\n''index(l, "git+") || index(l, "git://") || index(l, "github:") || index(l, "gitlab:") || index(l, "bitbucket:") || index(l, "gist:") || index(l, "exec:") || index(l, "portal:") || index(l, "codeload.github.com") || index(l, "github.com/") || index(l, "gitlab.com/") || index(l, "bitbucket.org/") || index(l, ".git#") || index(l, ".git\"") || index(l, "ssh://") || index(l, "#commit=") { if (/^[^ \t]/) { x = $0; sub(/:[ \t]*$/, "", x) } else x = h; if (x == "") { x = $0; sub(/^[ \t]+/, "", x) } gsub(/"/, "", x); print x; f = 1; exit }'$'\n''END { exit f ? 10 : 0 }'
@@ -958,6 +1046,7 @@ _hgr_node_git_shown() {  # text → _HGR_NODE_T, one line, at most 80 characters
 _hgr_node_git_says() {  # manager
   case "$1" in
     yarn) _HGR_NODE_GW="yarn would run that repository's own build steps during the check; not covered" ;;
+    npm|pnpm) _HGR_NODE_GW="$1 would fetch that repository during the check; not covered" ;;
     *) _HGR_NODE_GW="$1 would fetch and unpack that repository during the check; not covered" ;;
   esac
   return 0
@@ -984,11 +1073,40 @@ _hgr_node_git_before() {  # manager dir (under $TMP)
           UNCHECKED_REASON="$rel names a package fetched from a git repository ($_HGR_NODE_T); $_HGR_NODE_GW"
           return 1 ;;
         C$'\t'*) [ -n "$cat" ] || { _hgr_node_git_shown "${line#C?}"; cat="$rel takes a package from a catalog ($_HGR_NODE_T)"; } ;;
-        K) cats=1 ;;
+        # pnpm reads its catalogs from pnpm-workspace.yaml only, never from package.json.
+        K) [ "$mgr" = pnpm ] || cats=1 ;;
         *) UNCHECKED_REASON="internal: $rel could not be read"; return 1 ;;
       esac
     done < "$d/hgr.gitjq"
   done < "$d/hgr.mans"
+  # (A1, final wave) pnpm reads catalogs and overrides from
+  # pnpm-workspace.yaml: their values are scanned like package.json's; a form
+  # the check does not read exactly there stops, and a catalog: value stops
+  # unless a catalog was read from it.
+  if [ "$mgr" = pnpm ]; then
+    find "$_HGR_NODE_CR" -name node_modules -prune -o -name pnpm-workspace.yaml -type f -print > "$d/hgr.pws" 2> "$d/hgr.pwserr"
+    rc=$?
+    if [ "$rc" -ne 0 ] || [ -s "$d/hgr.pwserr" ]; then
+      UNCHECKED_REASON="internal: the copy could not be read before $mgr ran"; return 1
+    fi
+    while IFS= read -r f; do
+      _hgr_node_rel "$d" "$f"; rel="$_HGR_NODE_T"
+      env LC_ALL=C awk "$_HGR_NODE_PWS_AWK" "$f" > "$d/hgr.pwsv" 2>/dev/null; rc=$?
+      case "$rc" in
+        0) ;;
+        3) UNCHECKED_REASON="$rel could not be read by the check (overrides or a catalog it cannot read); not covered"; return 1 ;;
+        *) UNCHECKED_REASON="internal: $rel could not be read"; return 1 ;;
+      esac
+      w="$(jq -R -r "$_HGR_NODE_GIT_DEFS"' split("\t") | select(length == 3 and (.[2] | gitlike)) | .[1]' "$d/hgr.pwsv" 2>/dev/null)" || {
+        UNCHECKED_REASON="internal: $rel could not be read"; return 1; }
+      env LC_ALL=C grep -q '^c' "$d/hgr.pwsv" 2>/dev/null && cats=1
+      if [ -n "$w" ]; then
+        _hgr_node_git_shown "${w%%$'\n'*}"
+        UNCHECKED_REASON="$rel names a package fetched from a git repository ($_HGR_NODE_T); $_HGR_NODE_GW"
+        return 1
+      fi
+    done < "$d/hgr.pws"
+  fi
   if [ -n "$cat" ] && [ "$cats" = 0 ]; then
     UNCHECKED_REASON="$cat that the check cannot read; not covered"; return 1
   fi
@@ -997,6 +1115,21 @@ _hgr_node_git_before() {  # manager dir (under $TMP)
   done
   while IFS= read -r line; do
     rel="${line:65}"
+    case "${rel##*/}" in
+      package-lock.json|npm-shrinkwrap.json|pnpm-lock.yaml)
+        # The line test would take a funding link to github.com for a git
+        # package: these two formats are read entry by entry.
+        if ! _hgr_node_src_lines "$mgr" "$d/pre/$rel" "$d/hgr.presrc"; then
+          UNCHECKED_REASON="internal: $rel could not be read"; return 1
+        fi
+        w="$(env LC_ALL=C awk -F '\t' '$1 == "G" { print $2; exit }' "$d/hgr.presrc")" || w=""
+        if [ -n "$w" ]; then
+          _hgr_node_git_shown "$w"
+          UNCHECKED_REASON="$rel names a package fetched from a git repository ($_HGR_NODE_T); $_HGR_NODE_GW"
+          return 1
+        fi
+        continue ;;
+    esac
     w="$(env LC_ALL=C awk "$_HGR_NODE_GIT_AWK" "$d/pre/$rel" 2>/dev/null)"; rc=$?
     case "$rc" in
       0) ;;
@@ -1020,6 +1153,120 @@ _hgr_node_git_after() {  # manager lockfile
     *) UNCHECKED_REASON="internal: $PROJ_LOCK_NAME could not be read" ;;
   esac
   return 1
+}
+
+# (A1, final wave) Where each package of a lockfile comes from, entry by
+# entry. One line per package that is not a plain registry package:
+#   G<tab>name   a git repository (the scanner cannot look it up by version)
+#   K<tab>name   not a registry package (a local file, a key not name@version)
+#   I<tab>name   no integrity checksum
+#   R<tab>name   an entry the check cannot read
+#   T<tab>name<tab>url   a tarball fetched from a URL that is not in the
+#                registry's own form (<name>/-/<name>-<version>.tgz): the
+#                scanner would trust the version the file claims.
+# npm and pnpm get all five; yarn and bun only T (their git test is above).
+# Left out as the project's own code: npm links (and workspace folders) and
+# pnpm's file:/link: folder entries (resolution type: directory).
+_HGR_NODE_SRCLIB_AWK='function unq(s,  c) { c = substr(s, 1, 1); if ((c == "\"" || c == "\047") && length(s) >= 2 && substr(s, length(s), 1) == c) s = substr(s, 2, length(s) - 2); return s }'$'\n''function githost(u) { u = tolower(u); return (u ~ /^[a-z][a-z0-9+.-]*:\/\/([^\/@]+@)?(www\.)?(github\.com|gitlab\.com|bitbucket\.org|codeload\.github\.com)([:\/#?]|$)/ || u ~ /^(git|git\+[a-z0-9.+-]*|ssh|github|gitlab|bitbucket|gist):/) }'$'\n''function origin(u,  i, s, a) { i = index(u, "://"); if (!i) return ""; s = tolower(substr(u, 1, i - 1)); a = substr(u, i + 3); sub(/[\/?#].*$/, "", a); while ((i = index(a, "@")) > 0) a = substr(a, i + 1); a = tolower(a); if (s == "https") sub(/:443$/, "", a); else if (s == "http") sub(/:80$/, "", a); return s "://" a }'$'\n''function regchk(u, n, v,  p, b, m) { sub(/[#?].*$/, "", u); if (n == "" || v == "" || tolower(u) !~ /^https?:\/\/[^\/]+\//) return 1; if (!match(u, /\/-\/[^\/]+$/)) return 1; p = substr(u, 1, RSTART - 1); b = substr(u, RSTART + 3); if (b !~ /\.tgz$/) return 1; gsub(/%2[fF]/, "/", p); m = n; sub(/^@[^\/]*\//, "", m); if (length(p) <= length(n) || substr(p, length(p) - length(n)) != "/" n || b != m "-" v ".tgz") return 2; if (index(" " ok " ", " " origin(u) " ") == 0) return 3; return 0 }'
+_HGR_NODE_NPMSRC_JQ='def gitsrc: ascii_downcase | test("^(git|git\\+[a-z0-9.+-]*|ssh|github|gitlab|bitbucket|gist):") or test("^[a-z][a-z0-9+.-]*://([^/@]+@)?(www\\.)?(github\\.com|gitlab\\.com|bitbucket\\.org|codeload\\.github\\.com)([:/#?]|$)");'$'\n''def origin: [ capture("^(?<s>[A-Za-z][A-Za-z0-9+.-]*)://(?<a>[^/?#]*)") ] | first as $c | if $c == null then "" else ($c.s | ascii_downcase) as $s | ($c.a | sub("^.*@"; "") | ascii_downcase | if $s == "https" then sub(":443$"; "") elif $s == "http" then sub(":80$"; "") else . end) as $a | "\($s)://\($a)" end;'$'\n''def regchk($n; $v): sub("[#?].*$"; "") as $u | if $n == "" or $v == "" or ($u | ascii_downcase | test("^https?://[^/]+/") | not) then 1 else ([ $u | capture("^(?<p>.*)/-/(?<b>[^/]+)$") ] | first) as $c | if $c == null or ($c.b | endswith(".tgz") | not) then 1 elif ((($c.p | gsub("%2[fF]"; "/")) | endswith("/" + $n)) and $c.b == (($n | sub("^@[^/]*/"; "")) + "-" + $v + ".tgz")) | not then 2 elif ((" " + $ok + " ") | contains(" " + ($u | origin) + " ")) | not then 3 else 0 end end;'$'\n''def v1: to_entries[] | select(.value | type == "object") | ({ n: .key, v: .value }, (.value.dependencies | objects | v1));'$'\n''( if type != "object" then error("not a lockfile")'$'\n''  elif (.packages | type) == "object" then (.packages | to_entries[] | select(.key | contains("node_modules/")) | select(.value | type == "object") | { n: (.value.name // (.key | split("node_modules/") | last)), v: .value })'$'\n''  elif (.dependencies | type) == "object" then (.dependencies | v1)'$'\n''  elif .packages == null and .dependencies == null then empty'$'\n''  else error("not a lockfile") end )'$'\n''| select((.v.link // false) != true and (.v.inBundle // false) != true and (.v.bundled // false) != true)'$'\n''| .n as $n | ((.v.resolved // "") | tostring) as $r | ((.v.version // "") | tostring) as $ver'$'\n''| (if ($ver | startswith("npm:")) then (($ver[4:] | [ capture("^(?<n>@?[^@]+)@(?<v>.+)$") ] | first) // { n: $n, v: $ver }) else { n: $n, v: $ver } end) as $rv'$'\n''| if ($r | gitsrc) or ($ver | gitsrc) then "G\t\($n)"'$'\n''  elif ($r | ascii_downcase | startswith("file:")) or ($ver | ascii_downcase | startswith("file:")) then "K\t\($n)"'$'\n''  elif ($r | ascii_downcase | test("^https?://")) and (($r | regchk($rv.n; $rv.v)) != 0) then (if ($r | regchk($rv.n; $rv.v)) == 2 then "M" else "T" end) + "\t\($n)\t\($r)"'$'\n''  elif $r != "" and ($r | ascii_downcase | test("^https?://") | not) then "K\t\($n)"'$'\n''  elif ((.v.integrity // "") | tostring) == "" then "I\t\($n)"'$'\n''  else empty end'
+_HGR_NODE_PNPMSRC_AWK='function fin(  k, at, n, v, vv, lr, u, i, t, rn, rv, c) {'$'\n''  if (key == "") return'$'\n''  k = key; if (substr(k, 1, 1) == "/") k = substr(k, 2)'$'\n''  at = index(substr(k, 2), "@")'$'\n''  if (at) { n = substr(k, 1, at); v = substr(k, at + 2) }'$'\n''  else { t = 0; for (i = length(k); i > 1; i--) if (substr(k, i, 1) == "/") { t = i; break } if (t) { n = substr(k, 1, t - 1); v = substr(k, t + 1) } else { n = k; v = "" } }'$'\n''  if (bad || nres != 1 || res !~ /^\{.*\}[ \t]*$/) { print "R\t" k; key = ""; return }'$'\n''  lr = tolower(res); u = ""'$'\n''  if (lr ~ /(commit|repo):/ || lr ~ /type: *git/) { print "G\t" k; key = ""; return }'$'\n''  if (lr ~ /^\{ *directory: *[^,}]*, *type: *directory *\}/ && v ~ /^(file|link):/) { key = ""; return }'$'\n''  if (match(res, /tarball: *[^,} ]+/)) { u = substr(res, RSTART, RLENGTH); sub(/^tarball: */, "", u); u = unq(u) }'$'\n''  if (u == "" && tolower(v) ~ /^https?:\/\//) u = v'$'\n''  vv = v; sub(/[(_].*$/, "", vv)'$'\n''  if (u != "") {'$'\n''    if (githost(u)) print "G\t" k'$'\n''    else if (tolower(u) !~ /^https?:\/\//) print "K\t" k'$'\n''    else if (tolower(v) ~ /^https?:/) print "T\t" n "\t" u'$'\n''    else {'$'\n''      rn = n; rv = vv; if (rv ~ /^npm:/) { rv = substr(rv, 5); i = index(substr(rv, 2), "@"); if (i) { rn = substr(rv, 1, i); rv = substr(rv, i + 2) } }'$'\n''      c = regchk(u, rn, rv)'$'\n''      if (c == 2) print "M\t" n "\t" u; else if (c) print "T\t" n "\t" u; else if (lr !~ /integrity:/) print "I\t" k'$'\n''    }'$'\n''    key = ""; return'$'\n''  }'$'\n''  if (vv !~ /^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]*)?$/) print "K\t" k'$'\n''  else if (lr !~ /integrity:/) print "I\t" k'$'\n''  key = ""'$'\n''}'$'\n''/^[^ \t#]/ { fin(); p = ($0 ~ /^packages:[ \t]*$/); next }'$'\n''p && /^  [^ #]/ { fin(); k = $0; sub(/^  /, "", k); bad = (k !~ /:[ \t]*$/); sub(/:[ \t]*$/, "", k); key = unq(k); res = ""; nres = 0; next }'$'\n''p && key != "" && /^    resolution:/ { res = $0; sub(/^    resolution:[ \t]*/, "", res); nres++; next }'$'\n''END { fin() }'
+_HGR_NODE_URLDEP_AWK='function fin1(  s, rn, a, i, c) { if (h != "" && tolower(url) ~ /^https?:\/\// && !githost(url)) { s = h; i = index(s, ", "); if (i) s = substr(s, 1, i - 1); i = index(substr(s, 2), "@"); rn = i ? substr(s, 1, i) : s; a = i ? substr(s, i + 2) : ""; if (a ~ /^npm:/) { a = substr(a, 5); i = index(substr(a, 2), "@"); rn = i ? substr(a, 1, i) : a } c = regchk(url, rn, ver); if (c == 2) print "M\t" h "\t" url; else if (c) print "T\t" h "\t" url } h = "" }'$'\n''m == "yarn1" && /^[^ \t#]/ { fin1(); h = $0; sub(/:[ \t]*$/, "", h); gsub(/"/, "", h); ver = ""; url = ""; next }'$'\n''m == "yarn1" && /^  version / { x = $0; sub(/^  version /, "", x); ver = unq(x); next }'$'\n''m == "yarn1" && /^  resolved / { x = $0; sub(/^  resolved /, "", x); url = unq(x); next }'$'\n''m == "berry" && /^[^ \t#]/ { h = $0; sub(/:[ \t]*$/, "", h); h = unq(h); next }'$'\n''m == "berry" && /^  resolution: / { x = $0; sub(/^  resolution: */, "", x); x = unq(x); i = index(substr(x, 2), "@"); if (i) { v = substr(x, i + 2); if (tolower(v) ~ /^https?:\/\//) print "T\t" h "\t" v } next }'$'\n''m == "bun" && /^  "packages": \{/ { p = 1; next }'$'\n''m == "bun" && p && /^  \}/ { p = 0; next }'$'\n''m == "bun" && p && /^    "[^"]+": \["/ { x = $0; sub(/^    "/, "", x); k = x; sub(/".*$/, "", k); sub(/^[^"]*": \["/, "", x); sub(/".*$/, "", x); i = index(substr(x, 2), "@"); if (i) { v = substr(x, i + 2); if (tolower(v) ~ /^https?:\/\//) print "T\t" k "\t" v } next }'$'\n''END { if (m == "yarn1") fin1() }'
+# pnpm-workspace.yaml: "o|c<tab>key<tab>value" for every value under the top-level
+# overrides, catalog and catalogs; 3 = a form the check does not read there
+# (an inline value, a list, a tab, a byte-order mark).
+_HGR_NODE_PWS_AWK='function unq(s,  c) { c = substr(s, 1, 1); if ((c == "\"" || c == "\047") && length(s) >= 2 && substr(s, length(s), 1) == c) s = substr(s, 2, length(s) - 2); return s }'$'\n''NR == 1 && substr($0, 1, 3) == "\357\273\277" { exit 3 }'$'\n''/^[ \t]*#/ || /^[ \t]*$/ { next }'$'\n''/^[^ \t]/ { sec = 0; l = $0; p = match(l, /:([ \t]|$)/); if (!p) next; k = unq(substr(l, 1, p - 1)); v = substr(l, p + 1); sub(/[ \t]+#.*$/, "", v); gsub(/^[ \t]+|[ \t]+$/, "", v); sec = (k == "overrides") ? 1 : (k ~ /^catalogs?$/) ? 2 : 0; if (sec && v != "") exit 3; next }'$'\n''!sec { next }'$'\n''/^ *\t/ { exit 3 }'$'\n''{ l = $0; sub(/^ +/, "", l); if (substr(l, 1, 1) == "-") exit 3; p = match(l, /:([ \t]|$)/); if (!p) exit 3; k = unq(substr(l, 1, p - 1)); v = substr(l, p + 1); sub(/[ \t]+#.*$/, "", v); gsub(/^[ \t]+|[ \t]+$/, "", v); v = unq(v); if (v ~ /^[{\[]/ || index(v, "\t") || index(k, "\t")) exit 3; if (v != "") print (sec == 2 ? "c" : "o") "\t" k "\t" v }'
+
+_hgr_node_src_lines() {  # manager lockfile out-file → 0, or 1 not readable
+  local m
+  case "${2##*/}" in
+    package-lock.json|npm-shrinkwrap.json) jq -r --arg ok "${_HGR_NODE_REGOK:-$_HGR_NODE_REGPUB}" "$_HGR_NODE_NPMSRC_JQ" "$2" > "$3" 2>/dev/null ;;
+    pnpm-lock.yaml) env LC_ALL=C awk -v ok="${_HGR_NODE_REGOK:-$_HGR_NODE_REGPUB}" "$_HGR_NODE_SRCLIB_AWK"$'\n'"$_HGR_NODE_PNPMSRC_AWK" "$2" > "$3" 2>/dev/null ;;
+    yarn.lock|bun.lock)
+      case "${2##*/}:${_HGR_NODE_YARN_GEN:-}" in
+        yarn.lock:1) m=yarn1 ;;
+        yarn.lock:berry) m=berry ;;
+        bun.lock:*) m=bun ;;
+        *) return 1 ;;
+      esac
+      env LC_ALL=C awk -v m="$m" -v ok="${_HGR_NODE_REGOK:-$_HGR_NODE_REGPUB}" "$_HGR_NODE_SRCLIB_AWK"$'\n'"$_HGR_NODE_URLDEP_AWK" "$2" > "$3" 2>/dev/null ;;
+    *) return 1 ;;
+  esac
+}
+# (A10, final wave) The registries a tarball URL may come from, as
+# "scheme://host[:port]" words: the two public ones; every registry= and
+# @scope:registry= of the copied .npmrc / .yarnrc files, ~/.npmrc, ~/.yarnrc,
+# pnpm's user rc files and npm_config_registry; every host a lockfile of the
+# project named before the add. A registry set anywhere else (npm's global
+# npmrc, a --registry word) is not read: its tarballs stop (over-stop).
+_HGR_NODE_REGPUB="https://registry.npmjs.org https://registry.yarnpkg.com"
+_HGR_NODE_REGOK=""
+_HGR_NODE_REGURL_RE='[Hh][Tt][Tt][Pp][Ss]?://[^"'"'"'[:space:],}#?]+'
+_hgr_node_regok() {  # dir (under $TMP)
+  local d="$1" f h="${HOME:-}" n line rel o
+  local -a files
+  _HGR_NODE_REGOK="$_HGR_NODE_REGPUB"
+  files=()
+  if _hgr_node_copy_root "$d"; then
+    while IFS= read -r f; do files+=("$f"); done < <(find "$_HGR_NODE_CR" -name node_modules -prune -o \
+      \( -name .npmrc -o -name .yarnrc \) -type f -print 2>/dev/null)
+  fi
+  [ -n "$h" ] && files+=("$h/.npmrc" "$h/.yarnrc" "${XDG_CONFIG_HOME:-$h/.config}/pnpm/rc" "$h/Library/Preferences/pnpm/rc")
+  if ! : > "$d/hgr.regurls"; then UNCHECKED_REASON="internal: the registry settings could not be read"; return 1; fi
+  for f in ${files[@]+"${files[@]}"}; do
+    [ -f "$f" ] && [ -r "$f" ] || continue
+    env LC_ALL=C grep -i -E "^[[:space:]]*[\"']?(@[^[:space:]=:\"']+:)?registry[\"']?([[:space:]]*=|[[:space:]]+)" "$f" 2>/dev/null \
+      | env LC_ALL=C grep -o -E "$_HGR_NODE_REGURL_RE" >> "$d/hgr.regurls"
+  done
+  for n in $(compgen -e | env LC_ALL=C grep -i -x 'npm_config_registry'); do
+    printf '%s\n' "${!n}" >> "$d/hgr.regurls"
+  done
+  while IFS= read -r line; do
+    rel="${line:65}"
+    [ -n "$rel" ] && [ -f "$d/pre/$rel" ] || continue
+    env LC_ALL=C grep -o -E "$_HGR_NODE_REGURL_RE" "$d/pre/$rel" >> "$d/hgr.regurls" 2>/dev/null
+  done < <(cat "$d/pre.sums" "$d/pre.conv" 2>/dev/null)
+  if ! o="$(env LC_ALL=C awk "$_HGR_NODE_SRCLIB_AWK"$'\n''{ o = origin($0); if (o ~ /^https?:\/\/[^ \t]+$/ && !(o in seen)) { seen[o] = 1; printf " %s", o } }' "$d/hgr.regurls" 2>/dev/null)"; then
+    UNCHECKED_REASON="internal: the registry settings could not be read"; return 1
+  fi
+  _HGR_NODE_REGOK="$_HGR_NODE_REGPUB$o"
+  return 0
+}
+# After the run, on the lockfile handed to the scanner. A URL tarball the
+# project's lockfiles already named before the add stays as it was.
+_hgr_node_src_after() {  # manager lockfile dir (under $TMP)
+  local mgr="$1" d="$3" t a b e nm line rel found
+  _hgr_node_regok "$d" || return 1
+  if ! _hgr_node_src_lines "$mgr" "$2" "$d/hgr.src"; then
+    UNCHECKED_REASON="internal: $PROJ_LOCK_NAME could not be read"; return 1
+  fi
+  while IFS= read -r e; do
+    t="${e%%$'\t'*}"; a="${e#*$'\t'}"; b=""
+    case "$t" in T|M) b="${a#*$'\t'}"; a="${a%%$'\t'*}" ;; esac
+    _hgr_node_git_shown "$a"
+    case "$t" in
+      G) UNCHECKED_REASON="the tree $mgr resolved names a package fetched from a git repository ($_HGR_NODE_T); the check does not cover git packages; not covered" ;;
+      K) UNCHECKED_REASON="the tree $mgr resolved names $_HGR_NODE_T, which is not a registry package; the check does not cover it; not covered" ;;
+      I) UNCHECKED_REASON="the tree $mgr resolved names $_HGR_NODE_T without an integrity checksum; the check cannot tell what would be installed; not covered" ;;
+      R) UNCHECKED_REASON="$PROJ_LOCK_NAME could not be read by the check (an entry it cannot read: $_HGR_NODE_T); not covered" ;;
+      T|M)
+        found=0
+        while IFS= read -r line; do
+          rel="${line:65}"
+          if [ -n "$rel" ] && env LC_ALL=C grep -q -F -- "$b" "$d/pre/$rel" 2>/dev/null; then found=1; break; fi
+        done < <(cat "$d/pre.sums" "$d/pre.conv" 2>/dev/null)
+        [ "$found" = 1 ] && continue
+        nm="$_HGR_NODE_T"
+        _hgr_node_git_shown "$b"
+        if [ "$t" = M ]; then
+          UNCHECKED_REASON="the tree $mgr resolved names $nm but fetches it from an archive named for another package or version ($_HGR_NODE_T); not covered"
+        else
+          UNCHECKED_REASON="the tree $mgr resolved fetches $nm from a URL ($_HGR_NODE_T) that this project did not name before the add; the scanner would trust the version that file claims; not covered"
+        fi ;;
+      *) UNCHECKED_REASON="internal: $PROJ_LOCK_NAME could not be read" ;;
+    esac
+    return 1
+  done < "$d/hgr.src"
+  return 0
 }
 
 # (A4) Yarn's Plug'n'Play files, listed before and after the add: one that
@@ -1079,6 +1326,7 @@ hg_resolve_node() {
   hg_need "$mgr" || return 1
   d="$TMP/$mgr"
   mkdir -p "$d" || { UNCHECKED_REASON="internal: the working folder for $mgr could not be made"; return 1; }
+  _hgr_node_gitstub "$d" || return 1
   case "$mgr" in
     pnpm) _hgr_node_pnpm_hooks "$d" || return 1 ;;
     yarn|bun) _hgr_node_env_stops "$mgr" "$d" || return 1 ;;
@@ -1089,9 +1337,7 @@ hg_resolve_node() {
     yarn) _hgr_node_yarn_sets "$d" || return 1 ;;
     bun) _hgr_node_bun_sets "$d" || return 1 ;;
   esac
-  case "$mgr" in
-    yarn|bun) _hgr_node_git_before "$mgr" "$d" || return 1 ;;
-  esac
+  _hgr_node_git_before "$mgr" "$d" || return 1
   if [ -z "${PROJ_COPY_CWD:-}" ] || [ ! -d "$PROJ_COPY_CWD" ]; then
     UNCHECKED_REASON="internal: no folder to resolve in"; return 1
   fi
@@ -1104,12 +1350,22 @@ hg_resolve_node() {
       UNCHECKED_REASON="internal: the working folder for $mgr could not be made"; return 1; }
     # (D) The seven settings; Corepack's auto-pin off, so that no call
     # writes packageManager into a package.json (the real folder's included).
+    # (A4, final wave) YARN_DISABLE_SELF_UPDATE_CHECK is a Yarn 1 setting:
+    # Yarn 3/4 refuse every add with it ("Unrecognized or legacy configuration
+    # settings found"), while `yarn --version` takes it on both lines. The
+    # version calls get it (the generation is not known yet); the add gets it
+    # on Yarn 1 only, and on the newer line it is removed even when it comes
+    # from the user's environment.
     _HGR_NODE_YARN_ENV=(YARN_ENABLE_SCRIPTS=false YARN_ENABLE_IMMUTABLE_INSTALLS=false
       YARN_ENABLE_GLOBAL_CACHE=false "YARN_CACHE_FOLDER=$d/cache" YARN_ENABLE_MIRROR=false
       "YARN_GLOBAL_FOLDER=$d/global" YARN_DISABLE_SELF_UPDATE_CHECK=true COREPACK_ENABLE_AUTO_PIN=0)
     _hgr_node_yarn_generation "$d" || return 1
+    _hgr_node_git_used yarn "$d" || return 1
     _hgr_node_yarn_lockgen "$d" || return 1
     if [ "$_HGR_NODE_YARN_GEN" = berry ]; then
+      _HGR_NODE_YARN_ENV=(-u YARN_DISABLE_SELF_UPDATE_CHECK YARN_ENABLE_SCRIPTS=false YARN_ENABLE_IMMUTABLE_INSTALLS=false
+        YARN_ENABLE_GLOBAL_CACHE=false "YARN_CACHE_FOLDER=$d/cache" YARN_ENABLE_MIRROR=false
+        "YARN_GLOBAL_FOLDER=$d/global" COREPACK_ENABLE_AUTO_PIN=0)
       _hgr_node_yarn_envfile || return 1
       eres=('Usage Error|Internal Error|Unknown Syntax Error' 'YN([1-9][0-9]{3}|0[1-9][0-9]{2}|00[1-9][0-9]|000[1-9])')
     else
@@ -1128,10 +1384,13 @@ hg_resolve_node() {
         npm install ${_HGR_NODE_RES[@]+"${_HGR_NODE_RES[@]}"} \
         --package-lock-only --ignore-scripts --no-audit --no-fund || rc=$? ;;
     pnpm)
-      mkdir -p "$d/store" "$d/xdg/cache" "$d/xdg/state" || {
+      # (A6, final wave) pnpm keeps its store locks in $XDG_RUNTIME_DIR when
+      # that is a folder the user owns, /tmp otherwise (pnpm.io/settings/store):
+      # the run's own store gets its locks in the run's temp folder.
+      mkdir -p "$d/store" "$d/xdg/cache" "$d/xdg/state" "$d/xdg/run" && chmod 700 "$d/xdg/run" || {
         UNCHECKED_REASON="internal: the working folder for $mgr could not be made"; return 1; }
       run_bounded "$HG_TIMEOUT" "$out" "$err" _hgr_node_in "$PROJ_COPY_CWD" \
-        env "XDG_CACHE_HOME=$d/xdg/cache" "XDG_STATE_HOME=$d/xdg/state" \
+        env "XDG_CACHE_HOME=$d/xdg/cache" "XDG_STATE_HOME=$d/xdg/state" "XDG_RUNTIME_DIR=$d/xdg/run" \
         pnpm add ${_HGR_NODE_RES[@]+"${_HGR_NODE_RES[@]}"} \
         --lockfile-only --ignore-scripts --ignore-pnpmfile --store-dir "$d/store" || rc=$? ;;
     yarn)
@@ -1141,6 +1400,8 @@ hg_resolve_node() {
       run_bounded "$HG_TIMEOUT" "$out" "$err" _hgr_node_in "$PROJ_COPY_CWD" \
         bun add ${_HGR_NODE_RES[@]+"${_HGR_NODE_RES[@]}"} --lockfile-only --ignore-scripts || rc=$? ;;
   esac
+  # (A7, A11) git, on exit 0 too.
+  _hgr_node_git_used "$mgr" "$d" "$err" "$out" || return 1
   if [ "$rc" -ne 0 ]; then
     # hg_first_line falls back to the last line when nothing matches: a pass
     # takes a file only when the pattern is in it; the fallback comes last.
@@ -1184,6 +1445,7 @@ hg_resolve_node() {
     yarn|bun) _hgr_node_git_after "$mgr" "$lock" || return 1 ;;
   esac
   _hgr_node_min "$mgr" "$lock" "$PROJ_LOCK_NAME" || return 1
+  _hgr_node_src_after "$mgr" "$lock" "$d" || return 1
   _hgr_node_pin "$mgr" "$lock" || return 1
 
   TREE_LOCKS=("$lock")
@@ -1195,6 +1457,11 @@ hg_resolve_node() {
   _hgr_node_where "$mgr" "$_HGR_NODE_GLOBAL"
   if [ "${PROJ_MODE:-}" = project ] && [ -z "${PROJ_BASE:-}" ]; then
     TREE_NOLOCK="$PROJ_LOCK_NAME"
+  fi
+  # (A5) No manager installs from the checked lockfile: what the named
+  # packages depend on is resolved again by the install.
+  if [ "$_HGR_NODE_MIN" -gt "${#_HGR_NODE_NAMES[@]}" ]; then
+    TREE_NOTES+=("dependencies of the named packages resolve again at install")
   fi
   if [ "${PROJ_NOCHANGE:-}" = 1 ]; then
     _hgr_node_join "${_HGR_NODE_NAMES[@]}"
