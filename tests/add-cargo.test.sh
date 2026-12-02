@@ -32,7 +32,7 @@ export CS_SUM
 #           | nosum | pathdep | gitdep | badhdr | unkhdr | build
 # CS_CURL   ok | fail | empty | noout | sleep | other
 # CS_LIST   full | nolock | notoml | empty | fail | sleep | upper | dslash
-#           | dotslash | dotmid | twice | bothcase
+#           | dotslash | dotmid | twice | bothcase | itoanolock (itoa without a lock)
 # CS_X      ok | empty | fail | rootonly | pubpath | pubgit | badhdr | sleep
 mk_stubs() {
   stub_script cargo <<'EOF'
@@ -108,6 +108,10 @@ case "$1" in
       dotmid) printf '%s\n' "$c/Cargo.toml" "$c/./Cargo.lock" ;;
       twice) printf '%s\n' "$c/Cargo.toml" "$c/Cargo.lock" "$c/Cargo.lock" ;;
       bothcase) printf '%s\n' "$c/Cargo.toml" "$c/Cargo.lock" "$c/cargo.lock" ;;
+      itoanolock) case "$c" in
+                    itoa-*) printf '%s\n' "$c/Cargo.toml" "$c/src/lib.rs" ;;
+                    *) printf '%s\n' "$c/Cargo.toml" "$c/Cargo.lock" "$c/src/lib.rs" ;;
+                  esac ;;
       nonascii) printf '%s\n' "$c/Cargo.toml" "$c/src/lib.rs"; printf '%s/Cargo.loc\342\204\252\n' "$c" ;;
       deepascii) printf '%s\n' "$c/Cargo.toml" "$c/Cargo.lock"; printf '%s/src/caf\303\251.rs\n' "$c" ;;
     esac
@@ -190,10 +194,11 @@ check "clean: first line" "has_line \"\$ADD_OUT\" 'hiveguard add: checking time 
 check "clean: where line" "has_line \"\$ADD_OUT\" \"\$WHERE\""
 check "clean: count line with two numbers" "has_line \"\$ADD_OUT\" 'tree checked: 6 packages freshly resolved + 6 from published lockfiles (cargo)'"
 check "clean: outcome" "has_line \"\$ADD_OUT\" '✓ checked and clean — no known vulnerabilities in the tree'"
-check "clean: install line (exactly the checked version)" "has_line \"\$ADD_OUT\" '→ installing: cargo install time@0.1.45'"
+check "clean: install line (exactly the checked version)" "has_line \"\$ADD_OUT\" '→ installing: cargo install time@0.1.45 --locked'"
 check "clean: note on the pinned version" "has_line \"\$ADD_OUT\" 'checked time latest = 0.1.45; installing exactly that'"
-check "clean: install argv pins the checked version" "install
-time@0.1.45" "$(cat "$STUBS/cargo.argv.2" 2>/dev/null)"
+check "clean: install argv pins the checked version, --locked" "install
+time@0.1.45
+--locked" "$(cat "$STUBS/cargo.argv.2" 2>/dev/null)"
 check "clean: the resolution ran with incompatible rust versions allowed (env form)" "grep -q -x 'CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=allow' \"\$STUBS/cargo.env.res\""
 T="$(sed -n 's#^\(.*/hiveguard-add\.[^/]*\)/.*#\1#p' "$STUBS/cargo.argv.1" | head -n 1)"
 check "clean: resolution argv (generate-lockfile, --manifest-path in the temp folder)" "generate-lockfile
@@ -266,7 +271,8 @@ check "a word with a blank: exit 0" 0 "$ADD_RC"
 check "a word with a blank reaches the install as one word" "install
 time@0.1.45
 -F
-serde, std" "$(cat "$STUBS/cargo.argv.2" 2>/dev/null)"
+serde, std
+--locked" "$(cat "$STUBS/cargo.argv.2" 2>/dev/null)"
 
 echo "# 3. the published version comes from the fresh Cargo.lock, never from the user's text"
 reset_all
@@ -288,7 +294,8 @@ reset_all
 stub_osv 0 "$SB/spec.both"
 run_add cargo time@=0.1.45
 check "time@=X: installed as time@X" "install
-time@0.1.45" "$(cat "$STUBS/cargo.argv.2" 2>/dev/null)"
+time@0.1.45
+--locked" "$(cat "$STUBS/cargo.argv.2" 2>/dev/null)"
 reset_all
 export CS_CARGO=build
 stub_osv 0 "$SB/spec.both"
@@ -464,7 +471,8 @@ $T/cargo/2/published/Cargo.lock" "$(osv_locks)"
 check "two crates: count line" "has_line \"\$ADD_OUT\" 'tree checked: 7 packages freshly resolved + 8 from published lockfiles (cargo)'"
 check "two crates: install argv" "install
 time@0.1.45
-itoa@1.0.11" "$(cat "$STUBS/cargo.argv.3" 2>/dev/null)"
+itoa@1.0.11
+--locked" "$(cat "$STUBS/cargo.argv.3" 2>/dev/null)"
 
 echo "# 10. flags carried into the install, unread by the resolution"
 reset_all
@@ -695,7 +703,8 @@ stub_osv 0 "$SB/spec.both"
 run_add cargo --version 0.1.45 time
 check "--version before the crate: exit 0" 0 "$ADD_RC"
 check "--version before the crate: pinned" "install
-time@0.1.45" "$(cat "$STUBS/cargo.argv.2" 2>/dev/null)"
+time@0.1.45
+--locked" "$(cat "$STUBS/cargo.argv.2" 2>/dev/null)"
 
 echo "# 15. cargo missing"
 # safe-add puts /opt/homebrew/bin and /usr/local/bin on PATH itself: where a
@@ -724,6 +733,95 @@ check "allow-unchecked: exit 0" 0 "$ADD_RC"
 check "allow-unchecked: installed as typed" "install
 time
 --all-features" "$(cat "$STUBS/cargo.argv.1" 2>/dev/null)"
+
+echo "# 18. --locked follows the published lockfile"
+LK1='installing with --locked: exactly the dependency versions published with time 0.1.45, which were checked'
+LK2='installing with --locked: exactly the dependency versions published with itoa 1.0.11, which were checked'
+RR='cargo resolves dependencies again at install; a release published since the check, or an older version cargo prefers for this crate, would not have been checked'
+RRI='itoa published no lockfile, so the install runs without --locked: cargo resolves dependencies again at install; a release published since the check, or an older version cargo prefers for these crates, would not have been checked'
+spec_time_fresh 1 > "$SB/spec.fresh18"
+nlocked() { grep -c -x -e '--locked' "$1" 2>/dev/null || true; }
+# State 1, one crate.
+reset_all
+stub_osv 0 "$SB/spec.both"
+run_add cargo time
+check "locked s1: exit 0" 0 "$ADD_RC"
+check "locked s1: argv" "install
+time@0.1.45
+--locked" "$(cat "$STUBS/cargo.argv.2" 2>/dev/null)"
+check "locked s1: note" "has_line \"\$ADD_OUT\" \"\$LK1\""
+check "locked s1: no re-resolve note" "! has_text \"\$ADD_OUT\" 'resolves dependencies again'"
+# State 2, one crate.
+reset_all
+export CS_LIST=nolock
+stub_osv 0 "$SB/spec.fresh18"
+run_add cargo time
+check "locked s2: exit 0" 0 "$ADD_RC"
+check "locked s2: argv without --locked" "install
+time@0.1.45" "$(cat "$STUBS/cargo.argv.2" 2>/dev/null)"
+check "locked s2: re-resolve note" "has_line \"\$ADD_OUT\" \"\$RR\""
+check "locked s2: no locked note" "! has_text \"\$ADD_OUT\" 'installing with --locked'"
+# User-typed --locked, state 1: one flag, in place.
+reset_all
+stub_osv 0 "$SB/spec.both"
+run_add cargo time --locked -q
+check "typed --locked s1: exit 0" 0 "$ADD_RC"
+check "typed --locked s1: argv, one --locked in place" "install
+time@0.1.45
+--locked
+-q" "$(cat "$STUBS/cargo.argv.2" 2>/dev/null)"
+check "typed --locked s1: one --locked" 1 "$(nlocked "$STUBS/cargo.argv.2")"
+check "typed --locked s1: note" "has_line \"\$ADD_OUT\" \"\$LK1\""
+# User-typed --locked, state 2: argv as typed, note still printed.
+reset_all
+export CS_LIST=nolock
+stub_osv 0 "$SB/spec.fresh18"
+run_add cargo --locked time
+check "typed --locked s2: exit 0" 0 "$ADD_RC"
+check "typed --locked s2: argv as typed (pinned)" "install
+--locked
+time@0.1.45" "$(cat "$STUBS/cargo.argv.2" 2>/dev/null)"
+check "typed --locked s2: re-resolve note" "has_line \"\$ADD_OUT\" \"\$RR\""
+check "typed --locked s2: no locked note" "! has_text \"\$ADD_OUT\" 'installing with --locked'"
+# Two crates, both with a published lockfile.
+reset_all
+stub_osv 0 "$SB/spec.four"
+run_add cargo time itoa
+check "two locked: exit 0" 0 "$ADD_RC"
+check "two locked: argv" "install
+time@0.1.45
+itoa@1.0.11
+--locked" "$(cat "$STUBS/cargo.argv.3" 2>/dev/null)"
+check "two locked: note for time" "has_line \"\$ADD_OUT\" \"\$LK1\""
+check "two locked: note for itoa" "has_line \"\$ADD_OUT\" \"\$LK2\""
+check "two locked: no re-resolve note" "! has_text \"\$ADD_OUT\" 'resolves dependencies again'"
+# Two crates, itoa without a published lockfile: the whole command is state 2.
+reset_all
+export CS_LIST=itoanolock
+{ spec_time_fresh 1; spec_time_pub 2; spec_itoa_fresh 3; } > "$SB/spec.three"
+stub_osv 0 "$SB/spec.three"
+run_add cargo time itoa
+check "one unlocked: exit 0" 0 "$ADD_RC"
+check "one unlocked: three lockfiles to the scanner" 3 "$(osv_locks | wc -l | tr -d ' ')"
+check "one unlocked: argv without --locked" "install
+time@0.1.45
+itoa@1.0.11" "$(cat "$STUBS/cargo.argv.3" 2>/dev/null)"
+check "one unlocked: note names itoa" "has_line \"\$ADD_OUT\" \"\$RRI\""
+check "one unlocked: no locked note" "! has_text \"\$ADD_OUT\" 'installing with --locked'"
+# --allow-unchecked keeps the typed words: no --locked, no pin.
+reset_all
+export CS_CURL=fail
+run_add --allow-unchecked cargo time --locked -q
+check "unchecked after a failed published read: exit 0" 0 "$ADD_RC"
+check "unchecked: installed as typed" "install
+time
+--locked
+-q" "$(cat "$STUBS/cargo.argv.2" 2>/dev/null)"
+reset_all
+export CS_CURL=fail
+run_add --allow-unchecked cargo time
+check "unchecked, nothing typed: no --locked added" "install
+time" "$(cat "$STUBS/cargo.argv.2" 2>/dev/null)"
 
 echo "# 17. names and state (static, rules 2 and 3)"
 check "resolver file exists" "[ -f \"\$RES\" ]"

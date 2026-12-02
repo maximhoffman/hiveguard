@@ -16,8 +16,9 @@
 #                                   → the fresh lockfile only
 #   anything else                   → could not be checked
 # The install is pinned to the checked version of each crate (`name@X`, which
-# cargo install reads as exactly X for a full version); the user's own words
-# stay in INSTALL_ARGV_UNCHECKED for --allow-unchecked.
+# cargo install reads as exactly X for a full version) and gets --locked when
+# every crate's published lockfile was checked; the user's own words stay in
+# INSTALL_ARGV_UNCHECKED for --allow-unchecked.
 # No project copy (cargo install ignores the project in the current folder),
 # no PROJ_*, no cd: cargo gets --manifest-path and runs in the user's folder,
 # where `cargo install` will read the same cargo configuration.
@@ -523,7 +524,7 @@ _hgr_cargo_published() {
 }
 
 hg_resolve_cargo() {
-  local n="${#_HGR_CARGO_CRATES[@]}" i=0 j=0 f=0 p=0 nw="${#USER_ARGS[@]}"
+  local n="${#_HGR_CARGO_CRATES[@]}" i=0 j=0 f=0 p=0 nw="${#USER_ARGS[@]}" nopub="" typed w
   local -a locks mins bases rnames rvers argv notes
   locks=(); mins=(); bases=(); rnames=(); rvers=(); notes=()
   if [ -n "${CARGO_REGISTRY_DEFAULT+set}" ]; then
@@ -548,6 +549,8 @@ hg_resolve_cargo() {
     if [ -n "$_HGR_CARGO_PLOCK" ]; then
       locks+=("$_HGR_CARGO_PLOCK"); mins+=("$_HGR_CARGO_PMIN"); bases+=("")
       p=$((p + _HGR_CARGO_PMIN))
+    else
+      nopub="${nopub:+$nopub, }${_HGR_CARGO_CRATES[$i]}"
     fi
     i=$((i + 1))
   done
@@ -569,6 +572,28 @@ hg_resolve_cargo() {
     i=$((i + 1))
   done
   [ "$j" -eq "$n" ] || { UNCHECKED_REASON="internal: the cargo install command could not be pinned"; return 1; }
+
+  # An unlocked install resolves again inside the crate's manifest (it may
+  # pick older versions for an MSRV-aware crate, or a release made since the
+  # check). With every crate's published lockfile checked, --locked makes the
+  # install build exactly that tree; --locked covers the whole command, so a
+  # single crate without one leaves it off and the note says so.
+  if [ -z "$nopub" ]; then
+    typed=0
+    for w in ${USER_ARGS[@]+"${USER_ARGS[@]}"}; do
+      [ "$w" = --locked ] && typed=1
+    done
+    [ "$typed" = 1 ] || argv+=(--locked)
+    i=0
+    while [ "$i" -lt "$n" ]; do
+      notes+=("installing with --locked: exactly the dependency versions published with ${rnames[$i]} ${rvers[$i]}, which were checked")
+      i=$((i + 1))
+    done
+  elif [ "$n" -eq 1 ]; then
+    notes+=("cargo resolves dependencies again at install; a release published since the check, or an older version cargo prefers for this crate, would not have been checked")
+  else
+    notes+=("$nopub published no lockfile, so the install runs without --locked: cargo resolves dependencies again at install; a release published since the check, or an older version cargo prefers for these crates, would not have been checked")
+  fi
 
   INSTALL_ARGV=("${argv[@]}")
   TREE_NOTES=("${notes[@]}")
