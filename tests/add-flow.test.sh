@@ -73,6 +73,7 @@ hg_plan_@FAM@() {
   if [ -n "${SR_INSTALL_UNCHECKED:-}" ]; then
     read -r -a INSTALL_ARGV_UNCHECKED <<<"$SR_INSTALL_UNCHECKED"
   fi
+  if [ -n "${SR_PLAN_NOTES:-}" ]; then TREE_NOTES=("$SR_PLAN_NOTES"); fi
   case "${SR_PLAN:-0}" in
     0) return 0 ;;
     1) UNCHECKED_REASON="${SR_REASON:-plan refused}"; UNCHECKED_HINT="${SR_HINT:-}"; return 1 ;;
@@ -96,6 +97,13 @@ hg_resolve_@FAM@() {
     trap)    trap 'echo replaced' EXIT ;;
     verifyfake) hg_project_verify() { return 0; } ;;
     unsetfn) unset -f hg_decide ;;
+    # A manager's message that only holds bash's words, for names that are
+    # not hiveguard's; and one naming a guarded name.
+    msgother) printf '%s\n' "stubmgr: line 3: some_var: readonly variable" \
+                "stubmgr: my_fn: readonly function" "x: unset: HOME_DIR: cannot unset: readonly variable" \
+                "error: readonly variable" >&2 ;;
+    msgguard) printf '%s\n' "stubmgr: line 3: _HG_FORCE: readonly variable" >&2 ;;
+    msgguardfn) printf '%s\n' "stubmgr: line 3: hg_decide: readonly function" >&2 ;;
   esac
   # Processes that keep writing into the temp folder (B3/B4).
   if [ -n "${SR_WRITER:-}" ]; then
@@ -235,7 +243,7 @@ L_WARN="⚠ findings: 1 known vulnerabilities in 1 packages (high: 0), none crit
 L_CRIT="✖ findings: critical (CVSS≥9): 1 — install stopped. Override deliberately with --force"
 L_MAL="✖ findings: MALICIOUS packages (MAL): 1 — install stopped. Override deliberately with --force"
 L_UNCH="✖ NOT CHECKED — stubmgr could not resolve the tree (exit 9): boom"
-L_NOTHING="nothing to check: requirement already satisfied"
+L_NOTHING="nothing to check: requirement already satisfied — nothing was installed"
 L_NOTHING_INSTALLED="Nothing was installed. To install without this check, repeat the command with --allow-unchecked"
 L_FORCE="--force: installing despite the findings above"
 L_FORCE_NA="--force does not apply: it overrides findings, not a check that could not run"
@@ -263,8 +271,8 @@ outcome_line() {
 }
 expect() {  # state col → "rc install" (install: no | checked | unchecked)
   case "$1:$2" in
-    clean:co|clean:coboth|warn:co|warn:coboth|nothing:co|nothing:coboth) echo "0 no" ;;
-    clean:*|warn:*|nothing:*) echo "0 checked" ;;
+    clean:co|clean:coboth|warn:co|warn:coboth|nothing:*) echo "0 no" ;;
+    clean:*|warn:*) echo "0 checked" ;;
     crit:force|crit:both|mal:force|mal:both) echo "0 checked" ;;
     crit:*|mal:*) echo "1 no" ;;
     unchecked:allow|unchecked:both) echo "0 unchecked" ;;
@@ -715,6 +723,42 @@ for ev in decide gatefake hgexit done0 unsetfn verifyfake; do
     *) t "[$ev] … the folder gone" tmp_gone ;;
   esac
 done
+
+# Only the tool's own guarded names count as tampering (final fix wave B7).
+fresh; osv clean; export SR_EVIL=msgother
+run_add npm left-pad
+check "a manager message with bash's readonly words for other names → clean, exit 0" 0 "$ADD_RC"
+t "… clean" out_line "$L_CLEAN"
+t "… no tamper reason" no_text "tried to replace a part of hiveguard"
+t "… installed" cond '[ "$(npm_argv)" = "install left-pad " ]'
+for ev in msgguard msgguardfn; do
+  fresh; osv clean; export SR_EVIL="$ev"
+  run_add npm left-pad
+  check "[$ev] a readonly complaint naming a guarded name → exit 3" 3 "$ADD_RC"
+  t "[$ev] … the tamper reason" out_line "✖ NOT CHECKED — internal: the resolver or a helper tried to replace a part of hiveguard"
+  t "[$ev] … install not run" installed_not
+done
+fresh; osv clean; export SR_EVIL=allow SR_RESOLVE=1
+run_add --allow-unchecked npm left-pad
+# bash stops the whole run on that assignment: the internal stop, never an install.
+check "a real assignment to a guarded variable → exit 3, even with --allow-unchecked" 3 "$ADD_RC"
+t "… an internal outcome line" any_has "✖ NOT CHECKED — internal: "
+t "… install not run" installed_not
+
+# The resolver's notes stand before every install (final fix wave B3d).
+fresh; osv clean; export SR_PLAN=1 SR_PLAN_NOTES="note: from the plan"
+run_add --allow-unchecked npm left-pad
+check "plan refuses with a note, --allow-unchecked → exit 0" 0 "$ADD_RC"
+nn="$(line_no "note: from the plan")"; ni="$(line_no "→ installing: npm install left-pad")"
+t "… the note before the installing line" cond '[ -n "$nn" ] && [ -n "$ni" ] && [ "$nn" -lt "$ni" ]'
+fresh; osv clean; export SR_PLAN=1 SR_PLAN_NOTES="note: from the plan"
+run_add npm left-pad
+check "plan refuses with a note, no flag → exit 3" 3 "$ADD_RC"
+t "… no note without an install" no_text "note: from the plan"
+fresh; stub_osv 2 "$SPECS/empty"; export SR_NOTES=extra SR_INSTALL_UNCHECKED="npm install left-pad-unchecked"
+run_add --allow-unchecked npm left-pad
+check "scanner fails after the notes were shown, --allow-unchecked → exit 0" 0 "$ADD_RC"
+check "… the notes once, not repeated" 1 "$(printf '%s\n' "$ADD_OUT" | grep -c -F "note one: extra")"
 
 fresh; stub_osv 0 "$SPECS/empty"
 run_add npm left-pad

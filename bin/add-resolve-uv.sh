@@ -21,9 +21,11 @@
 # UV_PYTHON_DOWNLOADS=never. Both forms note that uv resolves again at
 # install (the gap is known, not closed here).
 # Round 2: uv.lock headers are known byte for byte only; the tool form stops
-# when the user's folder or the temporary folder, or any folder above them,
-# holds uv.toml, a pyproject.toml with [tool.uv] or .python-version(s); a
-# backslash in a settings file's key or table name stops it as unreadable.
+# when the temporary folder, or any folder above it, holds uv.toml, a
+# pyproject.toml with [tool.uv] or .python-version(s) (the same files in or
+# above the user's folder no longer stop it: final fix wave); a backslash in a
+# settings file's key or table name stops it as unreadable. A --with value
+# with commas is taken as several requirements when every piece is one.
 
 _HGR_UV_WHERE_TOOL="uv tool install ignores the project in this folder: resolved by uv for a new tool environment with the default Python"
 _HGR_UV_UNREAD_TOOL="the output of 'uv pip compile' could not be read"
@@ -39,7 +41,6 @@ _HGR_UV_CONF_UNREAD="could not be read; uv reads its settings from it; not cover
 _HGR_UV_UP_NAMES="uv.toml pyproject.toml .python-version .python-versions"
 _HGR_UV_UP_R="can change what 'uv tool install' picks, and the check does not read it; not covered"
 _HGR_UV_UP_U="could not be read, and it can change what 'uv tool install' picks; not covered"
-_HGR_UV_UP_HINT="run it from a folder outside the project"
 _HGR_UV_UP_TMPHINT="remove that file, or point TMPDIR at another folder"
 _HGR_UV_CONF_PIP="has a [pip] section, which changes the check but not the install; not covered"
 # The system-wide settings files `uv pip compile` reads (colon-separated);
@@ -109,7 +110,7 @@ _hgr_uv_fold() {
 #   _HGR_UV_LABEL  the specs, comma-separated
 # 0 = understood; 1 = refused (UNCHECKED_REASON); 2 = no package (USAGE_MSG).
 _hgr_uv_parse() {
-  local n i a v nm f start=0
+  local n i a v nm f start=0 w p
   _HGR_UV_SPECS=(); _HGR_UV_FLAGS=(); _HGR_UV_NAMES=(); _HGR_UV_LABEL=""
   n="${#USER_ARGS[@]}"
   _HGR_UV_FORM=tool
@@ -149,8 +150,21 @@ _hgr_uv_parse() {
           [ "$i" -lt "$n" ] || { UNCHECKED_REASON="'$a' $_HGR_UV_NOTUND"; UNCHECKED_HINT=""; return 1; }
           v="${USER_ARGS[$i]}"; i=$((i + 1))
         fi
-        # uv may split a --with value at commas: refused rather than guessed.
-        case "$v" in *,*) UNCHECKED_REASON="'$v' $_HGR_UV_NOTUND"; UNCHECKED_HINT=""; return 1 ;; esac
+        # uv splits a --with value at commas. Taken only when every piece is
+        # a whole requirement by itself (a,b); anything else (a comma inside
+        # a version range or extras, an empty piece) is refused, not guessed.
+        case "$v" in
+          *,*)
+            case "$v" in ,*|*,|*,,*) UNCHECKED_REASON="'$v' $_HGR_UV_NOTUND"; UNCHECKED_HINT=""; return 1 ;; esac
+            w="$v"
+            while :; do
+              p="${w%%,*}"
+              _hgr_uv_spec "$p" || { UNCHECKED_REASON="'$v' $_HGR_UV_NOTUND"; UNCHECKED_HINT=""; return 1; }
+              _HGR_UV_SPECS+=("$p")
+              case "$w" in *,*) w="${w#*,}" ;; *) break ;; esac
+            done
+            continue ;;
+        esac
         _hgr_uv_spec "$v" || { _hgr_uv_badspec "$v"; return 1; }
         _HGR_UV_SPECS+=("$v")
         continue
@@ -417,13 +431,11 @@ _hgr_uv_walk() {
   done
 }
 
-# _hgr_uv_up — the tool form's check runs in an empty temporary folder, the
-# install in the user's folder: uv.toml, a pyproject.toml with [tool.uv] or a
-# .python-version(s) from the user's folder up, or from the temporary folder
-# up, stops the check.
+# _hgr_uv_up — the tool form's check runs in an empty temporary folder: uv.toml,
+# a pyproject.toml with [tool.uv] or a .python-version(s) from the temporary
+# folder up stops the check. The same files in or above the user's folder do
+# not (owner decision, final fix wave: no longer a stop).
 _hgr_uv_up() {
-  [ -n "${HG_CWD:-}" ] || { UNCHECKED_REASON="internal: the current folder could not be read"; UNCHECKED_HINT=""; return 1; }
-  _hgr_uv_walk "$HG_CWD" "$_HGR_UV_UP_HINT" || return 1
   _hgr_uv_walk "$TMP" "$_HGR_UV_UP_TMPHINT" || return 1
   return 0
 }

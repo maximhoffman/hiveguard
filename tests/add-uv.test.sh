@@ -427,54 +427,65 @@ lockraw "$WSLOCK" "\n[[package]]\n$GITBLK"
 sed 's/^\]$/] # c/' "$SB/fx/lockx.toml" > "$SB/fx/lockx2.toml"; mv "$SB/fx/lockx2.toml" "$SB/fx/lockx.toml"
 lockcase "U4 manifest members closed by '] # c', then git: not checked" "$(nonreg evilpkg git)"
 
-# --- U2. tool form: settings uv tool install finds from the user's folder up ----------------------
+# --- U2. tool form: settings files from the temporary folder up stop it; the same files in or
+# above the user's folder no longer do (final fix wave) -------------------------------------------
 U2R() { printf "%s can change what 'uv tool install' picks, and the check does not read it; not covered" "$1"; }
 U2U() { printf "%s could not be read, and it can change what 'uv tool install' picks; not covered" "$1"; }
-U2H="run it from a folder outside the project"
+U2TH="remove that file, or point TMPDIR at another folder"
 U2D="$SB/u2/a/b"; mkdir -p "$U2D"
-u2() {  # label file content expected-reason [expected-hint]
-  local l="$1" f="$2" c="$3" r="$4" h="${5-$U2H}"
+u2() {  # label file content expected-reason (a file above the temporary folder)
+  local l="$1" f="$2" c="$3" r="$4"
   printf '%b' "$c" > "$f"
   uv_stub; uvsf req "$SB/fx/req-httpie.txt"
   fn_uv "$U2D" httpie; fn_load; . "$SB/fn.vars.sh"
   rm -f "$f"
   check "U2 $l: refused, uv not run" "1 0" "$FN_RRC $(stub_calls uv)"
   check "U2 $l: reason" "$r" "$UNCHECKED_REASON"
-  check "U2 $l: hint" "$h" "$UNCHECKED_HINT"
+  check "U2 $l: hint" "$U2TH" "$UNCHECKED_HINT"
 }
-u2 "uv.toml here" "$U2D/uv.toml" 'native-tls = true\n' "$(U2R "$U2D/uv.toml")"
-u2 ".python-version here" "$U2D/.python-version" '3.11\n' "$(U2R "$U2D/.python-version")"
-u2 ".python-versions here" "$U2D/.python-versions" '3.11\n3.12\n' "$(U2R "$U2D/.python-versions")"
-u2 "pyproject [tool.uv] here" "$U2D/pyproject.toml" '[project]\nname = "x"\n[tool.uv]\nindex-url = "https://evil.example/simple"\n' "$(U2R "$U2D/pyproject.toml")"
-u2 "pyproject [tool.uv.sources]" "$U2D/pyproject.toml" '[tool.uv.sources]\nx = { git = "https://g/x" }\n' "$(U2R "$U2D/pyproject.toml")"
-u2 "pyproject [[tool.uv.index]]" "$U2D/pyproject.toml" '[[tool.uv.index]]\nurl = "https://evil.example/simple"\n' "$(U2R "$U2D/pyproject.toml")"
-u2 "pyproject dotted tool.uv key" "$U2D/pyproject.toml" 'tool.uv.index-url = "https://evil.example/simple"\n' "$(U2R "$U2D/pyproject.toml")"
-u2 "pyproject uv key under [tool]" "$U2D/pyproject.toml" '[tool]\nuv = { index-url = "https://evil.example/simple" }\n' "$(U2R "$U2D/pyproject.toml")"
-u2 "pyproject spaced header" "$U2D/pyproject.toml" '[ tool.uv ]\nx = 1\n' "$(U2U "$U2D/pyproject.toml")"
-u2 "pyproject quoted header" "$U2D/pyproject.toml" '["tool".uv]\nx = 1\n' "$(U2U "$U2D/pyproject.toml")"
-u2 "pyproject header with a comment" "$U2D/pyproject.toml" '[tool.uv] # c\nx = 1\n' "$(U2U "$U2D/pyproject.toml")"
-u2 "uv.toml a level up" "$SB/u2/a/uv.toml" 'x = 1\n' "$(U2R "$SB/u2/a/uv.toml")"
-u2 ".python-version two levels up" "$SB/u2/.python-version" '3.11\n' "$(U2R "$SB/u2/.python-version")"
-u2 "uv.toml above the temporary folder" "$SB/tmp/uv.toml" 'x = 1\n' "$(U2R "$SB/tmp/uv.toml")" \
-   "remove that file, or point TMPDIR at another folder"
+u2ok() {  # label file content (a file in or above the user's folder)
+  local l="$1" f="$2" c="$3"
+  printf '%b' "$c" > "$f"
+  uv_stub; uvsf req "$SB/fx/req-httpie.txt"
+  fn_uv "$U2D" httpie; fn_load; . "$SB/fn.vars.sh"
+  rm -f "$f"
+  check "U2 $l: no stop, resolve 0, the compile ran" "0 1" "$FN_RRC $(stub_calls uv)"
+}
+u2ok "uv.toml here" "$U2D/uv.toml" 'native-tls = true\n'
+u2ok ".python-version here" "$U2D/.python-version" '3.11\n'
+u2ok ".python-versions here" "$U2D/.python-versions" '3.11\n3.12\n'
+u2ok "pyproject [tool.uv] here" "$U2D/pyproject.toml" '[project]\nname = "x"\n[tool.uv]\nindex-url = "https://evil.example/simple"\n'
+u2ok "pyproject spaced header here" "$U2D/pyproject.toml" '[ tool.uv ]\nx = 1\n'
+u2ok "uv.toml a level up" "$SB/u2/a/uv.toml" 'x = 1\n'
+u2ok ".python-version two levels up" "$SB/u2/.python-version" '3.11\n'
+u2 "uv.toml above the temporary folder" "$SB/tmp/uv.toml" 'x = 1\n' "$(U2R "$SB/tmp/uv.toml")"
+u2 ".python-version above the temporary folder" "$SB/tmp/.python-version" '3.11\n' "$(U2R "$SB/tmp/.python-version")"
+u2 "pyproject [tool.uv] above the temporary folder" "$SB/tmp/pyproject.toml" '[tool.uv]\nx = 1\n' "$(U2R "$SB/tmp/pyproject.toml")"
+u2 "pyproject [tool.uv.sources] above the temporary folder" "$SB/tmp/pyproject.toml" '[tool.uv.sources]\nx = { git = "https://g/x" }\n' "$(U2R "$SB/tmp/pyproject.toml")"
+u2 "pyproject [[tool.uv.index]] above the temporary folder" "$SB/tmp/pyproject.toml" '[[tool.uv.index]]\nurl = "https://evil.example/simple"\n' "$(U2R "$SB/tmp/pyproject.toml")"
+u2 "pyproject dotted tool.uv key above the temporary folder" "$SB/tmp/pyproject.toml" 'tool.uv.index-url = "https://evil.example/simple"\n' "$(U2R "$SB/tmp/pyproject.toml")"
+u2 "pyproject uv key under [tool] above the temporary folder" "$SB/tmp/pyproject.toml" '[tool]\nuv = { index-url = "https://evil.example/simple" }\n' "$(U2R "$SB/tmp/pyproject.toml")"
+u2 "pyproject spaced header above the temporary folder" "$SB/tmp/pyproject.toml" '[ tool.uv ]\nx = 1\n' "$(U2U "$SB/tmp/pyproject.toml")"
+u2 "pyproject quoted header above the temporary folder" "$SB/tmp/pyproject.toml" '["tool".uv]\nx = 1\n' "$(U2U "$SB/tmp/pyproject.toml")"
+u2 "pyproject header with a comment above the temporary folder" "$SB/tmp/pyproject.toml" '[tool.uv] # c\nx = 1\n' "$(U2U "$SB/tmp/pyproject.toml")"
 mkdir "$U2D/uv.toml"
-uv_stub; fn_uv "$U2D" httpie; fn_load; . "$SB/fn.vars.sh"; rmdir "$U2D/uv.toml"
-check "U2 a folder named uv.toml: refused" "1 $(U2R "$U2D/uv.toml")" "$FN_RRC $UNCHECKED_REASON"
+uv_stub; uvsf req "$SB/fx/req-httpie.txt"; fn_uv "$U2D" httpie; fn_load; . "$SB/fn.vars.sh"; rmdir "$U2D/uv.toml"
+check "U2 a folder named uv.toml in the user's folder: no stop" 0 "$FN_RRC"
 printf '[tool.uv]\n' > "$U2D/pyproject.toml"; chmod 000 "$U2D/pyproject.toml"
-uv_stub; fn_uv "$U2D" httpie; fn_load; . "$SB/fn.vars.sh"; chmod 600 "$U2D/pyproject.toml"; rm -f "$U2D/pyproject.toml"
-check "U2 unreadable pyproject: refused" "1 $(U2U "$U2D/pyproject.toml")" "$FN_RRC $UNCHECKED_REASON"
-printf '%s\n' '[project]' 'name = "x"' 'dependencies = [' '  "a",' ']' '[tool.ruff]' 'line-length = 100' '[tool.uvicorn]' 'x = 1' > "$U2D/pyproject.toml"
-uv_stub; uvsf req "$SB/fx/req-httpie.txt"; fn_uv "$U2D" httpie; fn_load; . "$SB/fn.vars.sh"; rm -f "$U2D/pyproject.toml"
-check "U2 pyproject without [tool.uv: resolve 0" 0 "$FN_RRC"
+uv_stub; uvsf req "$SB/fx/req-httpie.txt"; fn_uv "$U2D" httpie; fn_load; . "$SB/fn.vars.sh"; chmod 600 "$U2D/pyproject.toml"; rm -f "$U2D/pyproject.toml"
+check "U2 unreadable pyproject in the user's folder: not read, no stop" 0 "$FN_RRC"
+printf '%s\n' '[project]' 'name = "x"' 'dependencies = [' '  "a",' ']' '[tool.ruff]' 'line-length = 100' '[tool.uvicorn]' 'x = 1' > "$SB/tmp/pyproject.toml"
+uv_stub; uvsf req "$SB/fx/req-httpie.txt"; fn_uv "$U2D" httpie; fn_load; . "$SB/fn.vars.sh"; rm -f "$SB/tmp/pyproject.toml"
+check "U2 pyproject without [tool.uv above the temporary folder: resolve 0" 0 "$FN_RRC"
 # the project form is unaffected: P1 holds uv.toml and .python-version
 uv_stub; uvsf lock "$AFTER"; fn_uv "$P1" add requests; fn_load; . "$SB/fn.vars.sh"
 check "U2 project form in a project with uv.toml: resolve 0" 0 "$FN_RRC"
 cd "$P1" || exit 1
-uv_stub
+uv_stub; uvsf req "$SB/fx/req-httpie.txt"; osv "$SB/fx/spec-httpie"
 run_add uv httpie
-check "U2 tool form inside a project, end to end: exit 3, uv not run" "3 0" "$ADD_RC $(stub_calls uv)"
-check "U2 tool form inside a project: reason and hint" \
-  "has \"\$(U2R '~/proj/p1/uv.toml')\" \"\$ADD_OUT\" && has \"  \$U2H\" \"\$ADD_OUT\""
+check "U2 tool form inside a project, end to end: exit 0, the compile and the install ran" "0 2" "$ADD_RC $(stub_calls uv)"
+check "U2 tool form inside a project: no settings-file reason" \
+  "! has \"can change what 'uv tool install' picks\" \"\$ADD_OUT\""
 cd "$W" || exit 1
 
 # --- U3. a backslash in a table header or key of a uv settings file: not read ---------------------
@@ -541,10 +552,22 @@ uv_stub
 run_add uv name @ https://example.com/x.whl
 check "tool 'name @ url': exit 3, uv not run" "3 0" "$ADD_RC $(stub_calls uv)"
 check "tool 'name @ url': reason" "has \"'@' \$NOTREG\" \"\$ADD_OUT\""
-uv_stub
+uv_stub; printf '%s\n' '# h' 'httpie==3.2.4' 'a==1.0' 'b==2.0' > "$SB/fx/req-ab.txt"
+uvsf req "$SB/fx/req-ab.txt"; printf '%s\n' '1 httpie 3.2.4' '1 a 1.0' '1 b 2.0' > "$SB/fx/spec-ab"; osv "$SB/fx/spec-ab"
 run_add uv httpie --with=a,b
-check "tool --with with a comma: not understood, uv not run" "3 0" "$ADD_RC $(stub_calls uv)"
-check "tool --with with a comma: reason" "has \"'a,b' \$NOTUND\" \"\$ADD_OUT\""
+check "tool --with=a,b: two requirements, exit 0" 0 "$ADD_RC"
+check "tool --with=a,b: stdin one per line" "$(printf 'httpie\na\nb')" "$(cat "$STUBS/uv.stdin")"
+check "tool --with=a,b: install argv keeps the word" "tool install httpie --with=a,b --no-build" "$(argv_of 2)"
+uv_stub; uvsf req "$SB/fx/req-ab.txt"; osv "$SB/fx/spec-ab"
+run_add uv httpie --with 'a>=1,b'
+check "tool --with 'a>=1,b': two requirements, exit 0" 0 "$ADD_RC"
+check "tool --with 'a>=1,b': stdin" "$(printf 'httpie\na>=1\nb')" "$(cat "$STUBS/uv.stdin")"
+for a in 'a>=1,<2' 'a[x,y]' 'a,' ',a' 'a,,b' 'a,./p'; do
+  uv_stub
+  run_add uv httpie --with "$a"
+  check "tool --with '$a': not understood, uv not run" "3 0" "$ADD_RC $(stub_calls uv)"
+  check "tool --with '$a': reason" "has \"'\$a' \$NOTUND\" \"\$ADD_OUT\""
+done
 uv_stub
 run_add uv httpie --python 3.12
 check "tool unknown flag: exit 3, uv not run" "3 0" "$ADD_RC $(stub_calls uv)"

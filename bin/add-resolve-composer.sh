@@ -37,6 +37,8 @@ _HGR_COMPOSER_INERT=" composer/installers phpstan/extension-installer dealerdire
 _HGR_COMPOSER_DIST_HOSTS=" api.github.com gitlab.com api.bitbucket.org bitbucket.org "
 # config keys of a global config.json known not to change what is resolved (D§5.7).
 _HGR_COMPOSER_HARMLESS=" process-timeout cache-dir cache-files-dir cache-repo-dir cache-vcs-dir cache-ttl cache-files-ttl cache-files-maxsize htaccess-protect discard-changes notify-on-install sort-packages optimize-autoloader bin-dir github-oauth gitlab-oauth gitlab-token http-basic bearer "
+_HGR_COMPOSER_NOTE_AGAIN="composer resolves again at install; a release published since the check would not have been checked"
+_HGR_COMPOSER_RUNS="the install runs this project's scripts and allowed plugins, which the check ran without"
 _HGR_COMPOSER_SVN_HINT="the check hid svn from Composer so that it would not write into ~/.subversion; run svn once yourself, then repeat"
 
 # The one place the manager is started in a folder (plan §2.2 rule 2): runs
@@ -535,13 +537,15 @@ hg_resolve_composer() {
   if [ "${PROJ_MODE:-}" = project ]; then
     out="${PROJ_ROOT:-}"
     case "$out" in "$HOME") out="~" ;; "$HOME"/*) out="~${out#"$HOME"}" ;; esac
-    TREE_WHERE="resolved in a throwaway copy of this project's composer.json and composer.lock${out:+ ($out)} — your project was not touched"
+    TREE_WHERE="resolved in a throwaway copy of this project's composer.json and composer.lock${out:+ ($out)} — your project was not touched; $_HGR_COMPOSER_RUNS"
     [ -n "${PROJ_BASE:-}" ] || TREE_NOLOCK=composer.lock
     if [ "${PROJ_NOCHANGE:-}" = 1 ]; then
       TREE_NOTES=("this add changes nothing: $_HGR_COMPOSER_SPECS already in ${PROJ_LOCK_NAME:-composer.lock}; checked as the lockfile has it")
     fi
+    TREE_NOTES+=("$_HGR_COMPOSER_NOTE_AGAIN")
   else
     TREE_WHERE="no composer.json in this folder: resolved in an empty project — Composer picked the newest mutually compatible versions, as installing here would"
+    TREE_NOTES=("$_HGR_COMPOSER_NOTE_AGAIN")
   fi
   return 0
 }

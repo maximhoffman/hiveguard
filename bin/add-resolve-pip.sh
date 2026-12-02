@@ -23,6 +23,7 @@ _HGR_PIP_MANY="more than 20 requirement and constraint files in one run; not cov
 _HGR_PIP_MAXFILES=20
 _HGR_PIP_BYTES="has bytes or an encoding line the check cannot read the way pip does; not covered"
 _HGR_PIP_GUARD="note: bumblebee guard does not cover 'python -m pip'; this install is checked by hiveguard only"
+_HGR_PIP_GUARD_UNCH="note: bumblebee guard does not cover 'python -m pip'; an unchecked install is checked by nothing"
 # PEP 508, the subset the reader accepts: a name, extras, version clauses, a
 # marker. Nothing in it can name a path or a URL.
 _HGR_PIP_NAME_RE='[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?'
@@ -427,6 +428,74 @@ _hgr_pip_read_args() {
   return 0
 }
 
+# _hgr_pip_safe <dir> — the version question and the flags for this Python in
+# _HGR_PIP_SAFE. 0; 1 with UNCHECKED_REASON when this Python or this folder is
+# not covered (then no install command at all, not even an unchecked one); 4
+# with UNCHECKED_REASON when the question itself failed or timed out.
+_hgr_pip_safe() {
+  local d="$1" py="$_HGR_PIP_PY" rc=0 line extra maj min pyv v name bad
+  _HGR_PIP_SAFE=()
+  # Which Python (H1). `python -m pip` puts the current folder first on
+  # sys.path, so a pip.py or pip/ there would run at the first pip call.
+  # `-c` puts '' on sys.path too, but this code imports only sys, which is
+  # built in and already loaded: nothing is read from the folder.
+  run_bounded "$HG_TIMEOUT" "$d/pyver.out" "$d/pyver.err" \
+    _hgr_pip_in "$HG_CWD" "$py" -c 'import sys; print("%d %d" % sys.version_info[:2])' || rc=$?
+  if [ "$rc" = 124 ]; then hg_resolve_failed pip "$rc" ""; return 4; fi
+  line=""; extra=""
+  if [ "$rc" = 0 ]; then
+    { IFS= read -r line; IFS= read -r extra; } < "$d/pyver.out" || :
+  fi
+  if [ "$rc" != 0 ] || [ -n "$extra" ] || ! [[ $line =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
+    UNCHECKED_REASON="$py did not say which Python version it is (exit $rc)"
+    return 4
+  fi
+  maj="$((10#${BASH_REMATCH[1]}))"; min="$((10#${BASH_REMATCH[2]}))"; pyv="$maj.$min"
+  # N1: UTF-8 mode (3.7+) in the check and the install, so both decode a
+  # requirement file alike: pip falls back to the locale encoding, which
+  # UTF-8 mode fixes to utf-8.
+  if [ "$maj" -lt 3 ] || { [ "$maj" = 3 ] && [ "$min" -lt 7 ]; }; then
+    UNCHECKED_REASON="Python $pyv is older than the check supports; not covered"
+    return 1
+  fi
+  if [ "$maj" -gt 3 ] || [ "$min" -ge 11 ]; then
+    # 3.11+: -P keeps the folder off sys.path, in the check and the install.
+    _HGR_PIP_SAFE=(-P -X utf8)
+  else
+    _HGR_PIP_SAFE=(-X utf8)
+    # Older: no -P. Anything Python would import as pip (pip/, pip.py,
+    # pip.pyc, an extension module pip.*.so) stops the check — and the
+    # install, which would run it just the same.
+    for v in "$HG_CWD/pip" "$HG_CWD"/pip.*; do
+      if [ -e "$v" ] || [ -L "$v" ]; then
+        UNCHECKED_REASON="this folder holds a file named pip that Python would run instead of pip; not covered"
+        UNCHECKED_HINT="run hiveguard add from another folder"
+        return 1
+      fi
+    done
+    # N3: any other importable top-level entry could stand in for a module
+    # pip imports (json.py, a package with __init__.py, an extension module).
+    # A folder without __init__.py is a namespace portion: a real module found
+    # later on the path wins over it, so it does not count.
+    for v in "$HG_CWD"/* "$HG_CWD"/.*; do
+      name="${v##*/}"
+      case "$name" in .|..) continue ;; esac
+      bad=0
+      case "$name" in
+        *.py|*.pyc|*.so|*.pyd) if [ -e "$v" ] || [ -L "$v" ]; then bad=1; fi ;;
+      esac
+      if [ "$bad" = 0 ] && [ -d "$v" ] && { [ -e "$v/__init__.py" ] || [ -L "$v/__init__.py" ]; }; then bad=1; fi
+      if [ "$bad" = 1 ]; then
+        _hgr_pip_show "$name"
+        UNCHECKED_REASON="Python $pyv puts this folder first on its module path and the folder holds importable files ($_HGR_PIP_SHOWN); the check cannot rule out that one of them runs instead of pip's own code; not covered"
+        UNCHECKED_HINT="run it from another folder, or use Python 3.11 or newer"
+        return 1
+      fi
+    done
+  fi
+  return 0
+}
+
 hg_plan_pip() {
   local py="" rc=0
   _HGR_PIP_PY=""; _HGR_PIP_NFILES=0; _HGR_PIP_NREQ=0; _HGR_PIP_HASHES=0; _HGR_PIP_PLACE=""; _HGR_PIP_SAFE=()
@@ -455,13 +524,37 @@ hg_plan_pip() {
   _HGR_PIP_PY="$py"
   INSTALL_ARGV=("$py" -m pip install "${USER_ARGS[@]}" --only-binary=:all:)
   INSTALL_ARGV_UNCHECKED=("$py" -m pip install "${USER_ARGS[@]}")
+  # The guard note also stands before an unchecked install (the resolution,
+  # when it runs, replaces it with its own notes).
+  TREE_NOTES=("$_HGR_PIP_GUARD_UNCH")
   _hgr_pip_read_args || rc=$?
   case "$rc" in
     0) return 0 ;;
     2) return 2 ;;
   esac
   [ -n "$UNCHECKED_REASON" ] || UNCHECKED_REASON="internal: the pip argument reader failed"
+  _hgr_pip_plan_unch
   return 1
+}
+
+# _hgr_pip_plan_unch — the plan refused and the unchecked install may run
+# (--allow-unchecked): the plan's one Python call, the version question, so
+# that the unchecked command carries the same flags (-P, -X utf8) as on every
+# other path. A Python or a folder that is not covered leaves no install
+# command; a question that fails or times out leaves the plain command. The
+# plan's own reason and hint stay.
+_hgr_pip_plan_unch() {
+  local reason="$UNCHECKED_REASON" hint="$UNCHECKED_HINT" rc=0
+  { [ "${_HG_ALLOW:-0}" = 1 ] && [ "${_HG_CHECK_ONLY:-0}" != 1 ]; } || return 0
+  { [ -n "${TMP:-}" ] && mkdir "$TMP/pip-plan" 2>/dev/null; } || return 0
+  _hgr_pip_safe "$TMP/pip-plan" || rc=$?
+  UNCHECKED_REASON="$reason"; UNCHECKED_HINT="$hint"
+  case "$rc" in
+    0) INSTALL_ARGV=("$_HGR_PIP_PY" "${_HGR_PIP_SAFE[@]}" -m pip install "${USER_ARGS[@]}" --only-binary=:all:)
+       INSTALL_ARGV_UNCHECKED=("$_HGR_PIP_PY" "${_HGR_PIP_SAFE[@]}" -m pip install "${USER_ARGS[@]}") ;;
+    1) INSTALL_ARGV=(); INSTALL_ARGV_UNCHECKED=() ;;
+  esac
+  return 0
 }
 
 # --- the resolution ---------------------------------------------------------------
@@ -538,8 +631,7 @@ _hgr_pip_config() {
 
 hg_resolve_pip() {
   local d="$TMP/pip" py="$_HGR_PIP_PY" rc=0 msg root prefix isvenv extra n bad name where real v line place hosts
-  local maj min pyv
-  local -a notes=() pins=()
+  local -a notes=() pins=() names=()
   # Fail closed: until the version question has set the flags (-P, -X utf8)
   # there is no install command, not even an unchecked one.
   INSTALL_ARGV=(); INSTALL_ARGV_UNCHECKED=()
@@ -547,64 +639,8 @@ hg_resolve_pip() {
   hg_need jq || return 1
   mkdir "$d" || { UNCHECKED_REASON="internal: the temporary folder could not be made"; return 1; }
 
-  # 0. Which Python (H1). `python -m pip` puts the current folder first on
-  # sys.path, so a pip.py or pip/ there would run at the first pip call.
-  # `-c` puts '' on sys.path too, but this code imports only sys, which is
-  # built in and already loaded: nothing is read from the folder.
-  run_bounded "$HG_TIMEOUT" "$d/pyver.out" "$d/pyver.err" \
-    _hgr_pip_in "$HG_CWD" "$py" -c 'import sys; print("%d %d" % sys.version_info[:2])' || rc=$?
-  if [ "$rc" = 124 ]; then hg_resolve_failed pip "$rc" ""; return 1; fi
-  line=""; extra=""
-  if [ "$rc" = 0 ]; then
-    { IFS= read -r line; IFS= read -r extra; } < "$d/pyver.out" || :
-  fi
-  if [ "$rc" != 0 ] || [ -n "$extra" ] || ! [[ $line =~ ^([0-9]+)\ ([0-9]+)$ ]]; then
-    UNCHECKED_REASON="$py did not say which Python version it is (exit $rc)"
-    return 1
-  fi
-  maj="$((10#${BASH_REMATCH[1]}))"; min="$((10#${BASH_REMATCH[2]}))"; pyv="$maj.$min"
-  # N1: UTF-8 mode (3.7+) in the check and the install, so both decode a
-  # requirement file alike: pip falls back to the locale encoding, which
-  # UTF-8 mode fixes to utf-8.
-  if [ "$maj" -lt 3 ] || { [ "$maj" = 3 ] && [ "$min" -lt 7 ]; }; then
-    UNCHECKED_REASON="Python $pyv is older than the check supports; not covered"
-    return 1
-  fi
-  if [ "$maj" -gt 3 ] || [ "$min" -ge 11 ]; then
-    # 3.11+: -P keeps the folder off sys.path, in the check and the install.
-    _HGR_PIP_SAFE=(-P -X utf8)
-  else
-    _HGR_PIP_SAFE=(-X utf8)
-    # Older: no -P. Anything Python would import as pip (pip/, pip.py,
-    # pip.pyc, an extension module pip.*.so) stops the check — and the
-    # install, which would run it just the same.
-    for v in "$HG_CWD/pip" "$HG_CWD"/pip.*; do
-      if [ -e "$v" ] || [ -L "$v" ]; then
-        UNCHECKED_REASON="this folder holds a file named pip that Python would run instead of pip; not covered"
-        UNCHECKED_HINT="run hiveguard add from another folder"
-        return 1
-      fi
-    done
-    # N3: any other importable top-level entry could stand in for a module
-    # pip imports (json.py, a package with __init__.py, an extension module).
-    # A folder without __init__.py is a namespace portion: a real module found
-    # later on the path wins over it, so it does not count.
-    for v in "$HG_CWD"/* "$HG_CWD"/.*; do
-      name="${v##*/}"
-      case "$name" in .|..) continue ;; esac
-      bad=0
-      case "$name" in
-        *.py|*.pyc|*.so|*.pyd) if [ -e "$v" ] || [ -L "$v" ]; then bad=1; fi ;;
-      esac
-      if [ "$bad" = 0 ] && [ -d "$v" ] && { [ -e "$v/__init__.py" ] || [ -L "$v/__init__.py" ]; }; then bad=1; fi
-      if [ "$bad" = 1 ]; then
-        _hgr_pip_show "$name"
-        UNCHECKED_REASON="Python $pyv puts this folder first on its module path and the folder holds importable files ($_HGR_PIP_SHOWN); the check cannot rule out that one of them runs instead of pip's own code; not covered"
-        UNCHECKED_HINT="run it from another folder, or use Python 3.11 or newer"
-        return 1
-      fi
-    done
-  fi
+  # 0. Which Python, and its flags.
+  _hgr_pip_safe "$d" || return 1
   INSTALL_ARGV=("$py" "${_HGR_PIP_SAFE[@]}" -m pip install "${USER_ARGS[@]}" --only-binary=:all:)
   INSTALL_ARGV_UNCHECKED=("$py" "${_HGR_PIP_SAFE[@]}" -m pip install "${USER_ARGS[@]}")
 
@@ -686,7 +722,7 @@ hg_resolve_pip() {
   place="$prefix"
   [ -z "$_HGR_PIP_PLACE" ] || place="the place pip chooses for $_HGR_PIP_PLACE"
   if [ "$n" -eq 0 ]; then
-    NOTHING_TEXT="nothing new would be installed (pip): everything named is already present in $place"
+    NOTHING_TEXT="everything named is already satisfied in $place (pip)"
     return 3
   fi
   jq -r '.install[] | .metadata | "\(.name)==\(.version)"' "$d/report.json" > "$d/requirements.txt" \
@@ -697,7 +733,7 @@ hg_resolve_pip() {
     v=$((v + 1))
     [[ ${name%%==*} =~ ^${_HGR_PIP_NAME_RE}$ ]] || bad=1
     [[ ${name#*==} =~ $_HGR_PIP_VER_RE ]] || bad=1
-    pins+=("$name")
+    pins+=("$name"); names+=("${name%%==*}")
   done < "$d/requirements.txt"
   if [ "$bad" != 0 ] || [ "$v" != "$n" ]; then
     UNCHECKED_REASON="pip's report could not be read"
@@ -749,7 +785,7 @@ hg_resolve_pip() {
   TREE_MIN=("$n")
   TREE_BASE=("")
   TREE_BASE_SUM=("")
-  TREE_NAMES=()
+  TREE_NAMES=("${names[@]}")
   TREE_SKIP=()
   TREE_FOLD=pep503
   if [ -n "$_HGR_PIP_PLACE" ]; then

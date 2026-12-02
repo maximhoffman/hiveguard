@@ -595,13 +595,40 @@ refused "--index-url path" "'--index-url /srv/simple' $LOCAL_TAIL" requests --in
 refused "--extra-index-url=./dir" "'--extra-index-url=./dir' $LOCAL_TAIL" requests --extra-index-url=./dir
 refused "-i ftp:" "'-i ftp://host/simple' $LOCAL_TAIL" requests -i ftp://host/simple
 refused "file: --index-url file:" "'--index-url file:///w' in bad-index.txt $LOCAL_TAIL" -r bad-index.txt
-# A refusal keeps the plain install for --allow-unchecked.
+# A refusal with --allow-unchecked: the version question, then the install
+# with the same flags as every other path (final fix wave B5).
 fresh
 run_add pip --allow-unchecked ./mylib
 t_rc "refused + --allow-unchecked" 0
-t_line "unchecked install is the plain command" "→ installing: $PY -m pip install ./mylib"
-check "… the only Python call is the install" "1" "$(stub_calls python3)"
-check "… and it has no --only-binary" "-m pip install ./mylib " "$(last_argv python3)"
+t_line "unchecked install carries -P -X utf8" "→ installing: $PY -P -X utf8 -m pip install ./mylib"
+check "… two Python calls: the version question and the install" "2" "$(stub_calls python3)"
+check "… and it has no --only-binary" "-P -X utf8 -m pip install ./mylib " "$(last_argv python3)"
+t_line "… the guard note before the install" "note: bumblebee guard does not cover 'python -m pip'; an unchecked install is checked by nothing"
+fresh; echo "3 10" > "$STUBS/ctl.pyver"
+run_add pip --allow-unchecked ./mylib
+t_rc "refused + --allow-unchecked, Python 3.10" 0
+t_line "… -X utf8 only" "→ installing: $PY -X utf8 -m pip install ./mylib"
+t_reason "… the plan's own reason stays" "'./mylib' $LOCAL_TAIL"
+fresh; echo 1 > "$STUBS/ctl.pyver.rc"
+run_add pip --allow-unchecked ./mylib
+t_rc "refused + --allow-unchecked, the version question fails" 0
+t_line "… the plain command, as before" "→ installing: $PY -m pip install ./mylib"
+t_reason "… the plan's own reason stays" "'./mylib' $LOCAL_TAIL"
+fresh; echo "3 6" > "$STUBS/ctl.pyver"
+run_add pip --allow-unchecked ./mylib
+t_rc "refused + --allow-unchecked, Python 3.6" 3
+t_out "… no install command" "--allow-unchecked does not apply: there is no install command for this request"
+check "… only the version question ran" "1" "$(stub_calls python3)"
+mkdir -p "$SB/pipplan"; : > "$SB/pipplan/json.py"
+fresh; echo "3 10" > "$STUBS/ctl.pyver"
+in_dir "$SB/pipplan" pip --allow-unchecked ./mylib
+t_rc "refused + --allow-unchecked, Python 3.10 + json.py in the folder" 3
+t_out "… no install command" "--allow-unchecked does not apply: there is no install command for this request"
+rm -rf "$SB/pipplan"
+fresh
+run_add pip --check-only --allow-unchecked ./mylib
+t_rc "refused + --check-only --allow-unchecked" 3
+check "… python not started" no "$(ran python3)"
 # Nothing to install named → usage.
 fresh; run_add pip -U
 t_rc "only a flag" 2
@@ -860,14 +887,20 @@ run_add pip requests
 t_rc "is_direct" 3
 t_reason "is_direct" "internal: pip reported 'auditprobe-localpkg' as a direct URL or file install — its build code may already have run"
 check "is_direct: scanner not run" no "$(ran osv-scanner)"
-# Empty install list → nothing to check, no outcome line, the (no-op) install.
-fresh; echo "$HG_FIX/pip-report-empty.json" > "$STUBS/ctl.report"
-run_add pip requests
-t_rc "empty install list" 0
-t_line "nothing to check" "nothing to check: nothing new would be installed (pip): everything named is already present in /pfx/venv"
-t_no "empty install list: no clean line" "checked and clean"
-check "empty install list: scanner not run" no "$(ran osv-scanner)"
-t_line "empty install list: the install runs, no pins" "→ installing: $PY -P -X utf8 -m pip install requests --only-binary=:all:"
+# Empty install list → nothing to check, no outcome line, and no install (B1):
+# the install would resolve again, and a later release would be unchecked.
+for fl in "" --force --allow-unchecked "--force --allow-unchecked"; do
+  fresh; echo "$HG_FIX/pip-report-empty.json" > "$STUBS/ctl.report"
+  # shellcheck disable=SC2086
+  run_add pip $fl requests
+  c="empty install list${fl:+ $fl}"
+  t_rc "$c" 0
+  t_line "$c: nothing to check" "nothing to check: everything named is already satisfied in /pfx/venv (pip) — nothing was installed"
+  t_no "$c: no clean line" "checked and clean"
+  check "$c: scanner not run" no "$(ran osv-scanner)"
+  t_no "$c: no installing line" "→ installing"
+  check "$c: no install" no "$(installed python3)"
+done
 # L3: every report entry must come from a wheel URL.
 REQJ="$HG_FIX/pip-report-requests.json"
 for c in 'sdist|.install[1].download_info.url = "https://files.pythonhosted.org/p/charset_normalizer-3.5.3.tar.gz"' \
@@ -901,7 +934,18 @@ for f in --user "--target ./vendor" "--prefix=/p" "-t ./vendor"; do
 done
 fresh; echo "$HG_FIX/pip-report-empty.json" > "$STUBS/ctl.report"
 run_add pip requests --target ./vendor
-t_line "nothing to check with --target" "nothing to check: nothing new would be installed (pip): everything named is already present in the place pip chooses for --target"
+t_line "nothing to check with --target" "nothing to check: everything named is already satisfied in the place pip chooses for --target (pip) — nothing was installed"
+check "nothing to check with --target: no install" no "$(installed python3)"
+# Every package of the report must come back from the scanner (B2): the
+# right count with one name swapped is not enough.
+fresh; printf '1 requests 2.34.2\n1 charset-normalizer 3.5.3\n1 idna 3.20\n1 urllib3 2.8.0\n1 not-certifi 2026.11.20\n' > "$OSV_SPEC"
+run_add pip requests
+t_rc "scanner missed certifi, count still 5" 3
+t_out "… the missing name" "did not see 'certifi'"
+check "… no install" no "$(installed python3)"
+fresh; printf '1 requests 2.34.2\n1 charset_normalizer 3.5.3\n1 IDNA 3.20\n1 urllib3 2.8.0\n1 certifi 2026.11.20\n' > "$OSV_SPEC"
+run_add pip requests
+t_rc "scanner spells names differently (PEP 503 fold)" 0
 # The time limit.
 fresh; echo 40 > "$STUBS/ctl.sleep"; export HIVEGUARD_ADD_TIMEOUT=10
 run_add pip requests

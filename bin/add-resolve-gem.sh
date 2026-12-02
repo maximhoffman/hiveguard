@@ -12,6 +12,7 @@ _HGR_GEM_LOCAL_TEXT="local .gem files are not covered"
 _HGR_GEM_NOEXPLAIN_TEXT="'--no-explain' would install instead of checking"
 _HGR_GEM_UNREADABLE_TEXT="the output of 'gem install --explain' could not be read"
 _HGR_GEM_WHERE="checked: every gem this install would use — also the ones already installed, at the version that is installed."
+_HGR_GEM_NOTE_AGAIN="gem resolves again at install; a release published since the check would not have been checked"
 _HGR_GEM_IGN_TEXT="'--ignore-dependencies' would make the check install the gem; not covered"
 _HGR_GEM_FILE_TEXT="installing from a Gemfile (-g/--file) is not covered"
 _HGR_GEM_SOURCE_TEXT="a gem source given on the command line is not covered: the check knows packages by their rubygems.org names"
@@ -400,7 +401,7 @@ hg_plan_gem() {
 }
 
 hg_resolve_gem() {
-  local d out err rc msg first n tab
+  local d out err rc msg first n tab name ver
   hg_need gem || return 1
   d="$TMP/gem"
   mkdir -p "$d" || { UNCHECKED_REASON="internal: the working folder for gem could not be made"; return 1; }
@@ -483,9 +484,15 @@ hg_resolve_gem() {
   TREE_MIN=("$n")
   TREE_BASE=("")
   TREE_BASE_SUM=("")
+  # Every gem written to the lockfile must come back from the scanner.
   TREE_NAMES=()
+  while IFS="$tab" read -r name ver; do
+    case " ${TREE_NAMES[*]-} " in *" $name "*) ;; *) TREE_NAMES+=("$name") ;; esac
+  done < "$d/readings.sorted"
+  [ "${#TREE_NAMES[@]}" -ge 1 ] || { _hgr_gem_unreadable; return 1; }
   TREE_SKIP=()
   TREE_FOLD=exact
   TREE_WHERE="$_HGR_GEM_WHERE"
+  TREE_NOTES=("$_HGR_GEM_NOTE_AGAIN")
   return 0
 }

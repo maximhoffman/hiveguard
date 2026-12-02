@@ -24,6 +24,8 @@ cd "$SB/work" || exit 1
 RESOLVER="$HG_REPO/bin/add-resolve-composer.sh"
 W_EMPTY='no composer.json in this folder: resolved in an empty project — Composer picked the newest mutually compatible versions, as installing here would'
 W_COPY="resolved in a throwaway copy of this project's composer.json and composer.lock"
+W_RUNS="the install runs this project's scripts and allowed plugins, which the check ran without"
+N_AGAIN="composer resolves again at install; a release published since the check would not have been checked"
 NOT_TOUCHED='your project was not touched'
 L_NOTHING='Nothing was installed. To install without this check, repeat the command with --allow-unchecked'
 SVN_HINT='the check hid svn from Composer so that it would not write into ~/.subversion; run svn once yourself, then repeat'
@@ -132,6 +134,8 @@ check "1 clean: label" "has 'checking monolog/monolog (composer) before installi
 check "1 clean: count line" "has 'tree checked: 2 packages (composer)' \"\$ADD_OUT\""
 check "1 empty-project where line" "has \"\$W_EMPTY\" \"\$ADD_OUT\""
 check "1 no 'no lockfile' line outside a project" "! has 'this project has no composer.lock' \"\$ADD_OUT\""
+check "1 resolves-again note (final fix wave B3)" "has \"\$N_AGAIN\" \"\$ADD_OUT\""
+check "1 empty project: no project-scripts clause" "! has \"\$W_RUNS\" \"\$ADD_OUT\""
 check "1 composer ran twice" 2 "$(stub_calls composer)"
 check "1 resolution argv" "$(printf 'require\n--no-install\n--no-scripts\n--no-plugins\n--no-interaction\nmonolog/monolog\n')" "$(cat "$STUBS/composer.argv.1")"
 check "1 install argv: composer require <args>" "$(printf 'require\nmonolog/monolog\n')" "$(cat "$STUBS/composer.argv.2")"
@@ -521,6 +525,8 @@ check "7 baseline: exit 0" 0 "$ADD_RC"
 check "7 baseline: dim line for the old finding" "has 'already in your project and unchanged by this add: 1 packages' \"\$ADD_OUT\""
 check "7 copy where line" "has \"\$W_COPY\" \"\$ADD_OUT\" && has \"\$NOT_TOUCHED\" \"\$ADD_OUT\""
 check "7 where line names the folder with ~" "has '(~' \"\$ADD_OUT\" || has \"(\$P)\" \"\$ADD_OUT\""
+check "7 where line: the install runs the project's scripts and allowed plugins" "has \"— your project was not touched; \$W_RUNS\" \"\$ADD_OUT\""
+check "7 copy: resolves-again note" "has \"\$N_AGAIN\" \"\$ADD_OUT\""
 check "7 resolution cwd is the copy, not the project" "grep -q -E '^$SB/tmp/hiveguard-add\.[^/]+/composer/proj\$' \"\$STUBS/composer.cwd.1\""
 check "7 scanner given the new lock and the baseline" 2 "$(grep -c '^-L$' "$STUBS/osv-scanner.argv")"
 check "7 install runs in the project" "$P" "$(cat "$STUBS/composer.cwd")"
@@ -557,6 +563,7 @@ stub_osv 0 "$SB/spec-before"
 run_add composer psr/log
 check "7 nochange: exit 0" 0 "$ADD_RC"
 check "7 nochange: the note" "has 'this add changes nothing: psr/log already in composer.lock; checked as the lockfile has it' \"\$ADD_OUT\""
+check "7 nochange: the resolves-again note too" "has \"\$N_AGAIN\" \"\$ADD_OUT\""
 
 # a manifest-only change: the helper's reason
 cz "" 0; touch "$STUBS/cz.nolock"

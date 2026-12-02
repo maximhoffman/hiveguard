@@ -117,6 +117,22 @@ check "install: no hiveguard variable in its environment" "! grep -E -q '^(TMP|H
 check "install: PATH has no temp folder" "! grep '^PATH=' \"\$STUBS/gem.env\" | grep -q 'hiveguard-add'"
 check "install: cwd is the user's folder" "$SB/work" "$(cat "$STUBS/gem.cwd")"
 check "install: temp folder was gone when it ran" "! grep -q 'hiveguard-add' \"\$STUBS/gem.tmpls\""
+check "clean tree: resolves-again note (final fix wave B3)" "has 'gem resolves again at install; a release published since the check would not have been checked' \"\$ADD_OUT\""
+
+# Every gem written to the lockfile must come back from the scanner (B2): the
+# right count with one name swapped is not enough.
+gem_stub "$HG_FIX/gem-explain-sinatra.txt" 0
+sed 's/^1 tilt 2.9.0$/1 not-tilt 2.9.0/' "$SB/spec-sinatra" > "$SB/spec-sinatra-swap"
+osv_copy "$SB/spec-sinatra-swap"
+run_add gem sinatra
+check "scanner missed tilt, count still 6: exit 3" 3 "$ADD_RC"
+check "… the missing name" "has \"did not see 'tilt'\" \"\$ADD_OUT\""
+check "… gem ran once (no install)" 1 "$(stub_calls gem)"
+sed 's/^1 tilt 2.9.0$/1 Tilt 2.9.0/' "$SB/spec-sinatra" > "$SB/spec-sinatra-case"
+gem_stub "$HG_FIX/gem-explain-sinatra.txt" 0
+osv_copy "$SB/spec-sinatra-case"
+run_add gem sinatra
+check "names compared exactly (gem): 'Tilt' is not 'tilt', exit 3" 3 "$ADD_RC"
 check "check call: gem is started with no variable of its own" "! grep -q 'hiveguard-add' \"\$STUBS/gem.argv.1\""
 
 # --- 2. two headers (V7a/V7b): the repeated rack line is one entry ---------------
