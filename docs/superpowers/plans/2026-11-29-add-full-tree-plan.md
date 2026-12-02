@@ -1885,3 +1885,36 @@ core either: it is a disclosed property (the note line), not a decision the code
 | a resolver needs to know where the copy is and builds the path itself | contract breach (§2.5, P8 table); caught by the test "no resolver temp folder under `$TMP/<manager>/up`" and by the Fable final review |
 | N1–N4, U1: a manager needs a file that D§4.1 does not list | P3 adds it to the table by name **before T11 starts**; T11's test 7 follows the table |
 | a count rule of D§5.1 / D§5.3 gives more than the scanner lists for a real lockfile | the rule is wrong for that format (counts are floors): the minimum for that lockfile becomes the number of named packages; one line in D§5, no amendment |
+
+## 11. Deviations from this plan
+
+Added 2026-12-02 after the build of the flow, the gate, the project copy and the
+resolvers for gem, go, npm and pnpm, uv, cargo, Composer and pip. The tasks above
+are left as written. What was built differently is described in the design,
+**section 15 "Amendments from the build (2026-12-02)"** (D§15); the decisions still
+open are D§16. Yarn and bun (T12) are not compared yet. Statements of this plan that
+no longer hold, one line each:
+
+- §2.2, PATH order ("tool path, then fixed folders, then the caller's PATH; the install inherits that PATH") — the user's absolute entries come before the fixed folders, which are a fallback; the install uses the user's own PATH (D§15.1 F6).
+- §2.2, "resolvers may replace INSTALL_ARGV … go mode C adds `@latest`", and T7 (3) — the go install names the exact resolved version (D§15.10 O1).
+- §2.2 rule 8, "every install line is the manager, its verb, the user's arguments and at most a fixed switch" — go, cargo, pip, npm and pnpm install lines name checked versions (D§15.4 N1, 15.6 Y1, 15.9 C1, 15.10 O1).
+- §2.2 rule 5 and T4 (3), "gem passes its arguments on unread; the only refusals are the two of D§5.4" — every option is read against a table; settings files and the folder are checked (D§15.8).
+- T2 item 5, the outcome truth table — an unknown outcome is "could not be checked" and never installs (D§15.1 F4).
+- T2 item 3, the traps — extended by the tamper checks, the environment restore and cleanup before the install (D§15.1 F1–F3).
+- T1, retry on `i/o timeout` — not retried as built; a defect on the fix list (D§15.2 G4).
+- T1, the scanner command line — it carries the gate's own empty configuration file (D§15.2 G1).
+- T11, stop 14 "the name anywhere on the line counts" — only a definition counts; unreadable lines and files stop (D§15.3 P1).
+- T3 (2), `INSTALL_ARGV=(npm install "${USER_ARGS[@]}")` as final — the resolve step rewrites packages typed without a version (D§15.4 N1, N2).
+- T3, the P8 hook stop list (three files, four variable names) — five files, the settings-file variables, the install-folder keys, strict reading (D§15.4 N3, N4).
+- T3, the pnpm workspace note path — built but switched off; a workspace install in the copy is a stop (D§15.4 N5).
+- T5, install line "the same Python, the user's arguments plus `--only-binary=:all:`" — plus `-P` / `-X utf8` and one `name==version` per checked package (D§15.6 Y1, Y2).
+- T5, configuration tests ("an index-url setting passes", the stop list of eight keys) — an allowlist; an index must be an http(s) address (D§15.6 Y4, Y5).
+- T5, "no Python found → both arrays left empty" — also empty until the Python version is known (D§15.6 Y2).
+- T13 (3) and wave 0c P8 item 3, "`UV_PROJECT_ENVIRONMENT` and the cache stay directly under `$TMP/uv/`" — only the environment folder is there; no cache variable is set and uv's own cache is used, as D§5.3 and D§6 say.
+- T13, the tool-form command — runs in an empty folder with three variables removed and Python downloads off, after the settings stops (D§15.7 U2, U3).
+- T6 (5), `INSTALL_ARGV=(cargo install "${USER_ARGS[@]}")` — crates are named at the checked version; `--locked` is added when every published lockfile was checked (D§15.9 C1).
+- T6, the version requirement character set (blanks allowed) and `--example` as an understood flag — no blanks; `--example` / `--examples` are refused (D§15.9 C4).
+- T6, the published-lockfile table — four more conditions, among them the archive checksum (D§15.9 C3).
+- T7 (1), first call `go env GOMOD GOWORK` — one call `go env GOMOD GOWORK GOFLAGS` with `GOTOOLCHAIN=local`; the GOFLAGS, vendor and toolchain stops are new (D§15.10 O2–O4).
+- T8 (1), `env -u COMPOSER_NO_SECURITY_BLOCKING` and the test "removed for the check" — the variable is inherited unchanged by check and install, as D§5.7 says (D§15.11 M4).
+- T8, the stop list — plugin, repository-type, development-version and download-host stops are new (D§15.11 M1–M3).

@@ -21,6 +21,12 @@ next paragraph.) No new question for the maintainer.
 from evidence — 0.0, fourth and fifth table; 4.1 gains stops 13 and 14 and the rule for
 bun in a project without `bun.lock`; C2 is run and closed (5.7). Two optional probes are
 named in 9.4 (S6, S7). No new question for the maintainer.
+**Amended 2026-12-02 (third pass) after the build:** these parts are built (flow, gate,
+project copy, and the resolvers for gem, go, npm and pnpm, uv, cargo, Composer, pip).
+The task reviews added rules the earlier versions do not have; they are collected in
+**section 15**, and every earlier paragraph they contradict is corrected in place and
+marked "(amended 2026-12-02, see 15.x)". Yarn and bun are still being built and are not
+amended yet (15.5). What the owner still has to decide is **section 16**.
 Tasks: `docs/superpowers/plans/2026-11-29-add-full-tree-plan.md`.
 Baseline: branch `worktree-report-dependency-origin` at `3aef8ca` (the dependency-origin
 build is committed; nothing in this design touches its files except `README.md` and
@@ -233,6 +239,11 @@ already present) prints that fact and ends without a "clean" line (2.6).
 With `--check-only`: 0 for clean and for warn-level findings, 1 for a stopping finding,
 3 for "could not be checked" — also when `--force` / `--allow-unchecked` are present.
 
+(amended 2026-12-02, see 15.1) Two more exit codes exist as built: 128 + the signal
+number when the run is interrupted (2.4), and 126 inside `✖ install failed` when the
+first word of the install command is not a program. An outcome the flow does not know
+is "could not be checked" (exit 3) and never installs, also under `--allow-unchecked`.
+
 ### 2.3 Arguments: every package is checked, nothing passes unread
 
 Today `ARGS[1]` is "the package" and the rest goes to the installer (probe P05:
@@ -242,7 +253,10 @@ Today `ARGS[1]` is "the package" and the rest goes to the installer (probe P05:
 - **Same command with the manager's no-install switch** (gem): the check runs the
   manager's install command with *all* the user's arguments plus the switch. Several
   packages and version flags are honoured by construction, because the resolver that
-  reads them is the one that will install.
+  reads them is the one that will install. (amended 2026-12-02, see 15.8) As built,
+  gem's arguments are no longer passed unread: hiveguard reads every option against
+  a table of `gem install` options first, refuses the ones that would make the check
+  install or read local files, and refuses an option it does not know.
 - **Allowlist** (npm, pnpm, yarn, bun, pip, uv, cargo, go, Composer — where the check has
   to run in a throwaway folder or write a manifest, or, for pip, where an argument can
   make the manager run a package's code before anything is checked — probe V1): every
@@ -302,8 +316,12 @@ Override and end lines:
     --check-only: skipping install
     → installing: <the exact command>
     ✖ install failed (<command> exit <N>)
-    the vulnerability service refused the request (HTTP 403) — retrying (<k> of 3)…
+    the vulnerability service refused the request (HTTP <code>) — retrying (<k> of <N>)…
+    the vulnerability service (OSV) could not be reached — retrying (<k> of <N>)…
     nothing to check: <text from the resolver>
+
+(amended 2026-12-02, see 15.2: the retry line has two forms and carries the real HTTP
+code.)
 
 **Lines printed outside the outcome decision** (as built by T2 and its fix wave,
 2026-12-02; texts exact). The decision function prints every line above; these are the
@@ -352,6 +370,16 @@ check`, `internal: the resolver did not confirm where the lockfile was written`,
 a command that starts with a path or a wrapper would run around the guard; with it
 `--allow-unchecked` has no command either), `internal: the gate gave no package count`,
 `internal: the gate counted no packages in the tree`.
+(amended 2026-12-02, see 15.1) As built the flow gives these as well: `internal: the
+current folder could not be read`, `internal: the temporary folder could not be made`,
+`internal: the temporary folder is not private to you`, `internal: the resolver
+reported nothing to check without saying why`, `internal: the gate's answer could not
+be read`, `internal: a step failed without a reason`, `internal: unknown outcome
+'<state>'`, `internal: no reason was given`, and the three tamper reasons of 15.1:
+`internal: the resolver or a helper tried to replace a part of hiveguard`, `internal:
+the resolver or a helper replaced hiveguard's cleanup of its temp folder`, `internal:
+the resolver replaced a function of the gate or the project helper`. After a tamper
+reason there is no install command, so `--allow-unchecked` does not apply.
 
 **Usage and where hiveguard's flags go.** A usage error (exit 2) prints on stderr:
 
@@ -376,9 +404,9 @@ Reasons are one line, concrete, and carry the tool's own message. The complete l
 | spec in a form that is not covered | `'<spec>' is not a registry package (git, URL, file and alias installs are not covered)` and the per-manager variants of section 5 |
 | resolver failed | `<manager> could not resolve the tree (exit <N>): <its message, cut at 200 chars>` |
 | time limit | `resolving took longer than <S>s` / `the scan took longer than <S>s` |
-| service refused, after retries | `the vulnerability service (OSV) refused the request: HTTP 403 Forbidden (3 attempts)` |
+| service refused, after retries | `the vulnerability service (OSV) refused the request: HTTP 403 Forbidden (<k> attempts)`; for another code `… refused the request: HTTP <code> (<k> attempts)` (amended 2026-12-02, see 15.2) |
 | service unreachable | `the vulnerability service (OSV) could not be reached: <first error line>` |
-| scanner failed otherwise | `the scanner could not check the tree (exit <N>): <first error line>` |
+| scanner failed otherwise | `the scanner could not check the tree (exit <N>): <first error line>`; when nothing usable was printed the message part is `the scanner printed nothing` or `the scanner's output is not a scan result`; when the answer names a file the gate did not hand over, `it listed a file it was not given (<path>)` (amended 2026-12-02, see 15.2) |
 | scanner listed too little | `the scanner read fewer packages than were resolved (<X> of <Y>)` |
 | named package not in the scanner's list | `the scanner did not see '<name>' in the resolved tree` |
 | exit code and output disagree | `the scanner's exit code and its output disagree (exit <N>, <M> packages with findings)` |
@@ -412,9 +440,14 @@ in the first design session (background process, one-second poll, kill parent th
 children, exit 124).
 
 A scan that ends with a service-looking error (stderr matches `403`, `429`, `50x`,
-`Forbidden`, `rpc error`, `connection`, `dial tcp`, `no such host`, `i/o timeout`) is
+`Forbidden`, `rpc error`, `connection`, `dial tcp`, `no such host`) is
 repeated: at most three attempts, pauses 5 s and 15 s
 (`HIVEGUARD_ADD_RETRY_PAUSES`, tests set `0 0`). Any other failure is not retried.
+(amended 2026-12-02, see 15.2) **A network timeout is not retried as built:** a line
+that ends in `i/o timeout` (or `net/http: TLS handshake timeout`) is not recognised as
+a service error, so the run ends "could not be checked" at once, without the two
+repeats. It fails closed; it is a known defect on the list for the final fix wave, not
+a decision. An invalid `HIVEGUARD_ADD_TIMEOUT` falls back to 300.
 The offline-database fallback stays out (audit wave 2).
 
 ### 2.6 "Nothing to check"
@@ -436,9 +469,12 @@ be installed.
 
 The scanner is called once per run:
 
-    osv-scanner scan source --all-packages --format json [--no-call-analysis=go] -L <lock> [-L <lock> …]
+    osv-scanner scan source --all-packages --format json --config <the gate's own empty file> [--no-call-analysis=go] -L <lock> [-L <lock> …]
 
 with stdout and stderr captured to files — stderr is never discarded.
+(amended 2026-12-02, see 15.2: the `--config` word, the "a filter was applied" stop, the
+"file it was not given" stop and the two stricter baseline rules are additions of the
+build.)
 `--no-call-analysis=go` is added by the gate itself, exactly when one of the lockfiles is
 named `go.mod` (the resolvers cannot pass scanner flags). Reason, probe V5(d): for a
 `go.mod` the scanner also tries to analyse which vulnerable functions are called; in the
@@ -1006,8 +1042,13 @@ the quoted reason.
       prefixes (`NPM_CONFIG_TOKEN` showed no effect against the public registry and
       was not tried against one that asks for it); or (b) a name that a copied
       `bunfig.toml` or `.npmrc` refers to as `$NAME` or `${NAME}` (in a project
-      only). A text test that errs toward stopping: the name anywhere on the line
-      counts.
+      only). (amended 2026-12-02, see 15.3) As built, a name counts only where the
+      line **defines** it — `NAME=…` or `export NAME=…` at the start of the line —
+      not anywhere on the line; and a line the reader cannot classify as a setting,
+      or a file it cannot read, stops the run with its own reason: `<file> has a
+      line the check cannot read as a setting; the check cannot tell whether bun
+      takes settings from it` / `<file> could not be read; the check cannot tell
+      whether bun takes settings from it`.
     - → `bun would read <NAME> from <file> when it resolves; the check never copies
       .env files`, hint `set <NAME> in your shell instead of in <file>, then
       repeat` — a variable in the shell reaches the check and the install alike
@@ -1268,6 +1309,12 @@ lockfile.
   - `~/.npmrc`: the word `pnpmfile` on a line that is not a comment (read by pnpm 10,
     ignored by pnpm 11 — the stop holds for both, as for the project `.npmrc` in 4.1).
 
+  (amended 2026-12-02, see 15.4) As built the list is wider: pnpm's second user file
+  `rc` is read next to `config.yaml` in both folders; a variable that points pnpm at
+  another settings file (`…_config_userconfig`, `…_config_globalconfig`) stops the
+  run; a setting that moves pnpm's install folders stops the run; and a settings
+  file with a backslash or a quoted key is refused instead of being searched.
+
   The files are read by hiveguard itself; `pnpm config list` is no longer the source
   (R2 b recorded where each route is honoured, not that the listing shows every one).
   `PNPM_PNPMFILE` is not a route (R2 b) and does not stop.
@@ -1349,8 +1396,11 @@ lockfile.
   lockfile" line of 2.4. Note line, pnpm when a `node_modules` appeared in the copy:
   `note: pnpm resolves a workspace only by installing it — the packages were downloaded
   into a temporary folder and deleted; no script was run`.
-- **Install:** `npm install <args>` / `pnpm add <args>` / `yarn add <args>` /
-  `bun add <args>` in the current folder, the user's arguments unchanged.
+- **Install** (amended 2026-12-02, see 15.4): `npm install <args>` / `pnpm add <args>`
+  in the current folder, where a package typed without a version, or with a tag such
+  as `@latest`, is replaced by `name@<the version the check resolved>`; a version or
+  range the user typed stays as typed. Under `--allow-unchecked` the arguments are
+  unchanged. `yarn add <args>` / `bun add <args>`: not yet amended (15.5).
 
 ### 5.2 pip
 
@@ -1410,9 +1460,10 @@ lockfile.
   **Settings that reach pip without being typed** — `PIP_*` environment variables and
   pip's configuration files can add a requirement file, a constraint file, an editable
   install, `find-links` or `no-binary` to every pip command. Before the dry run hiveguard
-  reads `<python> -m pip config list` and the `PIP_*` variables; a value for
-  `requirement`, `constraint`, `editable`, `find-links`, `no-binary`, `no-index`,
-  `use-pep517` or `config-settings` → NOT CHECKED, `your pip configuration sets
+  reads `<python> -m pip config list` and the `PIP_*` variables. (amended 2026-12-02,
+  see 15.6) As built the rule is the reverse of a stop list: **a setting passes only
+  if it is on a list of settings known not to change what is installed**; any other
+  key → NOT CHECKED, `your pip configuration sets
   '<key>' (<where>), which the check cannot follow`. *To verify by probe **Y4**: what
   `pip config list` prints for file and environment settings, that these keys exist under
   these names, and that a constraint file from the configuration really reaches a dry
@@ -1425,6 +1476,9 @@ lockfile.
 - **Command:**
   `<python> -m pip install <args> --only-binary=:all: --dry-run --quiet --report $TMP/pip/report.json`
   — `<args>` exactly as the user gave them, after every word has passed the table.
+  (amended 2026-12-02, see 15.6) As built, `<python>` is followed by `-P -X utf8` on
+  Python 3.11 and later and by `-X utf8` on 3.7–3.10, in the check and in the
+  install; Python below 3.7 is "could not be checked".
 - **What is checked:** everything the install would **add, upgrade or downgrade** in that
   environment — the report lists the new version of a replaced package (Y1: `urllib3`
   1.26.5 installed, 2.8.0 in the report; the environment's listing byte-identical before
@@ -1467,11 +1521,15 @@ lockfile.
   `uv.lock`, `poetry.lock` or `Pipfile.lock` in the current folder → `note: this project
   is managed by <uv|poetry|pipenv>; pip installs into the environment without updating
   <lockfile>`.
-- **Install:** `<python> -m pip install <args> --only-binary=:all:` — the same Python,
-  the checked command without the dry run. Without the switch the real install could
-  choose a newer release that exists only as source and build it: an unchecked version,
-  after a "clean" line. Under `--allow-unchecked` the install is the plain
-  `<python> -m pip install <args>`.
+- **Install** (amended 2026-12-02, see 15.6): `<python> [-P] -X utf8 -m pip install
+  <args> --only-binary=:all: <name==version for every package of the checked tree>` —
+  the same Python, the checked command without the dry run, and the checked versions
+  named one by one, so pip installs exactly what was looked up. When the user's
+  command or files use pip's hash-checking mode, no versions are added (pip would
+  refuse a pin without a hash). Without the prebuilt switch the real install could
+  choose a release that exists only as source and build it. Under `--allow-unchecked`
+  the install is `<python> [-P] -X utf8 -m pip install <args>`, without the switch
+  and without pins.
 
 ### 5.3 uv
 
@@ -1490,6 +1548,11 @@ is no project to copy.
   resolved either.
 - **Command:** the package and every `--with` value, one per line, on stdin of
   `uv pip compile - -o $TMP/uv/requirements.txt --quiet --no-build`.
+  (amended 2026-12-02, see 15.7) As built the command runs in an empty folder, with
+  `VIRTUAL_ENV`, `CONDA_PREFIX` and `UV_SYSTEM_PYTHON` removed and
+  `UV_PYTHON_DOWNLOADS=never`, and only after uv's settings files and the folders
+  above have been checked for anything that would make the check and the install
+  differ.
   V3 (uv 0.13.6): with `--no-build` P06's marker does not appear, for `uv pip compile`
   and for `uv tool install`, registry and local alike; a registry package that exists
   only as source is refused (exit 1).
@@ -1505,6 +1568,9 @@ is no project to copy.
 - **Where line:** `uv tool install ignores the project in this folder: resolved by uv for
   a new tool environment with the default Python`.
 - **Install:** `uv tool install <args> --no-build`; plain under `--allow-unchecked`.
+  (amended 2026-12-02, see 15.7 and 16.1) The install does **not** name the checked
+  versions; the output says so: `uv resolves again at install; a release published
+  since the check would not have been checked`.
 
 **Project form — `add uv add <packages…>`** (`uv add`: a dependency of the uv project in
 the current folder).
@@ -1583,7 +1649,11 @@ the current folder).
 - **Where line:** `resolved by uv in a throwaway copy of this project (<project folder>,
   as in 5.1) — your project was not touched`; without a `uv.lock` also the "no lockfile" line.
 - **Install:** `uv add <args> --no-build` in the current folder; plain `uv add <args>`
-  under `--allow-unchecked`.
+  under `--allow-unchecked`. (amended 2026-12-02, see 15.7 and 16.1) Not pinned to
+  the checked versions; the same note line as the tool form is printed. As built the
+  resolution also runs with `UV_PYTHON_DOWNLOADS=never`, `--index` is accepted only
+  as an `https://` address without credentials, and a lockfile entry that does not
+  come from a registry stops the run.
 
 `add uv pip install …` and `add uv tool install …` are not forms of this command: `pip`
 or `tool` as the first word → NOT CHECKED, `'uv <word>' is not covered — a tool: hiveguard
@@ -1591,8 +1661,15 @@ add uv <package>; a project dependency: hiveguard add uv add <package>` (section
 
 ### 5.4 gem
 
-- **Arguments:** all passed through (form 1). A word that does not start with `-` and
+- **Arguments** (amended 2026-12-02, see 15.8): every word is read first. An option is
+  looked up in a table of the `gem install` options (abbreviations as RubyGems
+  accepts them); an option outside the table, and the options that would install,
+  read a Gemfile, read local `.gem` files or name another source, end the run as
+  "could not be checked". What passes is handed to gem unchanged. A word that does
+  not start with `-` and
   contains `/` or ends in `.gem` → NOT CHECKED, `local .gem files are not covered`.
+  Before gem runs, the gem settings files and the current folder are checked too
+  (15.8).
 - **Command:** `gem install --explain <args>` in the user's real gem environment.
   Observed on RubyGems 3.0.3.1 (host, V7a) and 3.5.22 (Docker, V7b), the same shape on
   both: exit 0; **one `Gems to install:` header per named gem**, each followed by that
@@ -1613,8 +1690,10 @@ add uv <package>; a project dependency: hiveguard add uv add <package>` (section
   already skips every header line and reads every indented line, so repeated headers
   need no new rule; repeated lines give repeated pairs, which are **de-duplicated**
   before writing. Minimum = number of **distinct** explain lines. No required names
-  (the arguments are passed through unread, so hiveguard does not know which words are
-  gem names).
+  (as built, still none: the option table of 15.8 could now tell gem names from
+  option values, but the resolver hands the gate an empty list of required names —
+  one explain line can stand for several name readings, so there is no single name
+  to require).
 - **No "nothing to check" for gem.** Because a named gem is always listed, exit 0 with a
   header and no gem line does not mean "everything is present"; it is unreadable output
   → NOT CHECKED as above. Section 2.6 applies to pip only.
@@ -1641,8 +1720,10 @@ add uv <package>; a project dependency: hiveguard add uv add <package>` (section
 
 - **Arguments.** Specs: `crate`, `crate@version`. Understood flags: `--version|--vers X`
   (one crate only), `--features|-F X` (repeatable), `--no-default-features`, `--locked`,
-  `--bin X`, `--bins`, `--example X`, `--profile X`, `--debug`, `-j N`, `--root X`, `-q`,
-  `-v`. `--all-features` → NOT CHECKED, `'--all-features' is not covered; name the
+  `--bin X`, `--bins`, `--profile X`, `--debug`, `-j N`, `--root X`, `-q`,
+  `-v`. (amended 2026-12-02, see 15.9: `--example` and `--examples` are refused, and
+  a version must be a full `N.N.N` or a requirement that starts with an operator.)
+  `--all-features` → NOT CHECKED, `'--all-features' is not covered; name the
   features with --features`. `--git`, `--path`, `--registry`, `--index` → NOT CHECKED,
   `'<flag>' installs are not covered (the crate does not come from crates.io)`.
   Crate name, version and feature names are validated against fixed character sets before
@@ -1668,6 +1749,14 @@ add uv <package>; a project dependency: hiveguard add uv add <package>` (section
   | archive downloaded and listed (non-empty listing), no such member | the fresh tree is the only one — checked |
   | anything else (download, listing or extraction failed or empty, time limit) | → NOT CHECKED, `the lockfile '<crate>' was published with could not be read: <curl or tar message>` |
 
+  (amended 2026-12-02, see 15.9) As built the first row has four more conditions,
+  each a NOT CHECKED of the third row's form when it fails: the downloaded archive
+  has the checksum the fresh resolution recorded for that crate; the archive holds
+  the crate's `Cargo.toml` and no file name outside printable ASCII; the lockfile is
+  listed exactly once and under exactly its expected name; and the lockfile, read
+  line by line, lists the crate itself at that version and nothing that does not
+  come from crates.io.
+
 - **Written:** temp folder; the registry index cache in the user's cargo home.
   **Executed:** nothing — no build script, proc-macro or compile step at resolution.
 - **List:** the lockfiles. Minimum per lockfile = number of `[[package]]` blocks with a
@@ -1676,7 +1765,12 @@ add uv <package>; a project dependency: hiveguard add uv add <package>` (section
 - **Where line:** `two trees per crate: a fresh resolution and the lockfile the crate was
   published with (cargo may use either)`; the count line reads `tree checked: <N> packages
   freshly resolved + <M> from published lockfiles (cargo)`.
-- **Install:** `cargo install <args>`.
+- **Install** (amended 2026-12-02, see 15.9): `cargo install` with every crate named
+  as `crate@<the checked version>` and, when every crate's published lockfile was
+  checked, with `--locked`, so cargo builds exactly the checked dependency versions.
+  A crate published without a lockfile is installed without `--locked` and the
+  output says that cargo resolves again. Under `--allow-unchecked`: `cargo install
+  <args>` as typed.
 
 ### 5.6 go
 
@@ -1689,6 +1783,11 @@ add uv <package>; a project dependency: hiveguard add uv add <package>` (section
   binary is produced, source archives are downloaded and unpacked into the temp cache and
   deleted with it. `GOTOOLCHAIN=local` on purpose: a target that needs a newer Go fails to
   resolve instead of downloading and running another toolchain during the check.
+(amended 2026-12-02, see 15.10) As built, four stops come before any resolution: the
+user's own `GOFLAGS` may hold only flags from a short list; a project that builds
+from its `vendor` folder is not covered; a `go` or `toolchain` line that asks for a
+newer Go than the local one is not covered (the install would switch toolchains); and
+a `go version` answer that cannot be read is not covered.
 
 **Mode A — target with a version** (`pkg@v1.2.3`, `pkg@latest`), anywhere. Observed in the
 first session:
@@ -1703,7 +1802,9 @@ The gate's Go flag (section 3) applies here as well: the temp folder has a `go.m
 no source, the situation in which V5(d) saw a clean tree exit 127. (V5 ran hand-written
 files; T7's live check runs a clean mode A target end to end.)
 
-**Which mode** is decided from two `go env` calls made **in the user's own environment**
+**Which mode** is decided from two `go env` calls (amended 2026-12-02, see 15.10: as
+built it is one call, `go env GOMOD GOWORK GOFLAGS`, with `GOTOOLCHAIN=local` and
+nothing else changed) made **in the user's own environment**
 — before the check sets `GOWORK=off` for its own calls, which would make the first one
 print `off` (V6): `go env GOMOD` is `/dev/null` or empty → no project (mode C);
 `go env GOWORK` — empty or `off` means "no workspace", any other value is a workspace.
@@ -1751,7 +1852,9 @@ fixture `tests/fixtures/add-tree/go-list-modb.txt`).
 by Go outside a module (V6: exit 1, `go: 'go install' requires a version when current
 directory is not in a module`), so "what installing there would do" has no
 literal meaning. The check treats the target as `pkg@latest` (Go's own "newest" query —
-hiveguard still picks nothing), runs mode A, and the install uses the same `@latest`.
+hiveguard still picks nothing), runs mode A, and the install names the exact version
+that `@latest` resolved to in the check (amended 2026-12-02, see 15.10; before: "the
+install uses the same `@latest`").
 The output says so (decision D4).
 
 There is no "add this package to the project" mode (`go get`): decision D4 keeps the
@@ -1770,7 +1873,12 @@ meaning of `go install`.
   with this project's go.mod, in a throwaway copy — the tool is built with your project's
   versions`; C `no version given and no go.mod in this folder: checked <target>@latest in
   an empty module — that is what will be installed`.
-- **Install:** `go install <args>`; in mode C each target gets `@latest`.
+- **Install** (amended 2026-12-02, see 15.10): modes A and C — `go install <flags>
+  <target>@<the version the check resolved>` for every target, with the line `checked
+  <target>@<typed> = <resolved>; installing exactly that`; mode B — `go install
+  <args>` unchanged (the project's `go.mod` decides, as in the check). Under
+  `--allow-unchecked` the typed words are installed; in mode C that is a target
+  without a version, which Go refuses outside a module (a known gap, 15.10).
 - **Go's own advisories (decision D3, as the probe leaves it).** D3 says: advisories in
   the standard library never stop `add go`; one dim line with the count and "update Go".
   V5(d) looked for the `stdlib` entry the earlier design session had seen and did not
@@ -1830,6 +1938,19 @@ unless marked.
     `platform`, `secure-http`, `preferred-install` and — the reason the rule was widened
     — `audit.block-insecure`, which on Composer ≥ 2.9 decides whether a vulnerable
     version can be resolved at all (V9). A file that is not valid JSON → NOT CHECKED.
+  - (amended 2026-12-02, see 15.11) As built, globally installed plugins stop the run
+    as well: a global `composer.json` that requires any package or has an
+    `allow-plugins` key, and a global installed-packages list that holds a package of
+    type `composer-plugin`. The check runs without plugins and the install runs with
+    them.
+- **(amended 2026-12-02, see 15.11) The project's own manifest and the resolved
+  lockfile are read as well.** A project that allows a plugin outside a short list of
+  plugins known not to change what is installed, that pins Symfony versions through
+  Flex, that merges other manifests, or that declares any repository other than a
+  Composer-type one, is "could not be checked"; so is a resolved tree with a
+  development version, a package without a downloadable archive, or an archive from
+  a host that is neither a known download host nor a repository the project
+  declares.
 - **A local repository in the project** stops the run before Composer starts (the
   content stop of 4.1; V8 B).
 - **Throwaway project** `$TMP/composer/proj/`, made by the shared project copy of 4.1
@@ -1946,6 +2067,10 @@ unless marked.
 - **Install (new):** `composer require <args>` in the current folder — the user's normal
   Composer with their own configuration (probe 7a: creates `composer.json`,
   `composer.lock`, `vendor/`). `composer global require` is not offered.
+  (amended 2026-12-02, see 15.11 and 15.12) The install is not pinned to the checked
+  versions, and it runs the project's own scripts and the plugins the project
+  allows — the check ran with both off. "Clean" is about the packages, not about
+  what the project's scripts do at install.
 
 ## 6. What is downloaded, what can execute
 
@@ -2283,9 +2408,15 @@ question 9.
 - `add go` does not look at the Go toolchain itself (the standard library); the output
   says so.
 - `uv pip install`, `yarn global add`, `composer global require` are not covered.
-- Between the check and the install the manager resolves again; a release published in
-  those seconds can change the tree. Closing this needs installing from the checked
-  lockfile, which is a different product.
+- Between the check and the install (amended 2026-12-02, see 15.12 — this limit is no
+  longer the same for every manager). pip installs exactly the checked versions of
+  the whole tree; cargo does when the crate was published with a lockfile; go
+  installs the checked version of the tool, and Go's own rules fix the rest. For
+  npm and pnpm only a package typed without a version is fixed, its dependencies
+  resolve again; uv, gem, Composer, and cargo for a crate without a published
+  lockfile resolve again in full — a release published in those seconds can change
+  the tree. The table in 15.12 says, per manager, what a "clean" line does not
+  cover.
 - Not covered, each a NOT CHECKED stop with its reason: git / URL / path / alias specs,
   cargo `--git` / `--path` / other registries / `--all-features`, local `.gem` files, pip
   `--no-binary` and source-only packages (decision D6), Go workspaces and a local
@@ -2635,3 +2766,916 @@ protection, and the habit of typing `--allow-unchecked` forms exactly where it m
 
 *Changes if the answer is option 2:* the pnpm part of task T3 becomes a stop with a
 reason line; probe N6 is not needed.
+
+## 15. Amendments from the build (2026-12-02)
+
+Built and committed: the flow, the gate, the project copy, and the resolvers for
+gem, go, npm and pnpm, uv, cargo, Composer and pip. The task reviews
+added rules that sections 1–14 did not have. They are listed here, per part. Where a
+rule contradicts an earlier paragraph, that paragraph is corrected in place and
+points here. The quoted texts are the ones the tool prints.
+
+Every amendment has four parts. **Rule** — what the tool does now. **Why** — the
+failure it prevents. **Cost** — who is stopped or gets a changed install, and how
+often. **Status** — one of three:
+
+- *owner* — decided by the owner;
+- *orchestrator* — decided by the orchestrator on the owner's behalf during the
+  build, awaiting the owner's confirmation;
+- *live wave* — rests on an assumption about the manager's behaviour that is to be
+  confirmed in the live Docker wave.
+
+No amendment below could be traced to a recorded decision of the owner, so none
+carries *owner*. The ones that change what a user experiences are repeated as
+questions in section 16.
+
+### 15.1 The flow
+
+**F1. A resolver or helper cannot replace a part of hiveguard.**
+- Rule: functions inherited from the caller's shell are removed before anything
+  runs. The gate's and the project helper's functions are made read-only and their
+  checksum is recorded. After every step the flow looks at three things. The step's
+  error output contains a shell message about a read-only function or variable →
+  `internal: the resolver or a helper tried to replace a part of hiveguard`. The
+  cleanup of the temp folder is no longer the flow's own → `internal: the resolver
+  or a helper replaced hiveguard's cleanup of its temp folder`. The checksum
+  differs → `internal: the resolver replaced a function of the gate or the project
+  helper`. Each is "could not be checked", exit 3, and the install command is
+  emptied, so `--allow-unchecked` answers `--allow-unchecked does not apply: there
+  is no install command for this request`.
+- Why: a resolver bug that redefined a gate function would turn the gate into
+  whatever the resolver wrote, and the run could print "clean" without a scan.
+- Cost: the error-output test matches the text, not the cause. A manager whose own
+  error message happens to contain `: readonly variable` stops the run with an
+  internal reason and no override. Not seen in any probe; expected to be rare.
+- Status: orchestrator.
+
+**F2. The install runs in the user's environment, not the check's.**
+- Rule: before the install the flow restores the file-creation mask, removes every
+  exported variable that was not exported when hiveguard started, puts back the
+  values that were, uses the user's own `PATH`, and returns to the folder the
+  command was typed in. If the environment cannot be restored the install does not
+  run (`✖ install failed`, with exit code 125 in the line). The word-splitting
+  setting and the mask are also restored after every step of the check.
+- Why: the check sets switches for its managers (cache folders, "no scripts"). One
+  of them leaking into the real install would install differently from what the
+  user typed, silently.
+- Cost: none for the user.
+- Status: orchestrator.
+
+**F3. The temp folder is removed before the install starts.**
+- Rule: copied settings files (which can hold registry tokens) are deleted before
+  the manager installs. If the folder cannot be removed the tool prints on the
+  error stream `hiveguard add: could not remove its temp folder <folder> — it may
+  hold copied settings files with registry tokens; remove it by hand`.
+- Why: a long install, or one that is interrupted, would otherwise leave copies of
+  token files in the temp area.
+- Cost: none.
+- Status: orchestrator.
+
+**F4. An outcome the flow does not know is "could not be checked" and never installs.**
+- Rule: `internal: unknown outcome '<state>'`, exit 3, no install, also under
+  `--allow-unchecked` and `--force`.
+- Why: a new or misspelt state from a resolver must not fall through to the
+  install branch.
+- Cost: none unless there is a bug; then a stop instead of an install.
+- Status: orchestrator.
+
+**F5. Exit codes as built.**
+- Rule: 0, 1, 2, 3, 4 as in 2.2. In addition 128 + the signal number when the run
+  is interrupted (130, 143, 129), with `✖ NOT CHECKED — hiveguard add was
+  interrupted` / `Nothing was installed.` when that happens before the install.
+  When the first word of the install command is a shell function or alias instead
+  of a program, the install is not started: `hiveguard add: <word> is not a program
+  here (<kind>)`, then `✖ install failed (… exit 126)`, exit 4.
+- Why: a script that calls hiveguard must be able to tell "interrupted" from
+  "stopped by a finding".
+- Cost: none.
+- Status: orchestrator.
+
+**F6. Which programs the check finds, and which the install finds.**
+- Rule: the check looks for its tools in this order: the folders in
+  `HIVEGUARD_TOOL_PATH`; the user's own `PATH` entries that are absolute paths
+  (relative and empty entries are dropped); then the fixed folders
+  `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`
+  as a fallback. The manager is located once and that location is used for the
+  whole check. The install uses the user's own `PATH`; if a different copy of the
+  manager would be found there than the one the check used, the check's folder is
+  put in front for the install.
+- Why: the earlier order put fixed folders before the user's, so an activated
+  environment or a version manager was passed over and the check ran another copy
+  of the manager than the install. A relative `PATH` entry would let a file in the
+  project folder stand in for a tool.
+- Cost: a user who relies on a relative `PATH` entry to find the manager gets
+  `<manager> is not installed`. Rare.
+- Status: orchestrator.
+
+**F7. Lines printed outside the decision function.**
+- Rule: the outcome line and the override lines are printed in one place. The lines
+  that place cannot reach are exactly the ones listed in 2.4 ("Lines printed outside
+  the outcome decision"): the interrupted line, `✖ NOT CHECKED — internal: hiveguard
+  add stopped unexpectedly`, `✖ install failed (hiveguard add stopped during the
+  install step)`, and the dim `bumblebee guard not found — installing without it`.
+- Why: no end of the run may be silent.
+- Cost: none.
+- Status: orchestrator.
+
+**F8. Known gap: note lines appear only after a resolved tree.**
+- Rule: the where line, the note lines and the "no lockfile" line are printed after
+  the resolver and the project check have succeeded. On "nothing to check", and on
+  a "could not be checked" that is overridden with `--allow-unchecked`, no note
+  line is printed.
+- Why it matters: pip's note `bumblebee guard does not cover 'python -m pip'` is
+  therefore missing on exactly the two paths where an install happens without a
+  scanned tree.
+- Cost: a pip user on those two paths is not told that the guard is not in the
+  path.
+- Status: a defect on the list for the final fix wave, not a decision.
+
+### 15.2 The gate
+
+**G1. The scanner runs with the gate's own empty configuration.**
+- Rule: the scanner is started with `--config` pointing at an empty file the gate
+  writes. If the scanner's output nevertheless says that a filter was loaded or that
+  packages were filtered out, the answer is refused as "could not be checked".
+- Why: a scanner configuration in the project or in the user's home can ignore
+  advisories or packages. With it the scanner would answer "no findings" about a
+  vulnerable tree and the gate would accept it.
+- Cost: a user who ignores an advisory on purpose in their scanner configuration
+  still gets the finding in `hiveguard add`. That is intended.
+- Status: orchestrator.
+
+**G2. The answer must be about the files that were handed over.**
+- Rule: an answer that lists a file the gate did not pass → `the scanner could not
+  check the tree (exit <N>): it listed a file it was not given (<path>)`. An empty
+  answer → `the scanner printed nothing`; one that is not a scan result → `the
+  scanner's output is not a scan result`. Packages are compared by ecosystem, name
+  and version, not by name and version alone.
+- Why: without the ecosystem, `foo@1.0.0` in a baseline of one manager would hide
+  `foo@1.0.0` of another as "already in the project".
+- Cost: none.
+- Status: orchestrator.
+
+**G3. A baseline must be the copy made before the add.**
+- Rule: besides the rules of section 3, a baseline is accepted only from the
+  `before` folder of the temp area and only if it is not a symbolic link; otherwise
+  `internal: resolver handed over an invalid tree`.
+- Why: a baseline that is really the new tree hides every finding.
+- Cost: none.
+- Status: orchestrator.
+
+**G4. Retries: two line forms, and a known defect.**
+- Rule: the retry line is `the vulnerability service refused the request (HTTP
+  <code>) — retrying (<k> of <N>)…` or `the vulnerability service (OSV) could not be
+  reached — retrying (<k> of <N>)…`. The final reason for a code other than 403 is
+  `the vulnerability service (OSV) refused the request: HTTP <code> (<k> attempts)`.
+- Known defect: a network timeout (`… i/o timeout`) is not recognised as a service
+  error and is not retried (2.5). The run ends "could not be checked" at once.
+- Cost: on a slow network the user sees a stop where two repeats were promised.
+- Status: the line forms — orchestrator; the timeout — a defect for the final fix
+  wave.
+
+### 15.3 The project copy
+
+**P1. Stop 14 (bun and `.env`) reads definitions, and refuses what it cannot read.**
+- Rule: a variable name counts only where a line defines it (`NAME=…` or `export
+  NAME=…` at the start of the line). A line that is neither a comment, nor empty,
+  nor a definition → `<file> has a line the check cannot read as a setting; the
+  check cannot tell whether bun takes settings from it`. A file that cannot be read
+  → `<file> could not be read; the check cannot tell whether bun takes settings from
+  it`. The stop for a matching name is unchanged: `bun would read <NAME> from <file>
+  when it resolves; the check never copies .env files`, hint `set <NAME> in your
+  shell instead of in <file>, then repeat`.
+- Why: "the name anywhere on the line" stopped projects whose `.env` merely mentions
+  such a name inside a value. But a reader that looks only for definitions can be
+  fooled by a line it does not understand, so such a line stops instead of passing.
+- Cost: a `.env` with a value that spans several lines — a private key in PEM form
+  is the common case — stops every `bun add` in that project. Only bun users are
+  affected; among them it is common enough to annoy. The proposal on the fix list:
+  accept a quoted value that spans lines, after a look at how bun itself reads
+  `.env`.
+- Status: orchestrator; the multi-line case — live wave.
+
+### 15.4 npm and pnpm
+
+**N1. A package typed without a version is installed at the checked version.**
+- Rule: for a package typed as a bare name, or with a tag such as `@latest` or
+  `@next`, the version the manager chose is read from the lockfile the check wrote,
+  and the install names it: `left-pad` becomes `left-pad@1.3.0`. One line per such
+  package: `checked <name>@<typed, or latest> = <version>; installing exactly that`.
+  **A version or range the user typed (`left-pad@^1`) is installed as typed.** The
+  dependencies of the named packages are never fixed: npm and pnpm resolve them
+  again at install. Under `--allow-unchecked` the arguments are unchanged.
+- Why: between the check and the install a new release can be published; without
+  the fixed version the install would take it unchecked after a "clean" line.
+- Cost: the saved requirement in `package.json` is still written by the manager
+  from the exact version (for example `^1.3.0`), as it would be for a bare name.
+  Known over-reach on the fix list: a compound spec such as `name@1 || beta` is
+  treated as a tag and replaced by the exact version, and a name typed twice
+  (`left-pad left-pad@1`) is passed as `left-pad@1.3.0 left-pad@1`.
+- Status: orchestrator. That typed ranges and all dependencies still resolve again
+  is question 16.8.
+
+**N2. When the version cannot be read with certainty, the run stops.**
+- Rule: for npm the version is read from the entry of the package in the folder the
+  add goes into (walking up to the project root), registry entries only; with `-w
+  <workspace>` the entry cannot be located that way. For pnpm it is read from the
+  lockfile's entry for the folder the add goes into (`-w` means the root), and every
+  listing of the package there must agree. Otherwise → `the version <manager> chose
+  for <name> could not be read from <lockfile> with certainty; installing it as
+  typed could pick a different one`.
+- Why: installing a guessed version would be worse than installing as typed; and
+  installing as typed after a "clean" line is the window N1 closes.
+- Cost: `npm install <name> -w <workspace>` without a typed version is "could not
+  be checked". Typing a version (`name@1.3.0`) avoids the stop. Occasional, in
+  workspaces only.
+- Status: orchestrator.
+
+**N3. pnpm settings that point outside what the check reads.**
+- Rule, each before pnpm runs. A variable (any case) `pnpm_config_userconfig`,
+  `pnpm_config_globalconfig`, `npm_config_userconfig` or `npm_config_globalconfig` →
+  `<variable> points pnpm at another settings file; the check does not read it; not
+  covered`, hint `to check, unset <variable> and repeat`. A setting that moves
+  pnpm's install folders (`modules-dir`, `virtual-store-dir`, in the environment, in
+  the user's files or in the project's `.npmrc` / `pnpm-workspace.yaml`) → `<where>
+  sets <key>, which moves pnpm's installed packages where the check does not look;
+  not covered`. The user's files are now five: `config.yaml` and `rc` in each of
+  pnpm's two settings folders, and `~/.npmrc`.
+- Why: the check proves "nothing was installed during the check" by looking for a
+  `node_modules` folder in its copy. A setting that moves that folder elsewhere
+  would let an install pass unseen. A settings file the check does not read can
+  name a hook file.
+- Cost: users who relocate pnpm's folders or keep pnpm settings in a custom file
+  are "could not be checked" until they unset it. Rare.
+- Status: orchestrator.
+
+**N4. Settings files are read strictly.**
+- Rule: a user settings file with a backslash anywhere, or a quoted key → `<file>
+  could not be read by the check (a backslash or a quoted key); it could name a pnpm
+  hook file that way; not covered`.
+- Why: the hook-file test is a text test for the word `pnpmfile`; an escaped
+  spelling of the key would pass it.
+- Cost: a Windows-style path with backslashes in `~/.npmrc` stops every `add pnpm`.
+  Rare on macOS and Linux.
+- Status: orchestrator.
+
+**N5. pnpm inside a workspace ships as a stop.**
+- Rule: a `node_modules` in pnpm's copy after the run → `internal: pnpm installed
+  packages into the copy instead of only resolving`. The note-line path of 5.1
+  (decision D9) is built but switched off.
+- Why: the macOS listing that D9's condition asks for (5.1) has not been run.
+- Cost: on pnpm versions that install inside a workspace despite the lockfile-only
+  switch (11.23 in the probes), `add pnpm` in a workspace is "could not be
+  checked". On versions that honour the switch (11.29) it works.
+- Status: live wave (opens after the macOS listing comes back empty).
+
+**N6. Local archives by name, and the error line.**
+- Rule: a word that names an archive (`.tgz`, `.tar`, `.tar.gz`, in the name or
+  after `@`) is not a registry package and stops with the "not a registry package"
+  reason. The manager's message is looked for in its error output first, then in
+  its normal output; for pnpm a line with `ERR_PNPM_` anywhere wins over a line that
+  starts with `[` and an upper-case code.
+- Why: `foo.tgz` passes the name grammar but is a file to npm.
+- Cost: none.
+- Status: orchestrator.
+
+### 15.5 Yarn and bun — amendments pending
+
+Yarn and bun are still being built in the same resolver file. Their rules in 4.1 and
+5.1 are the design as of the second pass of 2026-12-02 and have **not** been compared
+with code. This heading is the place for their amendments once the task is accepted.
+
+### 15.6 pip
+
+**Y1. The install names every checked version.**
+- Rule: the install is the checked command plus `name==version` for every package
+  of the checked tree, with the line `note: installing exactly the checked
+  versions`. When the user's command or requirement files use pip's hash-checking
+  mode, no version is added: `note: hash-checking mode: the install keeps your
+  pinned hashes; no versions are added`.
+- Why: pip resolves again at install. Without the versions it could pick a release
+  published after the check.
+- Cost: none in the normal case; pip installs what it would have installed a
+  moment earlier. In hash-checking mode the window stays open for any requirement
+  the user did not pin exactly — small, because that mode requires pins.
+- Status: orchestrator.
+
+**Y2. Python is started so that the current folder cannot stand in for pip.**
+- Rule: Python 3.11 and later is started with `-P -X utf8` in the check and the
+  install; 3.7–3.10 with `-X utf8`, and there the run stops when the folder holds
+  something Python would load first: `this folder holds a file named pip that
+  Python would run instead of pip; not covered` (hint `run hiveguard add from
+  another folder`), or `Python <v> puts this folder first on its module path and
+  the folder holds importable files (<name>); the check cannot rule out that one of
+  them runs instead of pip's own code; not covered` (hint `run it from another
+  folder, or use Python 3.11 or newer`). "Importable" is any top-level `.py`,
+  `.pyc`, `.so`, `.pyd` file or a folder with `__init__.py`. Below 3.7: `Python <v>
+  is older than the check supports; not covered`. If Python does not answer the
+  version question: `<python> did not say which Python version it is (exit <N>)`.
+  Until the version is known there is no install command at all.
+- Why: `python -m pip` puts the current folder first on the module path before
+  3.11. A file `json.py` in a freshly cloned project would run inside the check,
+  with the user's rights — the check itself would execute untrusted code.
+- Cost: **high on a common setup.** The macOS system Python is below 3.11; there
+  every `add pip` typed inside a Python project folder (any folder with a `.py`
+  file at the top) is "could not be checked". Question 16.2.
+- Status: orchestrator; owner decision asked in 16.2.
+
+**Y3. Requirement files must be bytes the check reads the way pip does.**
+- Rule: a requirement or constraint file with a NUL byte, a lone carriage return, a
+  control byte other than tab and line feed, the byte 0x85, the Unicode line and
+  paragraph separators, a byte-order mark, invalid UTF-8, or an encoding
+  declaration in its first two lines → `'<file>' has bytes or an encoding line the
+  check cannot read the way pip does; not covered`. `-X utf8` makes pip read the
+  files as UTF-8 too.
+- Why: the check reads the file line by line before pip does. If pip splits lines
+  at a byte the check treats as ordinary text, pip sees a line — for instance a
+  local path that runs build code — that the check never classified.
+- Cost: a requirement file saved with a byte-order mark (some Windows editors) is
+  "could not be checked". Rare.
+- Status: orchestrator.
+
+**Y4. pip settings: only known-harmless keys pass.**
+- Rule: every `PIP_*` variable and every key of `pip config list` must be one of:
+  `index-url extra-index-url trusted-host timeout default-timeout retries cache-dir
+  no-cache-dir proxy cert client-cert disable-pip-version-check no-input quiet
+  verbose pre prefer-binary only-binary upgrade upgrade-strategy user target prefix
+  break-system-packages require-virtualenv keyring-provider no-color progress-bar
+  no-python-version-warning config-file`. Any other key → `your pip configuration
+  sets '<key>' (<source>), which the check cannot follow`. If the list cannot be
+  read: `your pip configuration could not be read (pip config list, exit <N>)`.
+- Why: the earlier rule stopped on eight named keys. A key pip adds later, or one
+  that was forgotten, would have passed unread.
+- Cost: a user with an unusual pip setting is stopped until it is removed or the
+  key is added to the list. Open point on the fix list: `keyring-provider`,
+  `proxy`, `cert` and `client-cert` pass, and `keyring-provider=subprocess` runs
+  the user's own `keyring` program during the check (the user's program, not
+  package code).
+- Status: orchestrator.
+
+**Y5. An index must be an http or https address.**
+- Rule: the value of `-i`, `--index-url`, `--extra-index-url`, on the command line
+  or in a file, that is not an `http://` or `https://` address is treated as a
+  local source and stops with the "local path, archive or URL" reason. From the
+  settings: `your pip configuration sets '<key>' (<source>) to a source that is not
+  an http or https URL; a local source is not covered`.
+- Why: an index given as a folder or `file:` address serves local archives, which
+  pip may build.
+- Cost: users of a local package mirror on disk. Rare.
+- Status: orchestrator.
+
+**Y6. Credentials are masked in what is printed.**
+- Rule: wherever an argument or setting is echoed, `scheme://user:password@` is
+  shown as `scheme://***@`, and the text is cut at 120 characters.
+- Why: an index address with a token would otherwise land in the terminal and in
+  logs.
+- Cost: none.
+- Status: orchestrator.
+
+**Y7. Further stops and lines as built.**
+- Rule: `-r` given as a URL → `… is a URL: the check reads only local requirement
+  files`; more than 20 files → `more than 20 requirement and constraint files in one
+  run; not covered`; `--only-binary` passes only with the value `:all:`;
+  `--require-hashes` is understood in files only. The report is refused when an
+  entry would not come from a prebuilt wheel: `pip's report names a package that
+  would not come from a prebuilt wheel (<name>); not covered`. `VIRTUAL_ENV` that
+  is not a usable path → `VIRTUAL_ENV is set to a path the check cannot use`. Two
+  more note lines: `note: some packages come from <hosts>; advisories are looked up
+  by name on PyPI`, and always `note: bumblebee guard does not cover 'python -m
+  pip'; this install is checked by hiveguard only`.
+- Why: each closes a way for something other than a registry wheel to be installed
+  after "clean", or says plainly what was not covered.
+- Cost: none beyond the cases named.
+- Status: orchestrator. The guard note is question 16.6.
+
+**Y8. Known gaps (fix list, not decisions).**
+- A requirement file can be changed by another process between the check and the
+  install; the install reads it again.
+- When the arguments are refused before Python is asked for its version and the
+  user overrides with `--allow-unchecked`, the install runs without `-P` and `-X
+  utf8`.
+
+### 15.7 uv
+
+**U1. The install is not pinned; the output says so.**
+- Rule: both forms install with the user's arguments plus `--no-build`. Both print
+  `uv resolves again at install; a release published since the check would not have
+  been checked`.
+- Why not pinned: a version handed to `uv tool install` is recorded as the tool's
+  requirement and a version handed to `uv add` is written into the project's
+  manifest. The pin would change what the user asked for.
+- Cost: uv is the one Python route where a release published in the seconds
+  between check and install is installed unchecked after a "clean" line.
+- Status: owner decision pending — question 16.1.
+
+**U2. Tool form: stops for settings the check would not share with the install.**
+- Rule, before uv runs. A uv settings file (the one `UV_CONFIG_FILE` names, the
+  user's `uv.toml`, the system ones) with a `[pip]` section → `<file> has a [pip]
+  section, which changes the check but not the install; not covered`. A settings
+  file that cannot be read, or has a backslash before the first `=` on a line →
+  `<file> could not be read; uv reads its settings from it; not covered`. A
+  `uv.toml`, a `pyproject.toml` with a `[tool.uv]` table, a `.python-version` or
+  `.python-versions` file in the current folder or any folder above it → `<file>
+  can change what 'uv tool install' picks, and the check does not read it; not
+  covered`, hint `run it from a folder outside the project`; the same files above
+  the temp folder → hint `remove that file, or point TMPDIR at another folder`.
+- Why: the check resolves with one uv command (`uv pip compile`) and the install
+  runs another (`uv tool install`). The two do not read the same settings; a
+  setting only one of them reads makes the checked tree and the installed tree
+  differ.
+- Cost: **the tool form stops whenever it is typed inside a uv project** — which
+  is where Python developers usually are. The way out is to change folder.
+  Question 16.4.
+- Status: live wave (lift if `uv tool install` is shown not to read those files).
+
+**U3. Tool form: the check runs in an empty folder with a fixed environment.**
+- Rule: `VIRTUAL_ENV`, `CONDA_PREFIX` and `UV_SYSTEM_PYTHON` are removed for the
+  check and `UV_PYTHON_DOWNLOADS=never` is set (also in the project form). uv's own
+  cache is used in both forms; only the throwaway environment folder of the project
+  form lies in the temp area.
+- Why: with an active environment `uv pip compile` resolves for that environment's
+  Python, while `uv tool install` uses the default one. A Python download during
+  the check would be a large write outside the temp area.
+- Cost: a tool that needs a Python version uv would have to download is "could not
+  resolve" in the check.
+- Status: orchestrator.
+
+**U4. Project form: `--index` and the lockfile are read strictly.**
+- Rule: `--index` is accepted as `https://host[:port]/…` or `name=https://…`
+  without credentials, otherwise `'--index' with a local folder or credentials is
+  not covered`. In the resolved lockfile only known section headers are accepted,
+  byte for byte, else `the uv.lock written by 'uv add' could not be read`. An entry
+  that comes from git, a URL, a path, a folder or a local registry, or an editable
+  or virtual entry that is not a member of the project → `'<name>' in uv.lock does
+  not come from a registry (<kind>); the scanner checks registry names only; not
+  covered`.
+- Why: the scanner looks packages up by registry name. A lockfile entry from git
+  with the name of a clean registry package would be reported clean while other
+  code is installed.
+- Cost: a uv project with a git or path dependency cannot use `add uv add` at all.
+  Not rare in monorepos with internal packages.
+- Status: orchestrator.
+
+**U5. `uv pip` and `uv tool` as first word.**
+- Rule: unchanged reason (5.3), with the hint `a tool named '<word>': hiveguard add
+  uv '<word>>=0'`. There is no install command, so `--allow-unchecked` does not
+  apply.
+- Status: orchestrator.
+
+### 15.8 gem
+
+**R1. Every option is read against a table before gem runs.**
+- Rule: hiveguard holds a table of the long options of `gem install` (taken from
+  RubyGems 3.0.3.1) and matches abbreviations the way RubyGems does. For an option
+  whose value is optional, the next word is taken as its value unless it starts
+  with `-` followed by something — the same choice RubyGems makes. Refused:
+  `'--ignore-dependencies' would make the check install the gem; not covered`;
+  `the option '<o>' lets gem take .gem files from this folder instead of the
+  registry's; not covered` (`--local`, `--both`, `-l`, `-b`); `installing from a
+  Gemfile (-g/--file) is not covered`; `a gem source given on the command line is
+  not covered: the check knows packages by their rubygems.org names` (`--source`,
+  `--clear-sources`, `-s`); `'--no-explain' would install instead of checking`;
+  `the option '<o>' is not known to the check`; `an argument names '--config-file'
+  after a line break; not covered`.
+- Why: the earlier design passed all arguments on unread, on the ground that the
+  check runs gem's own command with a no-install switch. Reviews showed arguments
+  that switch that protection off: `--no-explain` after hiveguard's `--explain`
+  makes the "check" a real install.
+- Cost: an option RubyGems added after 3.0.3.1 is "not known to the check" until
+  it is added to the table. Occasional.
+- Status: orchestrator.
+
+**R2. gem's settings files and the folder are checked.**
+- Rule: the system and user `gemrc` files (or the one `--config-file` or `GEMRC`
+  names; none with `--norc`) are read. `<file> names another gem source; not
+  covered`; `<file> sets default arguments for gem install ('<word>') that the check
+  does not cover`, hint `remove it from <file> or pass it on the command line, then
+  repeat`; a file with any byte outside tab and printable ASCII, or with a
+  construct the reader does not follow (lists, inline collections, anchors, quoted
+  keys with escapes) → `<file> could not be read by the check; not covered`.
+  `RUBYGEMS_GEMDEPS is set, which makes gem read a Gemfile; not covered`, hint
+  `unset RUBYGEMS_GEMDEPS, then repeat`. `.gem` files in the current folder → `this
+  folder holds .gem files (<name>), which gem would use instead of the registry's;
+  not covered`, hint `run from another folder or add --remote`.
+- Why: default arguments in `gemrc` reach gem without being typed, so the table of
+  R1 would not see them. A `.gem` file in the folder is preferred by gem over the
+  registry's — a file of a clean gem's name with other content.
+- Cost: a `gemrc` with a comment in a non-English language (any non-ASCII byte,
+  comments included) stops every `add gem`. A user with a private gem source in
+  `gemrc` cannot use `add gem`.
+- Status: orchestrator.
+
+**R3. The explain output is read strictly.**
+- Rule: the output must start with `Gems to install:`, hold no control or
+  non-ASCII bytes, and every line must read as a gem name and version in the
+  allowed characters; otherwise `the output of 'gem install --explain' could not be
+  read`. The install is `gem install <args>` as typed, not pinned.
+- Cost: none seen; gem resolves again at install (15.12).
+- Status: orchestrator.
+
+### 15.9 cargo
+
+**C1. The install names the checked version and, where possible, uses `--locked`.**
+- Rule: every crate is installed as `crate@<checked version>` (a typed `--version`
+  pair is folded into it), with `checked <crate> <typed, or latest> = <version>;
+  installing exactly that`. When **every** crate of the command was published with
+  a lockfile and that lockfile was checked, `--locked` is added and the output says
+  `installing with --locked: exactly the dependency versions published with <crate>
+  <version>, which were checked`. Otherwise the install runs without it and says,
+  for one crate, `cargo resolves dependencies again at install; a release published
+  since the check, or an older version cargo prefers for this crate, would not have
+  been checked`; for several, the same sentence led by `<names> published no
+  lockfile, so the install runs without --locked:`.
+- Why: the design scanned two trees because it could not tell which one cargo
+  would use. With `--locked` the install is tied to one of the two checked trees.
+- Cost: the user gets the dependency versions the crate's author published, which
+  can be older than a fresh resolution — a changed install compared with typing
+  `cargo install` by hand. A finding in the fresh tree still stops the add although
+  `--locked` would not install that tree. Question 16.5.
+- Status: orchestrator; owner confirmation asked in 16.5.
+
+**C2. Lockfiles are read line by line; anything unexpected is unreadable.**
+- Rule: only the section headers `[[package]]`, `[metadata]`, `[[patch.unused]]`
+  and, inside a package, the lines `name`, `version`, `source`, `checksum` and a
+  `dependencies` list are accepted. Anything else → `the Cargo.lock it wrote could
+  not be parsed` (fresh) or `… could not be read: it could not be parsed`
+  (published). A package whose source is not exactly the crates.io index → `'<name>'
+  in the resolved tree does not come from crates.io (<source, or a local path>); not
+  covered`; in a published lockfile `it holds a package that does not come from
+  crates.io (<name>)`.
+- Why: the minimum count for the gate and the "crates.io only" rule come from this
+  reading. A lenient reader could be made to skip a package.
+- Cost: a lockfile source in the `sparse+` form is refused. Whether cargo ever
+  writes that form into a lockfile was not observed — taken from memory.
+- Status: orchestrator; the `sparse+` point — live wave.
+
+**C3. The published lockfile must belong to the archive cargo would install.**
+- Rule: the archive is downloaded over https only. Its SHA-256 must equal the
+  checksum the fresh resolution recorded for that crate, else `the downloaded
+  archive is not the one cargo would install`. The archive must hold the crate's
+  `Cargo.toml` (`the archive does not hold <n>-<v>/Cargo.toml`), no file name with
+  characters outside printable ASCII in the crate's folder (`the archive holds a
+  file name the check does not trust`), and its lockfile exactly once under exactly
+  the expected name (`the archive holds its lockfile in a form the check does not
+  trust (listed <N> times | listed as '<x>')`). The lockfile must list the crate
+  itself at that version (`it does not list <n> <v>`). Each reason follows `the
+  lockfile '<crate>' was published with could not be read: `. An archive with no
+  lockfile under any spelling → the fresh tree alone is checked.
+- Why: an archive with two entries of the same name, or one spelled `cargo.lock`,
+  can make the check read one file and cargo another.
+- Cost: none seen on real crates.
+- Status: orchestrator.
+
+**C4. Arguments.**
+- Rule: `--example`, `--example=…`, `--examples` → `'<flag>' builds with the
+  crate's development dependencies, which the check does not resolve; not
+  covered`. A version must have no blanks and be either a requirement (starts with
+  `<`, `>`, `=`, `^`, `~`, or contains `*`) or a full `N.N.N` with optional
+  pre-release and build parts, which is taken as exactly that version. `'--version'
+  with more than one crate is not covered (cargo)`. `--root` needs a value that is
+  not empty and does not start with `-`. An argument with a control character is
+  refused.
+- Why: examples pull in a part of the tree the check never resolves. A partial
+  version such as `1.2` means a range to cargo; guessing its meaning would check
+  another version than cargo installs.
+- Cost: `cargo install foo --version 1.2` is "could not be checked"; type `^1.2` or
+  `1.2.0`.
+- Status: orchestrator.
+
+**C5. Another default registry.**
+- Rule: `CARGO_REGISTRY_DEFAULT is set; the install would use another registry than
+  the check; not covered`, hint `unset CARGO_REGISTRY_DEFAULT, then repeat`.
+- Known gap: the same setting written in a cargo configuration file
+  (`registry.default`) is not read.
+- Cost of the gap: a user whose cargo configuration names another default registry
+  gets a tree checked by crates.io names while cargo installs from that registry.
+- Status: the stop — orchestrator; the gap — live wave and fix list.
+
+### 15.10 go
+
+**O1. The install names the version the check resolved.**
+- Rule: with a version or outside a project, every target is installed as
+  `<target>@<resolved version>`, with `checked <target>@<typed> = <resolved>;
+  installing exactly that`. If the chosen version cannot be read: `the version go
+  get chose for <target> could not be read`. Inside a project without a version the
+  install is unchanged — the project's `go.mod` fixes the versions.
+- Why: `@latest` at install is a second lookup; a release published in between
+  would be built unchecked.
+- Cost: none.
+- Known gap: under `--allow-unchecked` the typed words are installed; outside a
+  project without a version Go refuses that command.
+- Status: orchestrator.
+
+**O2. A project that builds from its vendor folder is not covered.**
+- Rule: `the project builds from its vendor folder; the check reads the registry,
+  not that folder; not covered`.
+- Why: Go then compiles the sources in `vendor/`, which can differ from the
+  published modules the scanner looks up by name and version.
+- Cost: `add go <tool>` without a version inside a vendoring project stops; naming
+  a version (`<tool>@latest`) installs it on its own and works.
+- Status: orchestrator.
+
+**O3. A request for a newer Go than the local one is not covered.**
+- Rule: the `go` and `toolchain` lines of the project's `go.mod` (inside a project)
+  and of the target's own `go.mod` (otherwise) are compared with the local Go. `<who>
+  asks for Go <v> (<go|toolchain> line); the local Go is <l>; the install would
+  switch toolchains, which the check does not cover`, hint `update Go, then repeat`.
+  Not comparable → `the Go version <who> asks for (<kind> line: <v>) could not be
+  compared with the local Go (<l>)`. `go version` unreadable → `the local Go
+  version could not be read (go version printed: <first line>)`.
+- Why: the check runs with toolchain switching off. The install would download and
+  run another Go — a program the check never looked at.
+- Known gap: the user's own toolchain setting (the `GOTOOLCHAIN` variable or `go
+  env -w`) is never read. With a setting that forces a specific toolchain the
+  install switches although no `go.mod` line asks for it.
+- Cost: users on an older Go are stopped for tools that need a newer one, with a
+  clear way out.
+- Status: orchestrator; the gap — live wave and fix list.
+
+**O4. The user's `GOFLAGS` may hold only known flags.**
+- Rule: `-modcacherw -trimpath -v -x -mod=readonly -mod=mod` pass. Anything else →
+  `your GOFLAGS setting (<value>) changes what go install builds; the check does not
+  cover it`. The value is read with one `go env GOMOD GOWORK GOFLAGS` call in the
+  user's environment; unreadable → `the output of go env could not be read`.
+- Why: the check replaces `GOFLAGS` for its own calls. A user flag such as
+  `-mod=vendor` or `-modfile=…` applies at install only.
+- Cost: a user with, say, `-buildvcs=false` in `GOFLAGS` is stopped. Occasional.
+- Status: orchestrator.
+
+**O5. Arguments and outputs are read strictly.**
+- Rule: flags are understood only before the first target; `-tags` and targets
+  have fixed character sets; a control character in any argument is refused. Mixed
+  targets → usage error `go: name a version on every package or on none of them`.
+  `the output of go list could not be read`; `the go.mod written by go get could not
+  be read`; `the go.mod of <m>@<v> could not be read from the check's download`;
+  `this project's go.mod (<path>) could not be read`; `internal: go list built
+  <m>@<v>, which the resolved go.mod does not list`.
+- Cost: none seen.
+- Status: orchestrator.
+
+### 15.11 Composer
+
+**M1. Plugins stop the run — the project's and the global ones.**
+- Rule, project: a plugin the project allows (`allow-plugins`) that is not on the
+  list below → `plugin '<name>' is allowed in this project; the check runs without
+  plugins and cannot tell whether it changes what is installed`. An `allow-plugins`
+  that is `true` or not a table counts as "every plugin". Known not to change what
+  is installed: `composer/installers`, `phpstan/extension-installer`,
+  `dealerdirect/phpcodesniffer-composer-installer`,
+  `composer/package-versions-deprecated`, `ergebnis/composer-normalize`,
+  `pestphp/pest-plugin`, `infection/extension-installer`, `symfony/runtime`, and two
+  conditional entries: `symfony/flex` only when the project has no
+  `extra.symfony.require`, `bamarni/composer-bin-plugin` only without
+  `extra.bamarni-bin`. With them: `this project pins Symfony versions through the
+  Flex plugin (extra.symfony.require); the check runs without plugins and would
+  resolve another tree; not covered`. Also `this project merges other composer.json
+  files through the merge plugin (extra.merge-plugin); …`.
+- Rule, global: `<file> may install global Composer plugins, which the check runs
+  without; not covered` when the global `composer.json` requires any package or has
+  an `allow-plugins` key; `<file> installs the global Composer plugin '<name>',
+  which the check runs without; not covered` for an installed package of type
+  `composer-plugin`.
+- Why: the check runs with plugins off, the install with them on. A plugin can
+  change which versions are chosen (Flex with a Symfony version pin) or add
+  packages.
+- Cost: **two common over-stops.** Symfony projects that pin their Symfony version
+  through Flex — the standard Symfony skeleton does — cannot use `add composer`.
+  Any developer with a global tool (`composer global require …`), plugin or not,
+  cannot use it either. Question 16.3. Open point: Flex without the pin counts as
+  harmless, yet it also unpacks `*-pack` packages after the install.
+- Status: orchestrator; the Flex points — live wave; the over-stops — 16.3.
+
+**M2. Only Composer-type repositories; only known download hosts.**
+- Rule: a repository of any type other than `composer` (entries that switch a
+  repository off pass) → `this project takes packages from a '<type>' repository;
+  the scanner checks registry names only; not covered`. In the resolved lockfile:
+  `<n> has no downloadable archive in the lockfile (a source checkout or no dist);
+  …`; `<n> is locked to a '<t>' dist; …` (only zip and tar pass); `<n> is downloaded
+  from <host>, neither a Packagist download host nor a composer repository this
+  project declares; not covered` — the hosts are `api.github.com`, `gitlab.com`,
+  `api.bitbucket.org`, `bitbucket.org` and the hosts of the project's declared
+  Composer-type repositories. Metapackages (no archive by nature) pass and are not
+  counted.
+- Why: the scanner looks a package up by its Packagist name. A `vcs` or `package`
+  repository can serve other code under a clean name.
+- Cost: projects with a `vcs` repository (a fork of a library, a private package
+  on GitHub) are "could not be checked" — common in company projects. Known
+  over-stops on the fix list: a host written with a trailing dot, and an entry that
+  was already in the project's lockfile with a source only. A declared
+  Composer-type repository is trusted for names and hosts.
+- Status: orchestrator; growing the host list needs evidence.
+
+**M3. Development versions.**
+- Rule: a typed spec for a branch → `'<spec>' asks for a development branch; the
+  scanner cannot match a branch to advisories; not covered`. In the resolved tree:
+  `composer resolved <n> to the development version <v>; …`.
+- Cost: a project that already locks one `dev-` package cannot add anything.
+- Status: orchestrator.
+
+**M4. Composer's own refusal is recognised narrowly.**
+- Rule: the reason `Composer itself refuses <package>: every version that matches
+  has known security advisories (<ids>)` is given only when Composer's message has
+  the advisory wording and exactly one problem with one item. Any other shape is the
+  ordinary "could not resolve" reason. The variable
+  `COMPOSER_NO_SECURITY_BLOCKING` is neither set nor removed: the check and the
+  install both inherit the user's value (as 5.7 says; the plan said "removed").
+- Why: with two problems in one message the reason would name the wrong package.
+- Cost: none.
+- Status: orchestrator.
+
+**M5. Reading failures and the svn hint.**
+- Rule: `your global Composer configuration (<file>) could not be read: …`;
+  `composer wrote a lockfile the check cannot read`; `composer wrote a lockfile
+  without packages; there is no tree to check`. The svn rule and its hint are as in
+  5.7.
+- Status: orchestrator.
+
+### 15.12 What "clean" does not cover, per manager
+
+"Clean" means: the scanner knows no advisory for the packages of the tree the check
+resolved. It never means the packages' code is safe. What the install can still do
+differently from the checked tree:
+
+| Manager | Installs the checked versions? | Not covered by "clean" |
+|---|---|---|
+| npm, pnpm | only a package typed without a version; typed ranges and all dependencies resolve again | a release published between check and install, for a range or a dependency; install scripts of packages (the bumblebee guard's job, 6.1); the project's own scripts |
+| yarn, bun | not amended yet (15.5) | — |
+| pip | yes, every package of the tree; not in hash-checking mode | packages already installed; a requirement file changed between check and install; the catalogue of the bumblebee guard (`python -m pip` goes around it) |
+| uv | no | the whole tree resolves again at install |
+| gem | no | the whole tree resolves again; native extensions are built at install |
+| cargo | the crate yes; its dependencies only with `--locked` (crate published with a lockfile) | without a published lockfile the dependencies resolve again; build scripts run at install; a default registry named in a cargo configuration file |
+| go | yes outside a project or with a version; inside a project the project's `go.mod` decides | the Go toolchain and standard library themselves (the output says so); the user's own toolchain setting |
+| Composer | no | the tree resolves again; **the project's own scripts and the plugins it allows run at install** — the check ran with both off; a declared Composer-type repository is trusted |
+
+For every manager: the override paths are the user's own. `--allow-unchecked`
+installs the command as typed, without the fixed versions, and `--force` installs
+despite findings.
+
+## 16. Open decisions for the owner
+
+**Where this stands.** Everything except Yarn and bun is built. No built rule lets an
+unchecked tree be called "clean" as far as the reviews found; every open point
+below errs toward stopping, or is a window the output already names. Yarn and bun
+are still in work and are not in this list.
+
+**What remains for you.** Eight decisions. Three are about users being stopped too
+often (16.2, 16.3, 16.4), three about what the install does after the check (16.1,
+16.5, 16.8), one about the second protection layer (16.6), one about your own
+machine (16.7). None blocks the remaining build; 16.2 and 16.3 should be settled
+before a release, because they decide whether the tool is usable on the two most
+common setups they touch.
+
+**Recommendation in one line.** Fix 16.2 and the global half of 16.3 in the final
+fix wave; keep 16.1, 16.4 and 16.8 as built until the live wave has evidence;
+confirm 16.5; schedule 16.6 as its own small task; remove the three entries of 16.7.
+
+| # | Fact | Covered now | What remains | Proposal | Effort |
+|---|---|---|---|---|---|
+| 16.1 | uv installs are not pinned to the checked versions | a note line says uv resolves again | a release published between check and install | keep; probe a constraints file in the live wave | probe: 1–2 h |
+| 16.2 | below Python 3.11, `add pip` stops in any folder with importable files | fail-closed stop with a hint | unusable inside projects on the macOS system Python | run check and install from an empty folder | about half a day plus a core review |
+| 16.3 | Composer stops for Flex version pins and for any global package | fail-closed stops | Symfony projects and developers with global tools cannot use `add composer` | narrow the global stop now; Flex after the live wave | global: 1–2 h; Flex: live wave |
+| 16.4 | `add uv <tool>` stops inside any uv project | fail-closed stop with a hint | the tool form is unusable where developers work | keep until the live wave; then lift or keep | probe: 1–2 h |
+| 16.5 | cargo installs with `--locked` when the published lockfile was checked | install equals a checked tree | users get the author's versions, not the newest | confirm as built | none |
+| 16.6 | the bumblebee guard does not see `python -m pip` | a note line (missing on two paths) | the guard's catalogue is not consulted for pip | check the report against the catalogue inside hiveguard | one task plus review |
+| 16.7 | three Go module cache entries left in your home by an early test run | nothing | they stay until removed | remove | minutes, by you |
+| 16.8 | npm and pnpm fix only packages typed without a version | a line per fixed package | ranges and all dependencies resolve again, with no line saying so | print a note now; decide on a full fix later | note: under 1 h |
+
+### 16.1 uv: install the checked versions, or keep the note?
+
+- The fact: `add uv <tool>` and `add uv add <package>` check one resolution and
+  then let uv resolve again. The output says `uv resolves again at install; a
+  release published since the check would not have been checked`.
+- What it costs today: a release published in the seconds between the check and
+  the install is installed unchecked after a "clean" line. pip, cargo and go no
+  longer have this window; uv does.
+- The options: (a) keep as built; (b) hand uv the checked versions of the named
+  packages — the version then lands in the tool's record or in the project's
+  manifest, which changes what the user asked for (`requests` becomes
+  `requests==2.32.3` in `pyproject.toml`); (c) hand uv the checked versions of the
+  whole tree as constraints that are not recorded — UNVERIFIED whether uv accepts
+  that for both commands without recording it.
+- Recommendation: (a) for this release, and probe (c) in the live wave. If (c)
+  works, adopt it; it closes the window without changing the user's files. Do not
+  take (b): a tool that rewrites what you asked for into an exact pin will be
+  switched off.
+
+### 16.2 pip below Python 3.11: the stop in project folders
+
+- The fact: Python before 3.11 loads code from the current folder ahead of pip's
+  own. The check therefore stops when the folder holds any top-level `.py` file or
+  package folder: `Python <v> puts this folder first on its module path and the
+  folder holds importable files (<name>); …`.
+- What it costs today: the macOS system Python is below 3.11. A user on it gets
+  "could not be checked" for every `add pip` typed inside a Python project — the
+  place where it is typed most. The hint (another folder, or a newer Python) works
+  but will be felt as the tool being broken.
+- The options: (a) keep the stop; (b) run the check and the install from an empty
+  folder, with every relative path in the arguments made absolute — the folder's
+  files then cannot be loaded, and no stop is needed; (c) drop the stop and accept
+  that a cloned project can run code inside the check.
+- Recommendation: (b), in the final fix wave. It touches the argument reader,
+  which is critical core, so it needs the core review. Not (c): it brings back the
+  defect this build exists to close (the check itself running untrusted code).
+
+### 16.3 Composer: Symfony Flex projects and global tools
+
+- The fact: the check runs with plugins off. It stops when the project pins its
+  Symfony version through Flex, and when the user's global Composer setup requires
+  any package at all — plugin or not.
+- What it costs today: the standard Symfony project layout has that pin, so
+  Symfony projects cannot use `add composer`. Developers with any global Composer
+  tool cannot use it in any project.
+- The options, global tools: (a) keep; (b) stop only when an installed global
+  package really is a plugin — the tool already reads that list. Flex: (a) keep the
+  stop; (b) teach the check the pin (apply the same version limit itself); (c) let
+  the check run with Flex enabled — which runs plugin code during the check.
+- Recommendation: global tools (b) now — small, and no loss of safety, because a
+  package that is not a plugin does not run in Composer. Flex (a) until the live
+  wave has shown what Flex changes; then (b) if the pin is the only effect. Never
+  (c).
+
+### 16.4 uv tool form: the stop inside projects
+
+- The fact: `add uv <tool>` stops when the current folder, or one above it, has a
+  uv settings file, a `pyproject.toml` with uv settings or a Python version file.
+  The reason is caution: it is not established that `uv tool install` ignores them.
+- What it costs today: the tool form is "could not be checked" inside most uv
+  projects. The way out — change folder — is easy but unexpected.
+- The options: (a) keep until measured; (b) lift now.
+- Recommendation: (a), with the measurement in the live wave. If `uv tool install`
+  is shown not to read those files, lift the stop for the ones it ignores. If
+  lifted wrongly, the check and the install could use different Python versions or
+  indexes and "clean" would be about another tree.
+
+### 16.5 cargo: `--locked` added by hiveguard
+
+- The fact: when a crate was published with a lockfile and that lockfile was
+  checked, hiveguard adds `--locked` to the install, and says so.
+- What it costs today: the user gets the dependency versions the author published.
+  They can be older than what plain `cargo install` would pick, including versions
+  with fixes missing — but those versions were scanned, and a finding stops the
+  add. A finding in the fresh tree also stops the add although that tree is then
+  not the one installed.
+- The options: (a) keep; (b) never add it and print the "resolves again" note for
+  every crate; (c) keep, and with `--locked` count only the published tree.
+- Recommendation: (a). It is the only way the cargo install equals a checked tree.
+  (c) is a reasonable later refinement; it removes an over-stop, not a risk.
+
+### 16.6 The bumblebee guard and `python -m pip`
+
+- The fact: the guard wraps the command `pip`. hiveguard installs with `<python>
+  -m pip`, so that the Python that was checked is the one that installs. The guard
+  never sees that command. A note says so, except on two paths (15.1, F8).
+- What it costs today: for pip installs through `hiveguard add`, the guard's
+  catalogue of known-compromised packages is not consulted. The advisory scan still
+  runs. Section 10 also records that the guard's install-time coverage was observed
+  for npm, pnpm and bun only — whether its catalogue holds Python packages at all
+  has to be looked at first.
+- The options: (a) keep the note; (b) install through the bare `pip` so the guard
+  wraps it — and lose the guarantee that the checked Python installs; (c) inside
+  hiveguard, compare the name and version pairs of pip's report with the guard's
+  catalogue before the install.
+- Recommendation: (c), as its own task after the fix wave, starting with a look at
+  what the catalogue holds for Python. Fix the two missing note paths in the fix
+  wave regardless.
+
+### 16.7 Three entries in your Go module cache
+
+- The fact: an early test run downloaded three modules into `~/go/pkg/mod`:
+  `rsc.io/quote@v1.5.2`, `rsc.io/sampler@v1.3.0`,
+  `golang.org/x/text@v0.0.0-20170915032832-14c0d48ead0c`. The tests now keep Go's
+  cache in a temp folder.
+- What it costs today: nothing functional. They are ordinary, checksum-verified
+  module copies; Go would download them again if a project needed them. They are a
+  trace of a test in your home folder, which the build's own rule forbids.
+- The options: keep, or remove those three (their folders and download records
+  are read-only and need their permissions changed first; not `go clean -modcache`,
+  which empties the whole cache).
+- Recommendation: remove them, so the home folder is as it was. It is your folder,
+  so no session did it.
+
+### 16.8 npm and pnpm: ranges and dependencies still resolve again
+
+- The fact: only a package typed without a version is fixed to the checked
+  version. `left-pad@^1` is installed as typed, and the dependencies of every
+  package are resolved again by the manager at install. No line says so — unlike
+  uv and cargo.
+- What it costs today: the same window as 16.1, for most of the tree. The task
+  brief for this amendment described npm and pnpm as "install exactly the checked
+  version"; that holds for the named package only.
+- The options: (a) keep and add a note line like uv's; (b) install from the
+  checked lockfile — copy it into the project and let the manager install from it;
+  this is what section 10 called "a different product"; (c) keep silent.
+- Recommendation: (a) now — an honest line costs little. (b) is the real fix and
+  deserves its own stage, because it means hiveguard writes a file into the user's
+  project.
+
+### 16.9 Confirmation of the rules decided during the build
+
+Every amendment of section 15 marked *orchestrator* was decided without you. Most
+only add stops for unusual setups. The ones that change what an ordinary user sees
+are 16.1–16.8 and these, which need a yes or no rather than a discussion: the
+install naming checked versions for pip, go, cargo and npm/pnpm (15.4 N1, 15.6 Y1,
+15.9 C1, 15.10 O1); gem options read against a table (15.8 R1); Composer projects
+with a `vcs` repository not covered (15.11 M2); pnpm inside a workspace shipped as
+a stop until the macOS listing is run (15.4 N5).

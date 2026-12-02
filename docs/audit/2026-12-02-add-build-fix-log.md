@@ -110,6 +110,21 @@ Source: Sonnet re-review and Opus round 2, 2026-12-02.
 2. **No version pin** (it would be written into the tool receipt or the
    manifest). Owner decision.
 
+## Found while folding the amendments into the design (Fable, 2026-12-02)
+
+1. **go, mode C under `--allow-unchecked`** installs the typed word without a
+   version, which Go refuses (`bin/add-resolve-go.sh:702`).
+2. **gem and Composer installs resolve again in full and print nothing about
+   it**; only uv says so. Add the same one-line note.
+3. **Composer's where line does not say** that the install runs the project's
+   scripts and allowed plugins, which the check ran without.
+4. **cargo with `--locked`: a finding in the fresh tree still stops the add**
+   although that tree is not installed. Over-stop; design 16.5 option c.
+5. **npm/pnpm: a typed range is installed as typed** and resolves again, with
+   no note line (`bin/add-resolve-node.sh:538`). Design 16.8.
+6. **The tamper test matches error text** (`bin/safe-add:342`): a manager
+   message containing ": readonly variable" stops the run with no override.
+
 ## Shared test helpers (`tests/add-helpers.sh`)
 
 1. **The colour strip fails on invalid bytes under a UTF-8 locale**, so the
