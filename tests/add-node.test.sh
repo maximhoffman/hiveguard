@@ -725,27 +725,28 @@ else
   printf 'skip npm missing: a real node manager is reachable on the case PATH\n'
 fi
 
-# --- 14. yarn and bun until T12 ---------------------------------------------------------
+# --- 14. yarn and bun: a word the check refuses (their branch: add-node-yarn-bun.test.sh)
 for m in yarn bun; do
   clr; stub_reset "$m"; stub_tool "$m" 0
-  run_add "$m" left-pad
+  run_add "$m" left-pad --foo
   check "$m: exit 3" 3 "$ADD_RC"
-  t "$m: no resolver yet" why "internal: no resolver for $m"
+  t "$m: an unknown flag is refused" why "'--foo' is not understood by the check ($m)"
   t "$m: no first line (no label)" nouth "hiveguard add: checking"
   t "$m: nothing run" notrun "$m"
-  run_add --allow-unchecked "$m" left-pad -D
+  run_add --allow-unchecked "$m" left-pad --foo
   check "$m --allow-unchecked: exit 0" 0 "$ADD_RC"
-  t "$m --allow-unchecked: the plain install" filel "$STUBS/$m.argv" "$(nl add left-pad -D)"
-  t "$m --allow-unchecked: the guard word" outl "→ installing: $m add left-pad -D"
+  t "$m --allow-unchecked: the plain install" filel "$STUBS/$m.argv" "$(nl add left-pad --foo)"
+  t "$m --allow-unchecked: the guard word" outl "→ installing: $m add left-pad --foo"
 done
 
 # --- 15. names and state (rules 2, 3): a static check of the resolver's text ----------
 # Comment lines and single-quoted text (awk and jq programs) are left out.
 SRC="$(grep -v -E '^[[:space:]]*#' "$HG_REPO/bin/add-resolve-node.sh" | sed "s/'[^']*'/''/g")"
+_srcq() { grep -q "$@" <<< "$SRC"; }  # a here-string: no early-closed pipe under pipefail
 bad="$(printf '%s\n' "$SRC" | sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z0-9_]*\)[[:space:]]*()[[:space:]]*{.*/\1/p' \
        | grep -v -E '^(hg_plan_node|hg_resolve_node|_hgr_node_[A-Za-z0-9_]+)$')"
 check "names: every function is hg_plan_node, hg_resolve_node or _hgr_node_*" "" "$bad"
-t "names: both public functions defined" eval 'printf "%s\n" "$SRC" | grep -q "^hg_plan_node()" && printf "%s\n" "$SRC" | grep -q "^hg_resolve_node()"'
+t "names: both public functions defined" eval 'grep -q "^hg_plan_node()" <<< "$SRC" && grep -q "^hg_resolve_node()" <<< "$SRC"'
 CMDPOS='(^|[;&|{(]|[[:space:]](then|do|else|\|\||&&))[[:space:]]*'
 bad="$(printf '%s\n' "$SRC" | grep -E "${CMDPOS}(export|declare[[:space:]]+-x|exit|hg_exit|trap|umask|shopt|eval|pushd|ulimit|set[[:space:]]+[-+])([[:space:]]|;|\$)")"
 check "state: no export, exit, trap, umask, shopt, eval, set" "" "$bad"
@@ -754,8 +755,8 @@ check "state: no cd outside _hgr_node_in" "" "$bad"
 bad="$(printf '%s\n' "$SRC" | grep -E '(^|[^A-Za-z0-9_$])(PATH|IFS|TMP|MGR|USER_ARGS|LANG|HOME|TMPDIR|LC_[A-Z_]*|_HG_[A-Za-z0-9_]*|_HGP_[A-Za-z0-9_]*|HG_[A-Za-z0-9_]*|GATE_[A-Za-z0-9_]*|PROJ_[A-Za-z0-9_]*)(\[[^]]*\])?\+?=' \
        | grep -v -E '(^|[^A-Za-z0-9_])IFS= read|local IFS|env LC_ALL=C')"
 check "state: no assignment to the protected names" "" "$bad"
-t "rule 4: INSTALL_ARGV built in one assignment per manager" eval '[ "$(printf "%s\n" "$SRC" | grep -c "INSTALL_ARGV=(")" -ge 4 ] && ! printf "%s\n" "$SRC" | grep -q "INSTALL_ARGV+="'
-t "rule 6: never return \"\$rc\"" eval '! printf "%s\n" "$SRC" | grep -q -E "return \"?\\\$"'
+t "rule 4: INSTALL_ARGV built in one assignment per manager" eval '[ "$(printf "%s\n" "$SRC" | grep -c "INSTALL_ARGV=(")" -ge 4 ] && ! _srcq "INSTALL_ARGV+="'
+t "rule 6: never return \"\$rc\"" eval '! _srcq -E "return \"?\\\$"'
 bad="$(printf '%s\n' "$SRC" | grep -E 'USER_ARGS' | grep -v -E '"\$\{USER_ARGS\[@\]\}"|"\$\{USER_ARGS\[\$[a-z_]+\]\}"|\$\{#USER_ARGS\[@\]\}')"
 check "rule 5: USER_ARGS only as \"\${USER_ARGS[@]}\", by index or counted" "" "$bad"
 
