@@ -61,7 +61,7 @@ T12 (same file).
 
 Source: Opus fix wave and Sonnet re-review, 2026-12-02.
 
-1. **The guard note is not printed on two paths.** safe-add prints
+1. **The guard note is not printed on two paths.** safe-add prints — closed 2026-12-03: the note now prints on every path
    `TREE_NOTES` only after a resolved tree, so "bumblebee guard does not cover
    'python -m pip'" is missing on "nothing to check" and on an
    `--allow-unchecked` install. Needs a safe-add change.
@@ -77,7 +77,7 @@ Source: Opus fix wave and Sonnet re-review, 2026-12-02.
    check and the install from an empty folder with every relative path made
    absolute.
 
-5. **A plan-phase refusal under `--allow-unchecked` installs without `-P` /
+5. **A plan-phase refusal under `--allow-unchecked` installs without `-P` / — closed 2026-12-03: the override carries the isolation flags by Python version
    `-X utf8`**, because the Python version is not known in the pure plan.
    Decide in the final review whether the override path asks the version first.
 
@@ -98,31 +98,31 @@ Source: Sonnet re-review and Opus round 2, 2026-12-02.
 
 ## T6 — cargo (`bin/add-resolve-cargo.sh`)
 
-1. **`registry.default` in a cargo config file is not read** (only the
+1. **`registry.default` in a cargo config file is not read** (only the — closed 2026-12-03: a config file that sets another default registry is now an explicit stop
    environment variable). Live wave.
 2. **A `sparse+` source in a lock is refused**, taken from memory of cargo's
    behaviour. Confirm with real cargo in the live wave.
 
 ## T13 — uv (`bin/add-resolve-uv.sh`)
 
-1. **The tool form stops whenever it runs inside a uv project** (settings
+1. **The tool form stops whenever it runs inside a uv project** (settings — closed 2026-12-03: live run showed uv tool install does not read project settings, stop lifted
    walk). Lift if the live wave shows `uv tool install` does not read them.
 2. **No version pin** (it would be written into the tool receipt or the
    manifest). Owner decision.
 
 ## Found while folding the amendments into the design (Fable, 2026-12-02)
 
-1. **go, mode C under `--allow-unchecked`** installs the typed word without a
+1. **go, mode C under `--allow-unchecked`** installs the typed word without a — closed 2026-12-03: the unchecked command is the typed target at @latest
    version, which Go refuses (`bin/add-resolve-go.sh:702`).
-2. **gem and Composer installs resolve again in full and print nothing about
+2. **gem and Composer installs resolve again in full and print nothing about — closed 2026-12-03: both print a resolves-again note
    it**; only uv says so. Add the same one-line note.
-3. **Composer's where line does not say** that the install runs the project's
+3. **Composer's where line does not say** that the install runs the project's — closed 2026-12-03: the where line now says so
    scripts and allowed plugins, which the check ran without.
 4. **cargo with `--locked`: a finding in the fresh tree still stops the add**
    although that tree is not installed. Over-stop; design 16.5 option c.
-5. **npm/pnpm: a typed range is installed as typed** and resolves again, with
+5. **npm/pnpm: a typed range is installed as typed** and resolves again, with — closed 2026-12-03: a note line is printed
    no note line (`bin/add-resolve-node.sh:538`). Design 16.8.
-6. **The tamper test matches error text** (`bin/safe-add:342`): a manager
+6. **The tamper test matches error text** (`bin/safe-add:342`): a manager — closed 2026-12-03: the test acts only on hiveguard's own names
    message containing ": readonly variable" stops the run with no override.
 
 ## T12 — yarn and bun (`bin/add-resolve-node.sh`, `bin/add-project.sh`)
@@ -138,7 +138,7 @@ Source: Fable and Opus reviews, Opus fix wave, Sonnet re-review, 2026-12-02.
    reads as a value. Yarn rejects multi-document files; low.
 5. **Backstop for every manager (owner decision, later task):** after the
    install, compare the installed package set with the checked one.
-6. **cargo's where line still says "cargo may use either"** after `--locked`.
+6. **cargo's where line still says "cargo may use either"** after `--locked`. — closed 2026-12-03: the where line now follows --locked
 7. **Test summaries print `failed=1` as a flag, not a count.**
 8. **Design 5.x:** `go get` is not offered (only `go install`); uv's checked
    install carries `--no-build`; exit 2 for mixed forms exists for go only.
@@ -156,3 +156,75 @@ Source: Fable and Opus reviews, Opus fix wave, Sonnet re-review, 2026-12-02.
 4. **`run_bounded`**: a process that detaches before the limit survives;
    each call costs at least one second. Noted in a comment; revisit when the
    manager resolvers use it.
+
+## Live Docker waves (T9), 2026-12-02/03
+
+Source: live runs of the real managers in Docker (Linux arm64). No macOS run of
+any manager has been done.
+
+1. **Git dependencies run scripts while the manager resolves.** Real Yarn 1,
+   Yarn 3 and 4, npm and pnpm 9 run a git dependency's lifecycle scripts during
+   resolution, even with scripts off. The check now switches git off for every
+   check call and stops on any repository access.
+2. **Yarn majors 1, 3 and 4 are covered**; the Berry check no longer passes a
+   Yarn 1 setting, which had made every Yarn 3/4 check end NOT CHECKED.
+3. **uv tool install does not read project settings** (`uv.toml`, `[tool.uv]`,
+   `.python-version`); the tool-form stop was lifted. uv accepts constraints, so
+   a version pin is possible (tool form: recorded in the receipt; `uv add`: lands
+   in the lock, not in `pyproject`). Owner decision on design 16 still open.
+4. **bun parses a multi-line quoted `.env` value fine**, so T11.2 stays open as
+   an over-stop to fix, not as a doubt about bun.
+5. **Composer:** 2.9 and later refuses versions with advisories itself; Flex
+   unpacks packs but adds no unchecked package; a globally required non-plugin
+   package still stops the check (over-stop, see T8.1).
+6. **go:** the tool pins `GOTOOLCHAIN=local` for the check; the built binary's
+   modules equal the checked ones in and outside a project; the stdlib line says
+   "toolchain itself not covered". A local `replace => ./dir` is not copied and
+   ends NOT CHECKED (over-stop).
+7. **cargo:** with `--locked` every compiled crate was inside the checked
+   published lock (hexyl: 33 of 69). `sparse+` sources did not appear in real
+   locks.
+8. **Host network fact.** `api.osv.dev` answers 403 over IPv4 and 200 over IPv6
+   from this machine; `api.deps.dev` (IPv4 only) answers 403. Cause unknown
+   (provider or VPN). `--no-resolve` removes the deps.dev dependency; pip works
+   on this host again because of it.
+
+## Final review and re-review, deferred
+
+Source: final whole-branch review and re-review, 2026-12-03. None of these
+affects a false "clean".
+
+1. **cargo `CARGO_SOURCE_*` and `CARGO_REGISTRIES_*` environment variables are
+   not read.** Confirm with the cargo docs whether source replacement can come
+   from the environment.
+2. **The gate could refuse every entry that carries a commit.** Composer would
+   over-stop on it; needs a study of the scanner's output first.
+3. **Corepack silently downloads the project's pinned Yarn or pnpm release
+   during the check.** The download is not announced.
+4. **Over-stops:** pnpm `npm:` alias keys; an npm lock entry without integrity;
+   a bun `.env` with a multi-line quoted value (see T11.2).
+5. **go: a local `replace` directory** is not copied and stops the check;
+   a `GOTOOLCHAIN` set through `go env -w` was not exercised live.
+6. **bun global add checks only the new package** and says "empty project".
+7. **Yarn Berry with a git dependency over other git transports** was not
+   exercised live.
+8. **pnpm workspace switch evidence is Linux only.** D9's macOS condition is
+   unmet, so the item stays closed.
+9. **The uv `--with a,b` splitting rule** is unverified against the uv docs.
+10. **pip below Python 3.11** still stops in a folder with importable files
+    (see T5.4).
+11. **Composer: a globally required non-plugin package** stops the check
+    (see T8.1).
+12. **No manager has been run live on macOS.** All live evidence is Linux arm64.
+13. **Over-stop: a registry named only by a `--registry` word or in npm's
+    global npmrc** is not in the allowed archive hosts, so such a run ends
+    "could not be checked".
+14. **The allowed archive hosts are a union** of every registry line found,
+    not scoped per package.
+15. **Yarn 3/4 and an http archive host that is not whitelisted:** Yarn fails
+    before the archive check and the reason quotes an info line (YN0013)
+    instead of the cause. The outcome is still "could not be checked".
+16. **Live control (2026-12-03):** with git disabled by environment only, npm,
+    pnpm 9/10 and bun exit 0 and drop an optional git dependency from the
+    lock. The stand-in git that records calls is what stops these runs; do not
+    remove it in favour of the environment switches.

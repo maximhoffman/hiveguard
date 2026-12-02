@@ -49,6 +49,32 @@ adhere to [Semantic Versioning](https://semver.org/).
 - hiveguard's own flags count only before the first package; after it, every word goes to
   the manager (`hiveguard add npm left-pad --force` hands `--force` to npm).
 - The coverage table in the README no longer calls gem, cargo, go and Composer "coarse".
+- **`hiveguard add`, all managers:** the scanner runs with `--no-resolve`, so no deps.dev
+  call is needed. Any package in the tree that the scanner lists as a git source is
+  refused as not covered. "Nothing to check" ends the run with exit 0 and installs
+  nothing, under any flag. Notes print once per run, also under `--allow-unchecked`.
+- **npm, pnpm, yarn, bun:** git, URL and file specs stop the check for all four, before
+  the run (dependency kinds, overrides, resolutions, catalogs, `pnpm-workspace.yaml`) and
+  after it (the resulting lockfile is read entry by entry; archive URLs must match the
+  entry and come from a known registry host). Git is switched off during the check,
+  because real managers run a git dependency's scripts while resolving. Yarn 1, 3 and 4
+  are covered. A typed range gets a note that it resolves again at install. pnpm's lock
+  files stay in the run's temp folder. bun stops on a `bunfig.toml` or a project `.env`
+  that moves the install cache.
+- **pip:** "nothing to check" installs nothing; every named package must be in the
+  checked tree; the guard note prints on every path; `--allow-unchecked` after a plan
+  refusal carries pip's isolation flags. pip works again where deps.dev answers 403.
+- **gem, Composer:** named gems must be in the checked tree. Both print that the install
+  resolves again, and Composer's project mode says the install runs the project's
+  scripts and allowed plugins.
+- **uv:** `hiveguard add uv <tool>` no longer stops because of project settings in or
+  above the folder (uv does not read them for a tool install). `--with a,b` is split.
+- **go:** under `--allow-unchecked` in a project, an unchecked install of a module not in
+  `go.mod` uses the typed target at `@latest`. A resolve failure shows the last line of a
+  multi-line Go error.
+- **cargo:** cargo config files (cargo home and `.cargo/` upward) that set another default
+  registry or replace crates.io now stop the check. The "where" line says whether the
+  install uses `--locked`.
 
 ### Known limits
 - A clean answer does not cover everything an install does. Some managers resolve the

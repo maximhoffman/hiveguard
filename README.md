@@ -236,6 +236,9 @@ hiveguard add --force npm something            # install despite a malicious or 
 hiveguard add --allow-unchecked cargo ripgrep  # install although the check could not run (deliberate)
 ```
 
+The scanner runs with `--no-resolve`: the tree comes from the manager, so the scan needs
+no call to deps.dev, only OSV.
+
 Managers: `npm pnpm yarn bun pip uv gem cargo go composer`.
 
 #### Three outcomes
@@ -253,8 +256,9 @@ says "clean" for something that was not checked.
 "Could not be checked" is anything that stops the check from answering for the whole
 tree: the manager is not installed, the resolver failed, an argument the check does not
 understand, a package form it does not cover (git, URL, file, alias), a project setup it
-cannot copy safely, the scanner or the OSV service not answering for the whole tree, or
-the time limit. The reason is one concrete line carrying the tool's own message. The
+cannot copy safely, the scanner or the OSV service not answering for the whole tree, a
+package in the scanned tree that comes from git (the scanner lists it, but a git source
+is not covered), or the time limit. The reason is one concrete line carrying the tool's own message. The
 default limit is 300 seconds per resolver call and per scan (`HIVEGUARD_ADD_TIMEOUT`).
 
 #### Flags
@@ -275,7 +279,7 @@ not know that npm flag, the run is "could not be checked" rather than a silent o
 
 | Exit | Meaning |
 |:---:|---|
-| 0 | Checked (clean, findings below the stop line, or a stop you overrode with its own flag) and, without `--check-only`, installed. Also "nothing to check" (pip: everything named is already present). |
+| 0 | Checked (clean, findings below the stop line, or a stop you overrode with its own flag) and, without `--check-only`, installed. Also "nothing to check" (pip: everything named is already present): the run prints `nothing to check: <reason> — nothing was installed` and installs nothing, under any flag. |
 | 1 | Stopped: malicious or critical finding. |
 | 2 | Usage error (no package given, unknown manager) — printed on stderr. |
 | 3 | Stopped: could not be checked (nothing installed). |
@@ -356,7 +360,7 @@ not covered)`.
 | `hiveguard add yarn <pkg[@range]…>` | `yarn add …` | `-D --dev -P --peer -O --optional -E --exact -T --tilde -W --ignore-workspace-root-check`; `yarn global add` is not covered |
 | `hiveguard add bun <pkg[@range]…>` | `bun add …` | `-d --dev --optional --peer -E --exact`, `--registry <url>`, `-g` / `--global` |
 | `hiveguard add pip <requirement…>` | `<python> -m pip install … --only-binary=:all:` plus the checked versions | `-r` / `-c <file>`, `--pre --prefer-binary -U --upgrade --user --no-deps --force-reinstall -I --ignore-installed --break-system-packages --no-cache-dir -q -v`, `-i` / `--index-url`, `--extra-index-url`, `--trusted-host`, `--only-binary :all:`, `-t` / `--target`, `--prefix`, `--upgrade-strategy` |
-| `hiveguard add uv <tool> [--with <pkg>]…` | `uv tool install … --no-build` | `--with <pkg>` (one tool per run) |
+| `hiveguard add uv <tool> [--with <pkg>]…` | `uv tool install … --no-build` | `--with <pkg>` (one tool per run; `--with a,b` is split, and any piece that is not a plain spec is refused) |
 | `hiveguard add uv add <pkg…>` | `uv add … --no-build` | `--dev`, `--group`, `--optional`, `--package`, `--index <https url>` |
 | `hiveguard add gem <gem…>` | `gem install …` | the long and short options of `gem install` in a table the check holds; `--ignore-dependencies`, `--local`, `--both`, `--file`, `--source`, `--clear-sources` and `--no-explain` are refused |
 | `hiveguard add cargo <crate[@version]…>` | `cargo install …` (pinned; `--locked` when the published lockfile was checked) | `--version`, `--features` / `-F`, `--no-default-features`, `--locked --bins --debug -q -v`, `--bin`, `--profile`, `-j`, `--root`; `--git`, `--path`, `--registry`, `--index`, `--all-features`, `--example` are refused |
@@ -884,22 +888,39 @@ the project holds something the copy cannot reproduce faithfully (a local `repla
 a pnpm or Yarn plugin file, a settings variable that moves the manager's reads or
 writes), the run stops as "could not be checked" with that reason.
 
+**Git is switched off during the check** (not during the install) for npm, pnpm, yarn
+and bun: a stand-in `git` records every call, and git's own environment switches are
+set. Real Yarn 1, Yarn 3 and 4, npm and pnpm run a git dependency's lifecycle scripts
+while they resolve, even with scripts turned off, so any repository access during the
+check ends the run as `<manager> needed a git repository to resolve the tree (…);
+packages fetched from git are not covered` — even when the manager exits 0, because an
+optional git dependency would otherwise vanish from the tree. Corepack's download
+prompt is off during the check, so a cold Corepack does not hang.
+
 | Manager | How the tree is obtained | What the scanner gets | Install pinned? | Common "could not be checked" reasons |
 |---|---|---|---|---|
-| **npm** | `npm install <pkgs> --package-lock-only --ignore-scripts --no-audit --no-fund` in a copy of the project (an empty project outside one, or with `-g`) | the resulting `package-lock.json` | A package typed bare or with a dist-tag is installed as `name@<checked version>`; typed ranges as typed. Dependencies resolve again at install. | git, URL, file or alias spec; a flag the check does not know; `npm_config_*`-style variables set; installed packages but no lockfile |
-| **pnpm** | `pnpm add <pkgs> --lockfile-only --ignore-scripts --ignore-pnpmfile` with its store and caches in the temp folder | the resulting `pnpm-lock.yaml` | as npm | a `pnpmfile` or hook file; a pnpm workspace (see the note below); `modulesDir` or `virtualStoreDir` settings |
-| **yarn** | Yarn 1: `yarn add … --ignore-scripts` with modules and cache in the temp folder; Yarn 3 and later: `yarn add … --mode=update-lockfile` with scripts and global cache off. The generation is read from `yarn --version` in the project | the resulting `yarn.lock` | as npm | Yarn 2; a Yarn plugin, a `yarnPath` outside the project, or settings that move reads or writes; `YARN_*` variables; `yarn global add` |
-| **bun** | `bun add <pkgs> --lockfile-only --ignore-scripts` | the resulting `bun.lock` | as npm | `BUN_*` variables; `bun.lockb` (binary lockfile); a `.env` file with a line the check cannot read as a setting |
-| **pip** | `pip install … --only-binary=:all: --dry-run --report` with the Python that will install (`VIRTUAL_ENV`, else `python3`) | the packages the install would add or upgrade, as a pinned requirements list | **Yes, the whole tree**: the install is `-m pip install … --only-binary=:all:` plus `name==version` for every checked package | a source-only package (pip would run its build code to look inside); a local path, archive, URL, `-e`, or `@` reference; Python older than 3.7; below Python 3.11 a folder with importable files; a uv-managed environment |
-| **uv** | tool form: `uv tool install … --no-build` resolved for a new tool environment; project form: `uv add … --no-build` in a copy of the project | the resulting tool tree, or the project's `uv.lock` | **No**: uv resolves again at install, and the run says so | source-only packages (`--no-build`); the tool form inside a uv project; the project form with no `pyproject.toml`; `uv pip` and `uv tool` forms |
+| **npm** | `npm install <pkgs> --package-lock-only --ignore-scripts --no-audit --no-fund` in a copy of the project (an empty project outside one, or with `-g`) | the resulting `package-lock.json` | A package typed bare or with a dist-tag is installed as `name@<checked version>`; typed ranges as typed. Dependencies resolve again at install. | git, URL, file or alias spec (named, or in the project's dependencies, overrides or the resulting lockfile); a flag the check does not know; `npm_config_*`-style variables set; installed packages but no lockfile |
+| **pnpm** | `pnpm add <pkgs> --lockfile-only --ignore-scripts --ignore-pnpmfile` with its store and caches in the temp folder | the resulting `pnpm-lock.yaml` | as npm | a `pnpmfile` or hook file; a pnpm workspace (see the note below); `modulesDir` or `virtualStoreDir` settings; git, URL or file specs, also in catalogs and `pnpm-workspace.yaml` |
+| **yarn** | Yarn 1: `yarn add … --ignore-scripts` with modules and cache in the temp folder; Yarn 3 and 4: `yarn add … --mode=update-lockfile` with scripts and global cache off. The generation is read from `yarn --version` in the project | the resulting `yarn.lock` | as npm | Yarn 2 or 5 and later; a Yarn plugin, a `yarnPath` outside the project, or settings that move reads or writes; `YARN_*` variables; `yarn global add`; git, URL or file specs |
+| **bun** | `bun add <pkgs> --lockfile-only --ignore-scripts` | the resulting `bun.lock` | as npm | `BUN_*` variables; `bun.lockb` (binary lockfile); a `.env` file with a line the check cannot read as a setting, or one that sets `BUN_INSTALL_CACHE_DIR` or `BUN_INSTALL`; a `bunfig.toml` that sets the install cache folder; git, URL or file specs |
+| **pip** | `pip install … --only-binary=:all: --dry-run --report` with the Python that will install (`VIRTUAL_ENV`, else `python3`) | the packages the install would add or upgrade, as a pinned requirements list | **Yes, the whole tree**: the install is `-m pip install … --only-binary=:all:` plus `name==version` for every checked package | a source-only package (pip would run its build code to look inside); a local path, archive, URL, `-e`, or `@` reference; Python older than 3.7; below Python 3.11 a folder with importable files; a uv-managed environment; a named package missing from pip's own report of the tree |
+| **uv** | tool form: `uv tool install … --no-build` resolved for a new tool environment; project form: `uv add … --no-build` in a copy of the project | the resulting tool tree, or the project's `uv.lock` | **No**: uv resolves again at install, and the run says so | source-only packages (`--no-build`); uv environment variables and user or system config; the project form with no `pyproject.toml`; `uv pip` and `uv tool` forms |
 | **gem** | `gem install --explain <args>` (installs nothing) | a minimal `Gemfile.lock` of every gem the install would use, including already installed ones at their installed version | **No**: `gem install` resolves again | an option the check's table does not hold; `--local`, `--source`, `-g`; `RUBYGEMS_GEMDEPS` set; a gemrc with another source or default arguments; `.gem` files in the folder |
-| **cargo** | two trees per crate: a fresh `cargo generate-lockfile`, and the lockfile the crate was published with, read from the crate's archive | both trees | **The crate: yes** (`name@<checked version>`). **Its dependencies: only with `--locked`**, which hiveguard adds when the published lockfile was checked | `--git`, `--path`, `--registry`, `--index`; `CARGO_REGISTRY_DEFAULT` set; a missing `curl`, `tar` or `shasum` |
+| **cargo** | two trees per crate: a fresh `cargo generate-lockfile`, and the lockfile the crate was published with, read from the crate's archive | both trees | **The crate: yes** (`name@<checked version>`). **Its dependencies: only with `--locked`**, which hiveguard adds when the published lockfile was checked | `--git`, `--path`, `--registry`, `--index`; `CARGO_REGISTRY_DEFAULT` set; a cargo config file (cargo home, or `.cargo/` from the current folder upward) that sets `registry.default` or replaces crates.io; a missing `curl`, `tar` or `shasum` |
 | **go** | `go install` targets resolved in an empty module (version named, or none given outside a project), or with a copy of your project's `go.mod` and `go.sum` (no version given inside a project) | the resulting module list | **Yes** when a version is named or no project is involved (installs the checked version); inside a project the tool is built with your project's versions, as checked | `go.work`; a local `replace`; a `GOFLAGS` that changes the build; a mix of versioned and unversioned targets |
 | **composer** | `composer require --no-install --no-scripts --no-plugins --no-interaction` in a copy of the project's `composer.json` and `composer.lock` (an empty project if there is none), with an empty Composer home | the resulting `composer.lock` | **No**: `composer require` resolves again | git, URL or file spec, `dev-` branches and aliases; global Composer config or global packages that can change resolution; Flex pins; local `path` repositories |
 
 pnpm in a workspace is not checked yet: pnpm resolves a workspace only by installing it,
-so the run stops rather than guess.
-<!-- yarn/bun: re-check after the T12 fix wave -->
+so the run stops rather than guess. pnpm's store lock files go into the run's own temp
+folder; nothing is left in `/tmp`.
+
+For npm, pnpm, yarn and bun the resulting lockfile is read entry by entry, and the run
+stops on a git source, an entry that is not a registry package, an entry without an
+integrity checksum (npm, pnpm), an entry the check cannot read, an archive URL the
+project did not name before the add, and an archive whose URL names another package or
+version than the entry. A registry-form URL passes only when name and version match and
+its host is `registry.npmjs.org`, `registry.yarnpkg.com`, a registry configured for the
+run, or a host already in the project's lockfile before the add.
 
 **Where the install runs.** When the check passes (or you override it with the flag that
 applies), the real install runs in your own shell environment, from the folder where you
@@ -907,9 +928,10 @@ typed the command. It goes through the bumblebee guard where the guard file is f
 hiveguard says `bumblebee guard not found — installing without it` when it is not. The
 check itself never goes through the guard. The guard's install-time layer is confirmed
 for npm, pnpm and bun only. A `pip` install runs as `python -m pip`, which goes around
-the guard's `pip` wrapper, and the run says so (`bumblebee guard does not cover
-'python -m pip'; this install is checked by hiveguard only`). For the other managers
-hiveguard's own check is the only one.
+the guard's `pip` wrapper, and the run says so on every path, including "nothing to
+check" and `--allow-unchecked` (`bumblebee guard does not cover 'python -m pip'; this
+install is checked by hiveguard only`, or `… an unchecked install is checked by nothing`).
+For the other managers hiveguard's own check is the only one. Notes print once per run.
 
 ---
 
@@ -920,27 +942,36 @@ has no vulnerability that OSV knows about. It does not mean everything below.
 
 - **npm, pnpm.** Only a package typed without a version (or with a dist-tag) is installed
   at the version that was checked. A range you typed, and every dependency, is resolved
-  again at install time; a release published in between was not checked. Install scripts
+  again at install time; a release published in between was not checked, and the run says
+  so (`<name>@<typed> is installed as typed: …`, `dependencies of the named packages
+  resolve again at install`). Install scripts
   are not run by the check; at install time they are the bumblebee guard's job.
 - **yarn, bun.** Same shape as npm: only a bare package is pinned, and dependencies
-  resolve again at install.
+  resolve again at install. Yarn 1, 3 and 4 are covered; Yarn 2 and 5 and later are not.
+  `bun add -g` checks only the new package.
 - **pip.** The whole tree is pinned (`name==version`) and installed from prebuilt
-  packages only. Not covered: packages that are already installed (the output says
+  packages only. When everything named is already satisfied the run installs nothing.
+  After a refusal under `--allow-unchecked` the override carries pip's isolation flags
+  (`-P` / `-X utf8`, by Python version); below Python 3.8, or with a shadowing file in
+  the folder, the override does not apply. Not covered: packages that are already installed (the output says
   *already installed packages were not checked*); a requirements file that changes
   between the check and the install; and the bumblebee catalogue, which `python -m pip`
   goes around.
 - **uv.** The whole tree resolves again at install; the run says so.
-- **gem.** Resolves again at install. Native extensions are compiled at install, which the
+- **gem.** Resolves again at install, and says so. Native extensions are compiled at install, which the
   check did not run.
 - **cargo.** The crate is pinned; its dependencies are pinned only with `--locked`. Build
-  scripts run at install, not at the check. A default registry set in a cargo config file
-  is not read. When no lockfile was published, cargo resolves the dependencies again at
+  scripts run at install, not at the check. A cargo config file that sets another
+  default registry stops the check; `CARGO_SOURCE_*` and `CARGO_REGISTRIES_*` variables
+  are not read. When no lockfile was published, cargo resolves the dependencies again at
   install, and the run says so.
 - **go.** Pinned when a version is named or when you are outside a project. The Go
   toolchain and standard library are not covered (the output says so, or says that your
-  toolchain has known advisories and should be updated; those are not counted). A
-  `GOTOOLCHAIN` setting of yours is not read.
-- **Composer.** Resolves again at install. Your project's scripts and the plugins it has
+  toolchain has known advisories and should be updated; those are not counted). The
+  check pins `GOTOOLCHAIN=local`; a `GOTOOLCHAIN` setting of yours is not read. With
+  `--allow-unchecked` inside a project and a module that is not in `go.mod`, the
+  unchecked command is the typed target at `@latest`.
+- **Composer.** Resolves again at install, and says so. Your project's scripts and the plugins it has
   allowed run at install, although the check ran with both off. A repository of type
   `composer` that your `composer.json` declares is trusted as declared.
 - **All managers.** OSV knows only **known** issues, and a finding without a severity
@@ -956,14 +987,14 @@ Known limits of the check itself:
 - A network timeout reaching the scanner service is not retried and ends as "could not be
   checked". Service errors are retried up to three times, after 5 and 15 seconds.
 - Some setups stop early rather than guess: pip below Python 3.11 in a folder with
-  importable files (run it from another folder); uv's tool form inside a uv project;
+  importable files (run it from another folder); a local `replace => ./dir` in go;
   Composer with any global package or Flex; a `.env` file with a multi-line value for
-  every `bun add` in that folder. Read these as "could not be checked", not as errors.
+  every `bun add` in that folder; npm lock entries without integrity and pnpm `npm:`
+  alias keys. Read these as "could not be checked", not as errors.
 - cargo with `--locked`: a finding in the fresh tree still stops the add, even though
   `--locked` would install the published tree.
-- gem and Composer installs resolve again without a note line saying so, and Composer's
-  "where" line does not mention that scripts and plugins run at install; both are
-  covered in the list above.
+- Corepack may download the project's pinned Yarn or pnpm release during the check
+  without saying so.
 
 ---
 

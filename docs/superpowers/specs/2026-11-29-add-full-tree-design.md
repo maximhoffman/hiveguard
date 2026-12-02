@@ -25,8 +25,16 @@ named in 9.4 (S6, S7). No new question for the maintainer.
 project copy, and the resolvers for gem, go, npm and pnpm, uv, cargo, Composer, pip).
 The task reviews added rules the earlier versions do not have; they are collected in
 **section 15**, and every earlier paragraph they contradict is corrected in place and
-marked "(amended 2026-12-02, see 15.x)". Yarn and bun are still being built and are not
-amended yet (15.5). What the owner still has to decide is **section 16**.
+marked "(amended 2026-12-02, see 15.x)". What the owner still has to decide is
+**section 16**.
+**Amended 2026-12-03 (fourth pass) after the final fix wave and the live Docker
+waves:** Yarn (majors 1, 3, 4) and bun are built (15.5). The final wave added rules for
+all four node managers (git switched off during every check, an after-scan of the
+resulting lockfile, the archive-URL rule — 15.4), for the gate (`--no-resolve`, the
+git-source refusal — 15.2), for the flow ("nothing to check" never installs — 15.1) and
+for pip, gem, cargo, uv and go. Earlier paragraphs they contradict are corrected in
+place and marked "(amended 2026-12-03, see 15.x)". Section 16 carries the live
+evidence; all of it is Linux arm64 in Docker, none on macOS (16.13).
 Tasks: `docs/superpowers/plans/2026-11-29-add-full-tree-plan.md`.
 Baseline: branch `worktree-report-dependency-origin` at `3aef8ca` (the dependency-origin
 build is committed; nothing in this design touches its files except `README.md` and
@@ -318,8 +326,10 @@ Override and end lines:
     ✖ install failed (<command> exit <N>)
     the vulnerability service refused the request (HTTP <code>) — retrying (<k> of <N>)…
     the vulnerability service (OSV) could not be reached — retrying (<k> of <N>)…
-    nothing to check: <text from the resolver>
+    nothing to check: <text from the resolver> — nothing was installed
 
+(amended 2026-12-03, see 15.1 F9: the "nothing to check" line ends with `— nothing was
+installed`, and no install line follows it.)
 (amended 2026-12-02, see 15.2: the retry line has two forms and carries the real HTTP
 code.)
 
@@ -443,18 +453,19 @@ A scan that ends with a service-looking error (stderr matches `403`, `429`, `50x
 `Forbidden`, `rpc error`, `connection`, `dial tcp`, `no such host`) is
 repeated: at most three attempts, pauses 5 s and 15 s
 (`HIVEGUARD_ADD_RETRY_PAUSES`, tests set `0 0`). Any other failure is not retried.
-(amended 2026-12-02, see 15.2) **A network timeout is not retried as built:** a line
-that ends in `i/o timeout` (or `net/http: TLS handshake timeout`) is not recognised as
-a service error, so the run ends "could not be checked" at once, without the two
-repeats. It fails closed; it is a known defect on the list for the final fix wave, not
-a decision. An invalid `HIVEGUARD_ADD_TIMEOUT` falls back to 300.
+(amended 2026-12-02, see 15.2; corrected 2026-12-03, see 15.2 G4) A line that ends in
+`i/o timeout` is recognised as a service error and retried, as the code stands on
+2026-12-03. `net/http: TLS handshake timeout` is still not recognised: the run ends
+"could not be checked" at once, without the two repeats. It fails closed. An invalid `HIVEGUARD_ADD_TIMEOUT` falls back to 300.
 The offline-database fallback stays out (audit wave 2).
 
 ### 2.6 "Nothing to check"
 
 When the manager says the command would install nothing (everything already present), the
-run prints `nothing to check: <resolver text>`, prints **no** outcome line, and proceeds to
-the (no-op) install; exit 0. It is not called clean, because nothing was looked up.
+run prints `nothing to check: <resolver text> — nothing was installed`, prints **no**
+outcome line, and ends with exit 0 **without starting the install**, under any flag
+(amended 2026-12-03, see 15.1 F9; before: "proceeds to the (no-op) install"). It is not
+called clean, because nothing was looked up.
 This happens for **pip only**: its report has an empty `install` list when everything
 named is satisfied (V2, confirmed). gem never reports an empty list for a named gem — it
 lists the gem even when that exact version is installed (V7a, V7b) — so for gem an
@@ -469,9 +480,11 @@ be installed.
 
 The scanner is called once per run:
 
-    osv-scanner scan source --all-packages --format json --config <the gate's own empty file> [--no-call-analysis=go] -L <lock> [-L <lock> …]
+    osv-scanner scan source --all-packages --format json --config <the gate's own empty file> --no-resolve [--no-call-analysis=go] -L <lock> [-L <lock> …]
 
 with stdout and stderr captured to files — stderr is never discarded.
+(amended 2026-12-03, see 15.2 G5 and G6: `--no-resolve` is part of the call, and an
+answer that lists a counted package as a git source is refused.)
 (amended 2026-12-02, see 15.2: the `--config` word, the "a filter was applied" stop, the
 "file it was not given" stop and the two stricter baseline rules are additions of the
 build.)
@@ -1206,7 +1219,10 @@ lockfile.
 
 - **Arguments.** Specs: `name`, `name@range`, `@scope/name[@range]`. Anything else (`git+…`,
   URLs, `file:`, paths, `user/repo`, `alias@npm:…`) → NOT CHECKED, "not a registry
-  package". Flags, all carried into the resolution unless noted:
+  package". (amended 2026-12-03, see 15.4 N7–N9) The typed words are no longer the only
+  place looked at: the project's manifests and lockfiles are read before the manager
+  runs, the lockfile it wrote is read after, and git is switched off for the run —
+  for all four managers. Flags, all carried into the resolution unless noted:
 
   | Manager | Understood flags |
   |---|---|
@@ -1226,8 +1242,8 @@ lockfile.
   | Manager | Command | Basis |
   |---|---|---|
   | npm | `npm install <specs> <flags> --package-lock-only --ignore-scripts --no-audit --no-fund` | N1, V4 — confirmed (npm 11.20) |
-  | pnpm | `pnpm add <specs> <flags> --lockfile-only --ignore-scripts --ignore-pnpmfile --store-dir $TMP/pnpm/store` with `XDG_CACHE_HOME=$TMP/pnpm/xdg/cache`, `XDG_STATE_HOME=$TMP/pnpm/xdg/state` | N2 (pnpm 11.23): the first three switches are accepted and honoured although `pnpm add --help` lists neither `--lockfile-only` nor `--ignore-pnpmfile`. N6 (11.23.0 and 11.29.0, Docker): without `--store-dir` 275 store entries were left in the home folder; with it and without the two variables, the metadata cache (`$HOME/.cache/pnpm`) and `$HOME/.local/state/pnpm/pnpm-state.json`; with all three **no difference in a listing of the whole filesystem**, in the root, with `-w` and in a member. The lockfile is byte-identical to the one a real `pnpm add` writes and to the one without the variables. `pnpm add` has no other resolve-only form (`--resolution-only` is an unknown option) |
-  | yarn 3 and later | `yarn add <specs> <flags> --mode=update-lockfile` with `YARN_ENABLE_SCRIPTS=false`, `YARN_ENABLE_IMMUTABLE_INSTALLS=false`, `YARN_ENABLE_GLOBAL_CACHE=false`, `YARN_CACHE_FOLDER=$TMP/yarn/cache`, `YARN_ENABLE_MIRROR=false`, `YARN_GLOBAL_FOLDER=$TMP/yarn/global` | N3 (Yarn 4.19.0, Docker), N7 (3.8.7). With the first four alone Yarn wrote 56 archives and package metadata under `$HOME/.yarn/berry`; with all six nothing outside `$TMP` and the copy, and the same `yarn.lock` byte for byte |
+  | pnpm | `pnpm add <specs> <flags> --lockfile-only --ignore-scripts --ignore-pnpmfile --store-dir $TMP/pnpm/store` with `XDG_CACHE_HOME=$TMP/pnpm/xdg/cache`, `XDG_STATE_HOME=$TMP/pnpm/xdg/state`, and `XDG_RUNTIME_DIR=$TMP/pnpm/xdg/run` (amended 2026-12-03, see 15.4 N11) | N2 (pnpm 11.23): the first three switches are accepted and honoured although `pnpm add --help` lists neither `--lockfile-only` nor `--ignore-pnpmfile`. N6 (11.23.0 and 11.29.0, Docker): without `--store-dir` 275 store entries were left in the home folder; with it and without the two variables, the metadata cache (`$HOME/.cache/pnpm`) and `$HOME/.local/state/pnpm/pnpm-state.json`; with all three **no difference in a listing of the whole filesystem**, in the root, with `-w` and in a member. The lockfile is byte-identical to the one a real `pnpm add` writes and to the one without the variables. `pnpm add` has no other resolve-only form (`--resolution-only` is an unknown option) |
+  | yarn 3 and 4 (amended 2026-12-03, see 15.5 YB1; before: "3 and later") | `yarn add <specs> <flags> --mode=update-lockfile` with `YARN_ENABLE_SCRIPTS=false`, `YARN_ENABLE_IMMUTABLE_INSTALLS=false`, `YARN_ENABLE_GLOBAL_CACHE=false`, `YARN_CACHE_FOLDER=$TMP/yarn/cache`, `YARN_ENABLE_MIRROR=false`, `YARN_GLOBAL_FOLDER=$TMP/yarn/global` | N3 (Yarn 4.19.0, Docker), N7 (3.8.7). With the first four alone Yarn wrote 56 archives and package metadata under `$HOME/.yarn/berry`; with all six nothing outside `$TMP` and the copy, and the same `yarn.lock` byte for byte |
   | yarn 1 | `yarn add <specs> <flags> --ignore-scripts --non-interactive --modules-folder $TMP/yarn/modules --cache-folder $TMP/yarn/cache` | N3 (Yarn 1.22.22) — confirmed |
   | bun | `bun add <specs> <flags> --lockfile-only --ignore-scripts` | N4 (bun 1.4.4) — confirmed |
 
@@ -1268,7 +1284,12 @@ lockfile.
 - **Which Yarn is running (critical core E).** The generation is read from
   `yarn --version`, run in the working folder of the copy with the same environment as
   the command that follows — so the project's own choice of Yarn decides, exactly as in
-  the real project. First number `1` → the Yarn 1 line. `3` or more → the newer line
+  the real project. (amended 2026-12-03, see 15.5 YB1–YB3) As built the same question
+  is asked a second time in the user's real folder and both answers must be the same
+  version; only the first numbers 1, 3 and 4 are covered (5 and later: `Yarn <version>
+  is not covered yet`); and every `yarn.lock` the copy started with must be in the
+  format of the generation that answered. First number `1` → the Yarn 1 line. `3` or
+  `4` → the newer line
   (run on 4.19.0, N3, and on 3.8.7, N7: resolution and fetch into `$TMP/yarn/cache`,
   `YN0073 Skipped due to mode=update-lockfile` for the link step, nothing outside
   `$TMP`, no marker). `2` → NOT CHECKED, `Yarn <version> is not covered: 'yarn add' of
@@ -1322,7 +1343,12 @@ lockfile.
   in the copy → NOT CHECKED, `internal: <manager> installed packages into the copy
   instead of only resolving` — for npm, bun and both Yarn lines. It cannot undo what
   ran; it guarantees that such a run never ends in "clean" and is reported. For pnpm
-  the folder is the expected result in a workspace (above) and only triggers the note.
+  the folder is the expected result in a workspace (above) and only triggers the note
+  — (amended 2026-12-02 and 2026-12-03, see 15.4 N5) as shipped it is a stop for pnpm
+  too; the note path is built and switched off.
+  (amended 2026-12-03, see 15.5 YB6) For Yarn the tripwire also covers Plug'n'Play
+  files that appear in the copy, and the newer line must have printed its own
+  confirmation that it only updated the lockfile.
   This is one of the reasons pnpm `configDependencies` stay a stop (4.1, stop 6; S3):
   resolving them unpacks a package into `node_modules/.pnpm-config` of the copy, also
   outside a workspace, and for pnpm that folder would pass as "the expected result".
@@ -1341,7 +1367,7 @@ lockfile.
   | npm | `package.json` (rewritten and reformatted), `package-lock.json`. A lockfile of version 1 is rewritten as version 3 with an extra metadata fetch (N1 #6) — the real install does the same | — | npm's cache |
   | pnpm, no workspace | `package.json`, `pnpm-lock.yaml` | `pnpm/xdg/cache` (registry metadata of the packages looked at, `lockfile-verified.jsonl`), `pnpm/xdg/state` (`pnpm-state.json`) | on Linux nothing (N6); on a Mac not yet listed (T3). When the project pins another pnpm version, pnpm 11 starts that version (N2 #6 — where it keeps the download was not located) |
   | pnpm, workspace | the member's or the root `package.json`, the root `pnpm-lock.yaml`; on pnpm 11.23 also **`node_modules` with the linked packages and `.modules.yaml`**, on 11.29 not | as above, and `pnpm/store` (1.1 MB in N6) | as above |
-  | yarn 3+ | `package.json`, `yarn.lock`, `.yarn/install-state.gz` | `yarn/cache` (the tree's archives, packed — 68 files, 2.5 MB for `express`), `yarn/global` (metadata) | with a `packageManager` pin, corepack downloads that Yarn into `$HOME/.cache/node/corepack` on first use — the same download any `yarn` command in the project triggers |
+  | yarn 3 and 4 | `package.json`, `yarn.lock`, `.yarn/install-state.gz` | `yarn/cache` (the tree's archives, packed — 68 files, 2.5 MB for `express`), `yarn/global` (metadata) | with a `packageManager` pin, corepack downloads that Yarn into `$HOME/.cache/node/corepack` on first use — the same download any `yarn` command in the project triggers |
   | yarn 1 | `package.json`, `yarn.lock`; **no `node_modules`** | `yarn/cache` (archives, 5.3 MB for `express`) and `yarn/modules` (the packages **unpacked**, 66 of them, 3.9 MB). Yarn 1 has no lockfile-only or resolve-only mode (its help lists none): unpacking is the only way it resolves | only Node's own compile cache for `yarn.js` under the system temp folder |
   | bun | `package.json`, `bun.lock` | — | bun's cache |
 
@@ -1379,7 +1405,7 @@ lockfile.
   | npm | `npm error` | exit 1: `npm error code E404` (unknown package), `ERESOLVE` (peer conflict), `ECONNREFUSED` (N1) |
   | pnpm | `ERR_PNPM_`, then a line that starts with `[` and an upper-case code | exit 254: `[ENOENT] ENOENT: no such file or directory, open '…/patches/ms@2.0.0.patch'` (N2 #5) |
   | yarn 1 | a line that starts with `error ` | exit 1: `error Running this command will add the dependency to the workspace root rather than the workspace itself … use the -W flag` (N3) |
-  | yarn 3+ | `Usage Error`, `Internal Error`, `Unknown Syntax Error`, then a `YN` line that is not `YN0000` | `Internal Error: ENOENT … stat '.../.yarn/releases/yarn-x.cjs'`; `Usage Error: Missing source for the p plugin` (N3) |
+  | yarn 3 and 4 | `Usage Error`, `Internal Error`, `Unknown Syntax Error`, then a `YN` line that is not `YN0000` | `Internal Error: ENOENT … stat '.../.yarn/releases/yarn-x.cjs'`; `Usage Error: Missing source for the p plugin` (N3) |
   | bun | `error:` | exit 1: `error: GET https://registry.npmjs.org/… - 404`, `error: ConnectionRefused downloading package manifest …` (N4) |
 
   What the install itself refuses is refused here by the same manager: Yarn 1 at a
@@ -1400,7 +1426,9 @@ lockfile.
   in the current folder, where a package typed without a version, or with a tag such
   as `@latest`, is replaced by `name@<the version the check resolved>`; a version or
   range the user typed stays as typed. Under `--allow-unchecked` the arguments are
-  unchanged. `yarn add <args>` / `bun add <args>`: not yet amended (15.5).
+  unchanged. (amended 2026-12-03, see 15.5 YB9) `yarn add <args>` / `bun add <args>`
+  follow the same rule; Yarn then saves the exact version to `package.json`, and the
+  output says so. Two note lines say what resolves again at install (15.4 N10).
 
 ### 5.2 pip
 
@@ -1506,11 +1534,14 @@ lockfile.
 - **List:** `jq -r '.install[] | .metadata | "\(.name)==\(.version)"'` → `requirements.txt`
   in the temp folder (today's transfer). Minimum = number of `install` entries. No
   required names (pip normalises and may satisfy the named package from the environment).
+  (amended 2026-12-03, see 15.6 Y9) As built there are required names: every package
+  the report lists for the install, under the name pip's own report gives it.
   No baseline. V2 confirmed the field names, the empty list (`"install": []`), two
   packages in one call and `-r`; the report also has `requested`, which is not used.
   Fixture: `tests/fixtures/add-tree/pip-report-requests.json`.
 - **Empty list** → 2.6, `nothing new would be installed (pip): everything named is
-  already present in <prefix>`.
+  already present in <prefix>`. (amended 2026-12-03, see 15.1 F9) As built the text is
+  `everything named is already satisfied in <prefix> (pip)`, and pip is not started.
 - **Where line:** `this is what the install would add or upgrade in <sys.prefix of that
   Python> (<virtual environment | not a virtual environment>); already installed packages
   were not checked`. The prefix and the flag come from one `python -c` call
@@ -1553,6 +1584,10 @@ is no project to copy.
   `UV_PYTHON_DOWNLOADS=never`, and only after uv's settings files and the folders
   above have been checked for anything that would make the check and the install
   differ.
+  (amended 2026-12-03, see 15.7 U2) "The folders above" now means the folders above
+  hiveguard's temp folder only. A `uv.toml`, a `pyproject.toml` with `[tool.uv]` or a
+  `.python-version` in or above the user's folder no longer stops the tool form: the
+  live run showed `uv tool install` does not read them.
   V3 (uv 0.13.6): with `--no-build` P06's marker does not appear, for `uv pip compile`
   and for `uv tool install`, registry and local alike; a registry package that exists
   only as source is refused (exit 1).
@@ -1693,7 +1728,8 @@ add uv <package>; a project dependency: hiveguard add uv add <package>` (section
   (as built, still none: the option table of 15.8 could now tell gem names from
   option values, but the resolver hands the gate an empty list of required names —
   one explain line can stand for several name readings, so there is no single name
-  to require).
+  to require). (amended 2026-12-03, see 15.8 R4) As built the required names are
+  every gem written to the lockfile handed to the scanner; each must come back.
 - **No "nothing to check" for gem.** Because a named gem is always listed, exit 0 with a
   header and no gem line does not mean "everything is present"; it is unreadable output
   → NOT CHECKED as above. Section 2.6 applies to pip only.
@@ -1726,6 +1762,9 @@ add uv <package>; a project dependency: hiveguard add uv add <package>` (section
   `--all-features` → NOT CHECKED, `'--all-features' is not covered; name the
   features with --features`. `--git`, `--path`, `--registry`, `--index` → NOT CHECKED,
   `'<flag>' installs are not covered (the crate does not come from crates.io)`.
+  (amended 2026-12-03, see 15.9 C5) Another registry can also come from cargo's
+  configuration files without any flag; those files are read before cargo runs, and a
+  default registry or a replacement of crates.io named there stops the run.
   Crate name, version and feature names are validated against fixed character sets before
   they are written into a manifest; anything else → NOT CHECKED.
 - **Commands, per crate** (`$TMP/cargo/<i>/`; `cargo install` resolves each crate on its
@@ -1877,8 +1916,10 @@ meaning of `go install`.
   <target>@<the version the check resolved>` for every target, with the line `checked
   <target>@<typed> = <resolved>; installing exactly that`; mode B — `go install
   <args>` unchanged (the project's `go.mod` decides, as in the check). Under
-  `--allow-unchecked` the typed words are installed; in mode C that is a target
-  without a version, which Go refuses outside a module (a known gap, 15.10).
+  `--allow-unchecked` the typed words are installed; (amended 2026-12-03, see 15.10
+  O1) where the typed word has no version and Go would refuse it as typed, the
+  unchecked command is the target at `@latest`; a local target (`./x`) has no
+  unchecked command.
 - **Go's own advisories (decision D3, as the probe leaves it).** D3 says: advisories in
   the standard library never stop `add go`; one dim line with the count and "update Go".
   V5(d) looked for the `stdlib` entry the earlier design session had seen and did not
@@ -2077,9 +2118,9 @@ unless marked.
 | Manager | Downloaded during the check | Written outside the temp folder | Candidate code executed? | Basis |
 |---|---|---|---|---|
 | npm | registry metadata | npm's cache | no (`--ignore-scripts`, lock only) | N1, V4 |
-| pnpm, no workspace | registry metadata | nothing on Linux with the two `XDG_*` variables (N6); on a Mac to be listed by T3 | no (`--ignore-scripts`, lock only, project hook file refused) | N2 |
+| pnpm, no workspace | registry metadata | nothing on Linux with the two `XDG_*` variables (N6); (amended 2026-12-03, see 15.4 N11) pnpm 12.25.1 also left zero-byte store lock files directly under `/tmp` until a third variable was added; with it nothing is left; on a Mac not listed (16.13) | no (`--ignore-scripts`, lock only, project hook file refused) | N2 |
 | pnpm, workspace | metadata; on pnpm 11.23 **also the tree's package archives, linked into the temp copy** (11.29: lockfile only) | nothing on Linux with `--store-dir` and the two `XDG_*` variables (N6); on a Mac to be listed by T3 — the workspace path is "could not be checked" until then | no: no script of the project, of a local or of a registry dependency ran, also when the workspace allowed the builds (N6 c, `strace`) | N2, N6; D9 |
-| yarn 3 and later | metadata and package archives (kept packed, in the temp cache) | nothing with the six settings; a pinned Yarn version is downloaded by corepack into the user's cache | no — the link step is never reached (`--mode=update-lockfile`); the scripts setting alone would not stop the project's own scripts in a full install (N7) | N3 (4.19.0), N7 (3.8.7); Yarn 2 not covered |
+| yarn 3 and 4 (amended 2026-12-03, see 15.5 YB1) | metadata and package archives (kept packed, in the temp cache) | nothing with the six settings; a pinned Yarn version is downloaded by corepack into the user's cache | no — the link step is never reached (`--mode=update-lockfile`); the scripts setting alone would not stop the project's own scripts in a full install (N7) | N3 (4.19.0), N7 (3.8.7); Yarn 2 not covered |
 | yarn 1 | metadata and package archives, unpacked into the temp modules folder | nothing but Node's compile cache | no (`--ignore-scripts`) | N3 (1.22.22) |
 | bun | registry metadata | bun's cache | no (`--ignore-scripts`, lock only) | N4 |
 | pip | metadata, wheels when needed for metadata | pip's cache; nothing in the target environment | no for index packages (`--only-binary=:all:`, V1 b d e); a local path, archive or URL **would** run and is refused before pip starts | V1, Y1; the argument reader is core E; settings from configuration **to verify Y4** |
@@ -2092,6 +2133,13 @@ unless marked.
 
 Project code is not executed either: lifecycle scripts of the root project are off for
 every manager, and a project file that hooks into resolution stops the run (4.1).
+
+(amended 2026-12-03, see 15.4 N7) **The "no" of the node rows did not hold for a
+dependency fetched from git.** Observed in Docker: Yarn 1, Yarn 3 and 4, npm and
+pnpm 9 run the lifecycle scripts of a git dependency while they resolve — Yarn also
+with scripts switched off and in lockfile-only mode. The node rows are "no" as built
+because git is switched off for every check call and any repository access ends the
+run "could not be checked"; no marker appeared in any run with that in place.
 
 The user's own configuration can run the user's own programs (a cargo credential helper,
 git for a Go module, an npm registry setting, the manager version a project pins for
@@ -2399,6 +2447,14 @@ question 9.
   that install there (11.23; D9) — and that pnpm path is "could not be checked" on a
   Mac until T3 has shown that nothing is written outside the temp folder. Yarn 2 is
   not covered: its `yarn add` cannot resolve without installing.
+  (amended 2026-12-03, see 15.4 N5 and 15.5 YB1) As shipped the pnpm workspace path
+  is "could not be checked" on every system, on the pnpm versions that install there
+  (9 and 10 in the live run); the macOS listing was not run (16.12). Yarn 5 and later
+  are not covered either.
+- (added 2026-12-03, see 15.4 N7–N9) A node project that depends on a package fetched
+  from git, from a URL or from a local file — directly, through an override, a
+  resolution or a catalog, or through a registry package that depends on one — is
+  "could not be checked" for npm, pnpm, yarn and bun.
 - pip: only requirements by name are covered. A local folder, an archive, a URL, an
   editable install, and a requirement file that contains one of them are "could not be
   checked" (open question 8); so is a pip configuration that adds such things by itself.
@@ -2416,7 +2472,9 @@ question 9.
   resolve again; uv, gem, Composer, and cargo for a crate without a published
   lockfile resolve again in full — a release published in those seconds can change
   the tree. The table in 15.12 says, per manager, what a "clean" line does not
-  cover.
+  cover. (amended 2026-12-03) Yarn and bun follow the npm and pnpm rule; every
+  manager that resolves again now says so in a note line (15.4 N10, 15.8 R3, 15.11
+  M6).
 - Not covered, each a NOT CHECKED stop with its reason: git / URL / path / alias specs,
   cargo `--git` / `--path` / other registries / `--all-features`, local `.gem` files, pip
   `--no-binary` and source-only packages (decision D6), Go workspaces and a local
@@ -2789,6 +2847,13 @@ No amendment below could be traced to a recorded decision of the owner, so none
 carries *owner*. The ones that change what a user experiences are repeated as
 questions in section 16.
 
+**Pass of 2026-12-03.** The final fix wave and three live Docker waves are in. New
+amendments carry the date in their heading; an earlier amendment the wave changed is
+corrected in place with "(2026-12-03)". Where a status said *live wave*, the result
+is now written next to it. A fourth status exists: *live-confirmed* — the rule was
+exercised against the real manager in Docker (Linux arm64 only, 16.13). Evidence
+pointers in parentheses name the live result files (T9a, T9b, T9c).
+
 ### 15.1 The flow
 
 **F1. A resolver or helper cannot replace a part of hiveguard.**
@@ -2808,6 +2873,9 @@ questions in section 16.
 - Cost: the error-output test matches the text, not the cause. A manager whose own
   error message happens to contain `: readonly variable` stops the run with an
   internal reason and no override. Not seen in any probe; expected to be rare.
+  (2026-12-03) Narrowed: the test acts only when the message names one of
+  hiveguard's own functions or variables, so a manager's message about a name of its
+  own no longer stops the run.
 - Status: orchestrator.
 
 **F2. The install runs in the user's environment, not the check's.**
@@ -2890,7 +2958,31 @@ questions in section 16.
   scanned tree.
 - Cost: a pip user on those two paths is not told that the guard is not in the
   path.
-- Status: a defect on the list for the final fix wave, not a decision.
+- Status: **closed 2026-12-03** by F9 and F10 — one of the two paths no longer
+  installs, and the other prints its notes.
+
+**F9 (2026-12-03). "Nothing to check" never installs.**
+- Rule: when the manager says the command would add nothing, the run prints `nothing
+  to check: <text> — nothing was installed` and ends with exit 0. No install command
+  is started, under `--allow-unchecked` and `--force` as well. pip is the only
+  manager that reports it (text: `everything named is already satisfied in <place>
+  (pip)`).
+- Why: the earlier flow went on to the "no-op" install. That install resolves again;
+  with `-U`, or after a release published in between, it could bring in a tree
+  nobody checked — after a run that scanned nothing. Seen live before the fix: the
+  line was followed by an unpinned `pip install` (T9a).
+- Cost: a user who repeats `add pip <name> -U` to upgrade a package that is "already
+  satisfied" gets no install; they have to name the version they want.
+- Status: orchestrator; live-confirmed (T9c item 10 — by the message and the absent
+  install line; the harness could not log pip calls directly).
+
+**F10 (2026-12-03). Note lines print once per run, on the override path too.**
+- Rule: a resolver's note lines are printed once, also when the run ends "could not
+  be checked" and is continued with `--allow-unchecked`.
+- Why: F8 — the notes that say what was *not* covered were missing exactly where an
+  install ran without a scanned tree.
+- Cost: none.
+- Status: orchestrator.
 
 ### 15.2 The gate
 
@@ -2932,8 +3024,39 @@ questions in section 16.
 - Known defect: a network timeout (`… i/o timeout`) is not recognised as a service
   error and is not retried (2.5). The run ends "could not be checked" at once.
 - Cost: on a slow network the user sees a stop where two repeats were promised.
-- Status: the line forms — orchestrator; the timeout — a defect for the final fix
-  wave.
+- Status: the line forms — orchestrator. The timeout (2026-12-03): `i/o timeout` is
+  now in the gate's list of service errors and is retried; `TLS handshake timeout`
+  is not in it and still ends the run at once (fix log).
+
+**G5 (2026-12-03). The scanner reads the handed-over files as written
+(`--no-resolve`).**
+- Rule: the scanner is called with `--no-resolve`. It looks up exactly the packages
+  the lockfile or list names and does not work out further dependencies itself.
+- Why: for a requirements list the scanner otherwise asks a second service
+  (deps.dev) for the dependencies. Every list hiveguard hands over is already the
+  full resolved tree, so the second lookup adds nothing — and where that service is
+  unreachable it failed every `add pip` closed. Observed: this host's IPv4 address
+  gets HTTP 403 from it, and every pip run ended "could not be checked" (T9a) until
+  the flag was in; with it `add pip` works on this host again.
+- Cost: none for coverage — the resolver's tree is complete by construction, and the
+  minimum count and the required names still have to come back. A resolver that
+  handed over an incomplete list would no longer be completed by the scanner; that
+  is what the count and the required names are for.
+- Status: orchestrator; live-confirmed with osv-scanner 2.7.0 (T9c item 1: the
+  second service was refusing during the run, so the flag was really in use).
+
+**G6 (2026-12-03). A counted package the scanner lists as a git source is refused.**
+- Rule: when the scanner's answer lists a counted package under the git ecosystem,
+  under no ecosystem, or with a commit and no version → `the scanner listed <package>
+  as a git source, which it cannot look up by version; not covered`.
+- Why: advisories are matched by name and version. A package the scanner knows only
+  by a commit has nothing to match on, and its "no findings" would mean "not looked
+  up" — reported as clean.
+- Cost: none beyond what the resolvers already stop; this is the backstop behind
+  their own git stops (15.4 N7–N9, 15.7 U4, 15.11 M2). On the fix log: refusing every
+  entry that carries a commit at all would over-stop Composer, whose lock entries
+  carry one beside the version; that needs a study of the scanner's output first.
+- Status: orchestrator.
 
 ### 15.3 The project copy
 
@@ -2954,7 +3077,21 @@ questions in section 16.
   affected; among them it is common enough to annoy. The proposal on the fix list:
   accept a quoted value that spans lines, after a look at how bun itself reads
   `.env`.
-- Status: orchestrator; the multi-line case — live wave.
+- Status: orchestrator. The multi-line case (2026-12-03): confirmed live as an
+  over-stop — bun 1.4.5 reads a quoted value that spans lines without trouble
+  (T9b). Still stopped; on the fix log.
+
+**P2 (2026-12-03). A project `.env` that moves bun's cache stops the check.**
+- Rule: stop 14 also matches `BUN_INSTALL_CACHE_DIR` and `BUN_INSTALL` defined in the
+  project's `.env`. The same setting in `bunfig.toml` is the resolver's stop (15.5
+  YB10).
+- Why: observed live (T9b) — with either one, the check wrote bun's cache to a folder
+  the project chose, outside the run's folder. The check may write to the manager's
+  own cache; it may not write where a project file tells it to.
+- Cost: a bun project that keeps its cache folder in `.env` is "could not be
+  checked" until the variable is set in the shell instead.
+- Status: orchestrator; live-confirmed (T9c item 8: stop, exit 3, the folder was not
+  created; the control without hiveguard created it).
 
 ### 15.4 npm and pnpm
 
@@ -2973,8 +3110,10 @@ questions in section 16.
   Known over-reach on the fix list: a compound spec such as `name@1 || beta` is
   treated as a tag and replaced by the exact version, and a name typed twice
   (`left-pad left-pad@1`) is passed as `left-pad@1.3.0 left-pad@1`.
-- Status: orchestrator. That typed ranges and all dependencies still resolve again
-  is question 16.8.
+- Status: orchestrator; live-confirmed (T9a: `left-pad` → `npm install
+  left-pad@1.3.0`; `left-pad@^1` installed as typed). That typed ranges and all
+  dependencies still resolve again is now said in the output (N10) and remains
+  question 16.8.
 
 **N2. When the version cannot be read with certainty, the run stops.**
 - Rule: for npm the version is read from the entry of the package in the folder the
@@ -3027,7 +3166,11 @@ questions in section 16.
 - Cost: on pnpm versions that install inside a workspace despite the lockfile-only
   switch (11.23 in the probes), `add pnpm` in a workspace is "could not be
   checked". On versions that honour the switch (11.29) it works.
-- Status: live wave (opens after the macOS listing comes back empty).
+- Status (2026-12-03): **still a stop.** Live on Linux (T9a): pnpm 9.15.9 and
+  10.34.9 install into the copy and are stopped; 8.15.9 and 12.25.1 only write the
+  lockfile and are checked. With the note path switched on, 9 and 10 left nothing
+  outside the run's folder and the tree was checked. The owner's condition was a
+  listing on a macOS host; that was not run. Question 16.12.
 
 **N6. Local archives by name, and the error line.**
 - Rule: a word that names an archive (`.tgz`, `.tar`, `.tar.gz`, in the name or
@@ -3039,11 +3182,269 @@ questions in section 16.
 - Cost: none.
 - Status: orchestrator.
 
-### 15.5 Yarn and bun — amendments pending
+**N7–N12 hold for npm, pnpm, yarn and bun alike.**
 
-Yarn and bun are still being built in the same resolver file. Their rules in 4.1 and
-5.1 are the design as of the second pass of 2026-12-02 and have **not** been compared
-with code. This heading is the place for their amendments once the task is accepted.
+**N7 (2026-12-03). Git is switched off during every check call.**
+- Rule: every call of a node manager before the install runs with a stand-in `git`
+  program first on its search path (also handed to npm as its git). The stand-in
+  answers the version question and refuses everything else, writing down each call.
+  In addition git's own switches are set: no transport is allowed, git never asks
+  for a password, and neither the system's nor the user's git configuration, nor
+  one passed through the environment, is read. After each call — **also when the
+  manager exits 0** — a recorded call that fetches a repository (clone, fetch,
+  ls-remote and the like; probes such as `config` or `rev-parse` do not count), or
+  git's own refusal in the manager's output, ends the run: `<manager> needed a git
+  repository to resolve the tree (<what was seen>); packages fetched from git are
+  not covered`. The install is not affected; it runs with the user's git.
+- Why: observed in Docker. Yarn 1, Yarn 3 and 4, npm and pnpm 9 run the lifecycle
+  scripts of a dependency fetched from git **while they resolve** — Yarn even with
+  scripts switched off and in lockfile-only mode (the control runs left marker
+  files; T9c item 4c). In the first live wave a registry package that depended on a
+  git repository made Yarn 1 run that repository's code inside the check, before the
+  stop that reads the lockfile afterwards could act (T9b). The check must not run
+  the code it is checking, so the repository must never arrive. The exit-0 clause:
+  a manager may skip an *optional* git dependency it could not fetch and finish
+  successfully, leaving no trace in the lockfile — the tree would look complete and
+  clean while the install, with git working, fetches it.
+- Cost: any tree that needs a git repository is "could not be checked" — together
+  with N8 and N9 this is a deliberate limit, common in company projects with
+  internal packages on GitHub. A manager that calls git for a reason of its own
+  during resolution would be stopped too; none did in the live runs of registry-only
+  trees (T9c items 2, 3, 5). bun can fetch a repository with its own code, without
+  git; for bun the after-scan (N8) is the guard.
+- Status: orchestrator; live-confirmed for npm 10, pnpm 9 and 10, Yarn 1.22, 3.8.7
+  and 4.5.3, bun 1.4.5 — every run "could not be checked", no marker file (T9c item
+  4b). Yarn 4.19 stops earlier by a block of its own. Exercised over the `git://`
+  transport only; other transports rest on the static stops and unit tests (fix
+  log).
+
+**N8 (2026-12-03). The lockfile the manager wrote is read entry by entry.**
+- Rule: after the run, each package of the resulting lockfile must be a plain
+  registry package. Stops, for npm and pnpm: `the tree <manager> resolved names a
+  package fetched from a git repository (<name>); the check does not cover git
+  packages; not covered`; `… names <name>, which is not a registry package; …`;
+  `… names <name> without an integrity checksum; the check cannot tell what would
+  be installed; not covered`; `<lockfile> could not be read by the check (an entry
+  it cannot read: <name>); not covered`. For yarn and bun the git test on the
+  lockfile is a separate one with the same reason line. For all four, the archive
+  rule: `the tree <manager> resolved fetches <name> from a URL (<url>) that this
+  project did not name before the add; the scanner would trust the version that
+  file claims; not covered`, and `… names <name> but fetches it from an archive
+  named for another package or version (<url>); not covered`. Left out as the
+  project's own code: npm links and workspace folders, pnpm's folder entries.
+- The archive-URL rule in full: an archive address passes only when **all three**
+  are proven — its path is the registry form for exactly this entry's name and
+  version, and its host is one of: the two public registries (`registry.npmjs.org`,
+  `registry.yarnpkg.com`), a registry configured for the run (the project's and the
+  user's settings files, the registry variable), or a host a lockfile of the
+  project already named before the add. An address the project's lockfiles already
+  held before the add stays as it was.
+- Why: the scanner looks a package up by the name and version the lockfile claims.
+  An entry may claim `lodash 4.17.21` and point at any file. The first form of the
+  rule accepted "registry form on any host"; it was **withdrawn** because the form
+  of a path proves nothing about who serves it — a dependency can name an archive
+  on a host of its author's choosing, shaped like a registry address, and the
+  scanner would report the claimed version clean. Host alone is not enough either:
+  the address must also name this package and this version.
+- Cost: over-stops, on the fix log. A registry set only in npm's global settings
+  file or by a `--registry` word is not read, so its archives stop. An npm lock
+  entry that has no integrity checksum stops. pnpm keys of the `npm:` alias form
+  stop.
+- Status: orchestrator; live-confirmed for registry-only trees (express, 64
+  packages: clean for npm 10 and 11 and pnpm 9 and 10, never a false stop — T9c
+  item 2).
+
+**N9 (2026-12-03). Git, URL and file specs are looked for before the manager runs.**
+- Rule: the copied `package.json` files are read — every dependency kind,
+  `overrides`, `resolutions`, `pnpm.overrides`, catalogs — and `pnpm-workspace.yaml`
+  (overrides, catalogs), and the lockfiles the copy started with. A value that
+  names a git repository in any spelling → `<file> names a package fetched from a
+  git repository (<name>); …`. A value taken from a catalog when no copied file
+  holds the catalog, or a workspace file with overrides or a catalog in a form the
+  reader does not follow → `<file> could not be read by the check (overrides or a
+  catalog it cannot read); not covered`.
+- Why: N7 stops the fetch; N9 stops before the manager is started at all, with a
+  reason that names the file and the package instead of a git error.
+- Cost: a project that already depends on a git package cannot add anything with
+  `hiveguard add`, whatever is added. Common where internal packages are installed
+  from repositories.
+- Status: orchestrator; live-confirmed for all four managers (T9c item 4a).
+
+**N10 (2026-12-03). The output says what resolves again at install.**
+- Rule: two note lines. For a typed range: `<name>@<typed> is installed as typed:
+  the manager resolves it again at install; a release published in between was not
+  checked`. When the tree is larger than the named packages: `dependencies of the
+  named packages resolve again at install`.
+- Why: N1 fixes only a package typed without a version. The rest was silent, while
+  uv and cargo said so (16.8, option a — taken).
+- Cost: none.
+- Status: orchestrator.
+
+**N11 (2026-12-03). pnpm's store lock files stay in the run's folder.**
+- Rule: the pnpm run gets a third folder variable (`XDG_RUNTIME_DIR`, a folder of
+  mode 700 inside the run's temp folder) next to the two of 5.1.
+- Why: pnpm 12.25.1 left zero-byte lock files for its store directly under `/tmp`,
+  not under the run's folder (T9a) — a write outside the temp area, against D9's
+  condition, small as it is.
+- Cost: none.
+- Status: orchestrator; live-confirmed (T9c item 6: listing of `/tmp` before and
+  after two runs identical).
+
+**N12 (2026-12-03). Corepack never asks during the check.**
+- Rule: Corepack's download question is switched off for every check call, and no
+  call reads the terminal.
+- Why: with a cold Corepack on a terminal, the question "download this release?"
+  made the tool hang with nothing on screen (T9b).
+- Cost: Corepack then downloads the release the project pins without asking — into
+  the user's Corepack cache, the same download any command of that manager in the
+  project triggers. Noted on the fix log as a write the check causes.
+- Status: orchestrator; live-confirmed (T9c item 7: 8–10 s, no question, with and
+  without a terminal).
+
+### 15.5 Yarn and bun (2026-12-03)
+
+Built. The shared rules are N1, N2 and N6–N12 of 15.4; the ones below are Yarn's and
+bun's own.
+
+**YB1. Yarn majors 1, 3 and 4 are covered; 2 and 5 and later are not.**
+- Rule: first number 1 → the Yarn 1 line; 3 or 4 → the newer line; 2 → `Yarn
+  <version> is not covered: 'yarn add' of Yarn 2 cannot resolve without installing`;
+  anything else → `Yarn <version> is not covered yet`.
+- Why: the earlier text said "3 and later". A future major was never run; a
+  generation the check has not seen may install where the known ones only resolve
+  (5.1, critical core E).
+- Cost: a new Yarn major is "could not be checked" until it is probed.
+- Status: orchestrator; live-confirmed for 1.22.22, 3.8.7, 4.5.3 and 4.19.0 (T9c
+  item 3).
+
+**YB2. The Yarn version is asked in the copy and in the real folder.**
+- Rule: `yarn --version` runs in the check's copy and then in the folder the
+  command was typed in. Different answers → `another Yarn answers in the check's
+  copy (<v>) than in this project (<v>); not covered`. An answer that is not one
+  version line → `the Yarn version could not be read: <output>`. No second call to
+  yarn follows an answer that is not covered.
+- Why: which Yarn starts is decided by Corepack and by the project's own pinned
+  release. If the copy and the real folder disagree, the check runs one Yarn and
+  the install another — possibly of the other generation.
+- Cost: one more start of yarn per run; nothing is written.
+- Status: orchestrator.
+
+**YB3. A `yarn.lock` must be in the format of the Yarn that runs.**
+- Rule: every `yarn.lock` the copy started with is tested before the add. A Yarn 1
+  file under Yarn 3 or 4, or the reverse → `<file> is in the format of another Yarn
+  generation than Yarn <version>, which runs here; not covered`, hint `run 'yarn
+  install' once, then repeat`.
+- Why: Yarn 3 and 4 migrate a Yarn 1 lockfile on first contact and re-resolve
+  everything; the baseline "before the add" would then be a tree the project never
+  had. Yarn 1 cannot read the newer format.
+- Cost: a project in the middle of a Yarn upgrade is stopped once, with the way out.
+- Status: orchestrator.
+
+**YB4. Yarn's settings files are read strictly.**
+- Rule: the `.yarnrc.yml` and `.yarnrc` files copied with the project and the
+  user's own are read before yarn runs. Stops: `<file> loads Yarn plugins
+  (plugins); the check does not run plugin code; not covered`; `<file> starts a
+  Yarn release outside the project (yarnPath); not covered` and, for a release the
+  check cannot find as a regular file next to the settings file, `… that the check
+  cannot find as a regular file; not covered`; `<file> sets <key>, which moves what
+  Yarn reads or writes where the check does not look; not covered` (the lockfile
+  name, the install-state path, the Plug'n'Play paths, the virtual and patch
+  folders, the environment-file setting; for Yarn 1 the modules folder and the
+  offline mirror); `<file> sets <key>, which changes what packages depend on; not
+  covered` (`packageExtensions`, catalogs); `<file> adds command-line options to
+  Yarn (<option>); the check does not follow them; not covered` (Yarn 1); and
+  `<file> could not be read by the check (a key it cannot read); not covered` for a
+  byte-order mark, a tab in an indent, a key with a backslash or outside plain
+  letters, a line the reader cannot take as a key.
+- Why: each of these makes Yarn read, write or resolve somewhere the copy does not
+  show. A lenient reader that skips a line it does not understand would let exactly
+  such a key through.
+- Cost: projects with Yarn plugins or `packageExtensions` — both common in larger
+  Yarn 3 and 4 projects — are "could not be checked". A project that pins its Yarn
+  release inside the project (`.yarn/releases/`) passes (T9b).
+- Status: orchestrator.
+
+**YB5. An offline mirror stops Yarn 1.**
+- Rule: `yarn-offline-mirror` in a `.yarnrc`, in a copied `.npmrc` or `~/.npmrc`
+  (Yarn 1 reads npm's files too), or as an `npm_config_…` variable → `<where> sets
+  yarn-offline-mirror, which moves what Yarn reads or writes where the check does
+  not look; not covered`.
+- Why: with a mirror Yarn 1 takes archives from a local folder and writes new ones
+  into it — a source the scanner knows nothing about, and a write outside the temp
+  area.
+- Cost: teams that use an offline mirror cannot use `add yarn`. Uncommon.
+- Status: orchestrator.
+
+**YB6. Tripwire: Plug'n'Play files, and Yarn's own confirmation.**
+- Rule: Yarn's Plug'n'Play files are listed in the copy before and after the add;
+  one that appears counts like a `node_modules` folder → `internal: yarn installed
+  packages into the copy instead of only resolving`. On the newer line the output
+  must contain Yarn's line that the link step was skipped, else `Yarn <version> did
+  not confirm that it only updated the lockfile (no YN0073 line); not covered`.
+- Why: Yarn 3 and 4 install without a `node_modules` folder by default; the folder
+  test alone would not notice an install.
+- Cost: none seen.
+- Status: orchestrator.
+
+**YB7. Only known Yarn and bun variables may be set.**
+- Rule: a `YARN_*` or `BUN_*` variable (any case) outside a fixed list — the ones
+  the check sets itself, display, registry, token, proxy and timeout settings →
+  `<NAME> is set in your environment and changes what <manager> reads or writes;
+  the check does not follow it; not covered`, hint `to check, unset <NAME> and
+  repeat`.
+- Why: the same reason as YB4, for settings that arrive through the environment.
+- Cost: a variable the list does not know stops the run. Seen live: the official
+  bun Docker image sets a transpiler-cache variable, so every `add bun` in that
+  image is "could not be checked" until it is unset (T9b).
+- Status: orchestrator.
+
+**YB8. `.env.yarn` stops Yarn 3 and 4.**
+- Rule: a `.env.yarn` between the current folder and the project top → `Yarn reads
+  .env.yarn in this project when it starts; the check never copies .env files; not
+  covered`, hint `set those variables in your shell instead of in .env.yarn, then
+  repeat`.
+- Why: the same rule as bun's `.env` (15.3 P1): the copy has no `.env` files, so
+  the check would run with other settings than the install.
+- Cost: projects that keep Yarn settings in `.env.yarn`. Uncommon.
+- Status: orchestrator.
+
+**YB9. The install names the checked version; Yarn then saves it exactly.**
+- Rule: N1 for yarn and bun. For Yarn the line reads `checked <name>@<typed, or
+  latest> = <version>; installing exactly that; yarn saves exactly <version> to
+  package.json (not a range)`.
+- Why: as N1. The extra words: Yarn writes what was typed into `package.json`, so
+  the pinned word becomes an exact version there, where a bare `yarn add <name>`
+  would have saved a caret range. Observed (T9c item 3): `package.json` has
+  `left-pad` at `1.3.0`. pnpm does the same (`"debug": "4.3.4"`, T9a) without the
+  line saying so; npm and bun keep a range.
+- Cost: the user's `package.json` differs from what a plain `yarn add` or `pnpm
+  add` would have written. Question 16.10.
+- Status: orchestrator; owner decision asked in 16.10.
+
+**YB10. bun: code loaded before the run, and the cache folder.**
+- Rule: a `bunfig.toml` (the project's or the user's) that names a preload → `<file>
+  names code bun loads before it runs (preload); the check does not run it; not
+  covered`; one that sets the install cache folder → `<file> sets the bun cache
+  folder (install.cache), which moves what bun reads or writes where the check does
+  not look; not covered`. The `.env` route is 15.3 P2.
+- Why: preload is project code that would run inside the check. The cache: observed
+  live, the check wrote to a folder the project named (T9b).
+- Cost: bun projects with a preload or a relocated cache. Uncommon.
+- Known limits (fix log): `bun add -g` checks only the new package in an empty
+  project; packages already in the global set are not looked at, and the where line
+  says "empty project". A binary `bun.lockb` was not exercised (bun 1.4.5 writes
+  the text form only).
+- Status: orchestrator; live-confirmed (T9c item 8).
+
+**YB11. The Yarn 1 update-check switch is kept away from Yarn 3 and 4.**
+- Rule: the setting that silences Yarn 1's self-update check is passed to the
+  version question and to the Yarn 1 line only; on the newer line it is removed,
+  also when it comes from the user's environment.
+- Why: Yarn 3 and 4 refuse every add when they see it as an unknown setting. In the
+  first live wave every Yarn 3 and 4 check ended "could not be checked" for that
+  reason (T9b) — fail-closed, but the newer line was unusable.
+- Cost: none.
+- Status: orchestrator; live-confirmed (T9c item 3).
 
 ### 15.6 pip
 
@@ -3146,14 +3547,29 @@ with code. This heading is the place for their amendments once the task is accep
 - Why: each closes a way for something other than a registry wheel to be installed
   after "clean", or says plainly what was not covered.
 - Cost: none beyond the cases named.
-- Status: orchestrator. The guard note is question 16.6.
+- Status: orchestrator. The guard note is question 16.6. (2026-12-03) The note is
+  now printed on every path. On a path that installs without a scanned tree it
+  reads `bumblebee guard does not cover 'python -m pip'; an unchecked install is
+  checked by nothing`.
 
 **Y8. Known gaps (fix list, not decisions).**
 - A requirement file can be changed by another process between the check and the
   install; the install reads it again.
 - When the arguments are refused before Python is asked for its version and the
   user overrides with `--allow-unchecked`, the install runs without `-P` and `-X
-  utf8`.
+  utf8`. **Closed 2026-12-03:** the override install now carries the same flags,
+  chosen by the Python version. Where they cannot protect — Python below 3.8, or a
+  file in the folder that would stand in for pip — the override does not apply.
+
+**Y9 (2026-12-03). Every package of pip's plan must come back from the scanner.**
+- Rule: the required names handed to the gate are the names of all packages pip's
+  own report lists for the install, in the spelling of that report. The earlier
+  text said "no required names".
+- Why: without names the gate only counted. A scanner answer of the right size
+  that left out the named package would have passed.
+- Cost: none seen (requests: 5 packages, clean — T9c item 10).
+- Status: orchestrator; live-confirmed on Python 3.12 with pip 25.0 and Python 3.9
+  with pip 23.0: installed equals checked (T9a).
 
 ### 15.7 uv
 
@@ -3166,7 +3582,9 @@ with code. This heading is the place for their amendments once the task is accep
   manifest. The pin would change what the user asked for.
 - Cost: uv is the one Python route where a release published in the seconds
   between check and install is installed unchecked after a "clean" line.
-- Status: owner decision pending — question 16.1.
+- Status: owner decision pending — question 16.1. (2026-12-03) The live run showed
+  a third way: uv accepts the checked versions as constraints in both forms (T9a).
+  Not built; 16.1 has the detail.
 
 **U2. Tool form: stops for settings the check would not share with the install.**
 - Rule, before uv runs. A uv settings file (the one `UV_CONFIG_FILE` names, the
@@ -3186,7 +3604,27 @@ with code. This heading is the place for their amendments once the task is accep
 - Cost: **the tool form stops whenever it is typed inside a uv project** — which
   is where Python developers usually are. The way out is to change folder.
   Question 16.4.
-- Status: live wave (lift if `uv tool install` is shown not to read those files).
+- Status: **lifted 2026-12-03 for the user's folders.** Twelve live cases with uv
+  0.13.12 (T9a): `uv tool install` gave the same result with and without a
+  `uv.toml`, a `[tool.uv]` table or a `.python-version` in the current folder or
+  the one above, and with `VIRTUAL_ENV`, `CONDA_PREFIX` or `UV_SYSTEM_PYTHON` set;
+  only `UV_PYTHON` changed it. `uv pip compile` — the check's command — did read
+  `uv.toml`, which is why the check runs in an empty temp folder (U3). What still
+  stops: the same files in or above that temp folder, the `[pip]` section and
+  unreadable settings files of the user and the system, the environment stops, and
+  everything for `uv add`.
+- Cost now: the evidence is one uv version on Linux. If another uv version reads
+  one of those files for `uv tool install`, the check and the install would use
+  different Python versions or indexes and "clean" would describe another tree.
+
+**U6 (2026-12-03). `--with a,b` is split.**
+- Rule: a `--with` value with commas is taken as several requirements only when
+  every piece is a whole plain requirement; otherwise `'<value>' is not understood
+  by the check`.
+- Why: uv takes the comma form as several packages; the check read it as one word
+  and would have left packages out of the checked tree.
+- Cost: none seen. Not compared with uv's documentation (fix log).
+- Status: orchestrator.
 
 **U3. Tool form: the check runs in an empty folder with a fixed environment.**
 - Rule: `VIRTUAL_ENV`, `CONDA_PREFIX` and `UV_SYSTEM_PYTHON` are removed for the
@@ -3270,7 +3708,17 @@ with code. This heading is the place for their amendments once the task is accep
   non-ASCII bytes, and every line must read as a gem name and version in the
   allowed characters; otherwise `the output of 'gem install --explain' could not be
   read`. The install is `gem install <args>` as typed, not pinned.
-- Cost: none seen; gem resolves again at install (15.12).
+- Cost: none seen; gem resolves again at install (15.12). (2026-12-03) The output
+  now says so: `gem resolves again at install; a release published since the check
+  would not have been checked`.
+- Status: orchestrator; live-confirmed with gem 3.5.22: installed equals checked
+  (T9a).
+
+**R4 (2026-12-03). Every gem of the plan must come back from the scanner.**
+- Rule: the required names are all gems written to the lockfile handed to the
+  scanner. The earlier text handed over an empty list.
+- Why: as pip's Y9 — a count alone does not show that the named gem was looked up.
+- Cost: none seen.
 - Status: orchestrator.
 
 ### 15.9 cargo
@@ -3292,7 +3740,16 @@ with code. This heading is the place for their amendments once the task is accep
   can be older than a fresh resolution — a changed install compared with typing
   `cargo install` by hand. A finding in the fresh tree still stops the add although
   `--locked` would not install that tree. Question 16.5.
-- Status: orchestrator; owner confirmation asked in 16.5.
+- (2026-12-03) The where line now says which tree the install uses. With
+  `--locked`: `checked per crate: a fresh resolution and the lockfile the crate was
+  published with; the install uses the published lockfile (--locked)`. Without: `…,
+  and the lockfile the crate was published with where there is one; the install
+  runs without --locked and resolves again, as the fresh resolution did`.
+- Status: orchestrator; owner confirmation asked in 16.5. Live-confirmed with cargo
+  1.100.1 (T9b): `hexyl@0.17.0 --locked` compiled 33 crates, all of them among the
+  69 of the checked published lockfile. Not demonstrated: that `--locked` fails
+  rather than resolves again for a crate published without a lockfile (the one
+  sample installed).
 
 **C2. Lockfiles are read line by line; anything unexpected is unreadable.**
 - Rule: only the section headers `[[package]]`, `[metadata]`, `[[patch.unused]]`
@@ -3307,7 +3764,9 @@ with code. This heading is the place for their amendments once the task is accep
   reading. A lenient reader could be made to skip a package.
 - Cost: a lockfile source in the `sparse+` form is refused. Whether cargo ever
   writes that form into a lockfile was not observed — taken from memory.
-- Status: orchestrator; the `sparse+` point — live wave.
+- Status: orchestrator. The `sparse+` point (2026-12-03): the lockfiles cargo
+  1.100.1 wrote and the published ones seen name the registry in the one accepted
+  form; `sparse+` did not appear (T9b).
 
 **C3. The published lockfile must belong to the archive cargo would install.**
 - Rule: the archive is downloaded over https only. Its SHA-256 must equal the
@@ -3349,7 +3808,20 @@ with code. This heading is the place for their amendments once the task is accep
   (`registry.default`) is not read.
 - Cost of the gap: a user whose cargo configuration names another default registry
   gets a tree checked by crates.io names while cargo installs from that registry.
-- Status: the stop — orchestrator; the gap — live wave and fix list.
+- **Gap closed 2026-12-03.** Rule: before any cargo call, the configuration files
+  the install would read are read — `config.toml` and the older `config` in cargo's
+  home folder and in every `.cargo/` folder from the current one upward. A default
+  registry, or a replacement of crates.io, named there → `<file> sets another
+  default registry (or replaces crates.io); the check would look at crates.io while
+  the install uses the other; not covered`. Other settings pass.
+- Why: confirmed live before the fix (T9b) — with a default registry in the user's
+  file the check ran against crates.io and ended clean while plain cargo used the
+  other registry.
+- Cost: users of a company registry or mirror set as the default cannot use `add
+  cargo`. Remaining gap (fix log): the same settings given through cargo's
+  per-source and per-registry environment variables are not read; whether a source
+  can be replaced that way has to be confirmed first.
+- Status: orchestrator; live-confirmed for both file names (T9c item 9).
 
 ### 15.10 go
 
@@ -3363,8 +3835,12 @@ with code. This heading is the place for their amendments once the task is accep
   would be built unchecked.
 - Cost: none.
 - Known gap: under `--allow-unchecked` the typed words are installed; outside a
-  project without a version Go refuses that command.
-- Status: orchestrator.
+  project without a version Go refuses that command. **Closed 2026-12-03** (seen
+  live inside a project whose `go.mod` does not hold the module, T9b): the
+  unchecked command is then the typed target at `@latest`. A local target (`./x`)
+  has no unchecked command.
+- Status: orchestrator; live-confirmed with Go 1.27.4 in and outside a project: the
+  modules in the built binary equal the checked ones (T9b).
 
 **O2. A project that builds from its vendor folder is not covered.**
 - Rule: `the project builds from its vendor folder; the check reads the registry,
@@ -3390,7 +3866,9 @@ with code. This heading is the place for their amendments once the task is accep
   install switches although no `go.mod` line asks for it.
 - Cost: users on an older Go are stopped for tools that need a newer one, with a
   clear way out.
-- Status: orchestrator; the gap — live wave and fix list.
+- Status: orchestrator; live-confirmed on Go 1.23.12 for a tool that needs 1.24:
+  stopped, also with the variable set to switch automatically (T9b). The gap stays
+  on the fix log: the `go env -w` route could not be exercised in the live run.
 
 **O4. The user's `GOFLAGS` may hold only known flags.**
 - Rule: `-modcacherw -trimpath -v -x -mod=readonly -mod=mod` pass. Anything else →
@@ -3411,6 +3889,16 @@ with code. This heading is the place for their amendments once the task is accep
   `this project's go.mod (<path>) could not be read`; `internal: go list built
   <m>@<v>, which the resolved go.mod does not list`.
 - Cost: none seen.
+- Status: orchestrator.
+
+**O6 (2026-12-03). A failure reason carries Go's last line; a local `replace` stops.**
+- Rule: when Go's error has several lines, the reason shows the last one, which
+  holds the cause. Unchanged but now observed: a project whose `go.mod` replaces a
+  module with a local folder is "could not be checked", because the folder is not
+  in the check's copy.
+- Why: a live run ended with a reason cut off before the cause (T9b).
+- Cost: the local-`replace` stop is an over-stop for projects that develop two
+  modules side by side (fix log).
 - Status: orchestrator.
 
 ### 15.11 Composer
@@ -3443,7 +3931,11 @@ with code. This heading is the place for their amendments once the task is accep
   Any developer with a global tool (`composer global require …`), plugin or not,
   cannot use it either. Question 16.3. Open point: Flex without the pin counts as
   harmless, yet it also unpacks `*-pack` packages after the install.
-- Status: orchestrator; the Flex points — live wave; the over-stops — 16.3.
+- Status: orchestrator; the over-stops — 16.3. The Flex points (2026-12-03, Composer
+  2.11.3 with Flex 2.12.0, T9a): without the pin, the check counted 46 packages and
+  the install left 45 — Flex removed the pack package itself and added none, so no
+  unchecked package was installed. The global over-stop is confirmed: a globally
+  required package that is not a plugin stops every `add composer`.
 
 **M2. Only Composer-type repositories; only known download hosts.**
 - Rule: a repository of any type other than `composer` (entries that switch a
@@ -3490,6 +3982,18 @@ with code. This heading is the place for their amendments once the task is accep
   5.7.
 - Status: orchestrator.
 
+**M6 (2026-12-03). The output says what the install does that the check did not.**
+- Rule: a note line `composer resolves again at install; a release published since
+  the check would not have been checked`. In a project the where line ends `— your
+  project was not touched; the install runs this project's scripts and allowed
+  plugins, which the check ran without`.
+- Why: both were true and silent (15.12). Composer 2.9 and later also refuses
+  versions with known advisories itself at install — seen live (T9a) — which
+  narrows the window but is Composer's protection, not hiveguard's.
+- Cost: none.
+- Status: orchestrator; live-confirmed with Composer 2.11.3: installed equals
+  checked (T9a).
+
 ### 15.12 What "clean" does not cover, per manager
 
 "Clean" means: the scanner knows no advisory for the packages of the tree the check
@@ -3498,12 +4002,11 @@ differently from the checked tree:
 
 | Manager | Installs the checked versions? | Not covered by "clean" |
 |---|---|---|
-| npm, pnpm | only a package typed without a version; typed ranges and all dependencies resolve again | a release published between check and install, for a range or a dependency; install scripts of packages (the bumblebee guard's job, 6.1); the project's own scripts |
-| yarn, bun | not amended yet (15.5) | — |
+| npm, pnpm, yarn, bun (amended 2026-12-03) | only a package typed without a version; typed ranges and all dependencies resolve again — two note lines say so (15.4 N10) | a release published between check and install, for a range or a dependency; install scripts of packages (the bumblebee guard's job, 6.1); the project's own scripts; any tree with a git, URL or file package is not checked at all (15.4 N7–N9); for `bun add -g`, the packages already in the global set |
 | pip | yes, every package of the tree; not in hash-checking mode | packages already installed; a requirement file changed between check and install; the catalogue of the bumblebee guard (`python -m pip` goes around it) |
 | uv | no | the whole tree resolves again at install |
 | gem | no | the whole tree resolves again; native extensions are built at install |
-| cargo | the crate yes; its dependencies only with `--locked` (crate published with a lockfile) | without a published lockfile the dependencies resolve again; build scripts run at install; a default registry named in a cargo configuration file |
+| cargo | the crate yes; its dependencies only with `--locked` (crate published with a lockfile) | without a published lockfile the dependencies resolve again; build scripts run at install; (amended 2026-12-03) a default registry given through cargo's environment variables other than `CARGO_REGISTRY_DEFAULT` — the configuration files are now read (15.9 C5) |
 | go | yes outside a project or with a version; inside a project the project's `go.mod` decides | the Go toolchain and standard library themselves (the output says so); the user's own toolchain setting |
 | Composer | no | the tree resolves again; **the project's own scripts and the plugins it allows run at install** — the check ran with both off; a declared Composer-type repository is trusted |
 
@@ -3513,58 +4016,73 @@ despite findings.
 
 ## 16. Open decisions for the owner
 
-**Where this stands.** Everything except Yarn and bun is built. No built rule lets an
-unchecked tree be called "clean" as far as the reviews found; every open point
-below errs toward stopping, or is a window the output already names. Yarn and bun
-are still in work and are not in this list.
+(Rewritten 2026-12-03 after the final fix wave and the live Docker waves.)
 
-**What remains for you.** Eight decisions. Three are about users being stopped too
-often (16.2, 16.3, 16.4), three about what the install does after the check (16.1,
-16.5, 16.8), one about the second protection layer (16.6), one about your own
-machine (16.7). None blocks the remaining build; 16.2 and 16.3 should be settled
-before a release, because they decide whether the tool is usable on the two most
-common setups they touch.
+**Where this stands.** All eight managers are built, Yarn (1, 3, 4) and bun
+included. Three live waves against the real managers found no run that called an
+unchecked tree "clean" once the final fixes were in, no code of a checked package
+run during a check, and no real install that differed from the checked tree. Every
+open point below errs toward stopping, or is a window the output now names.
 
-**Recommendation in one line.** Fix 16.2 and the global half of 16.3 in the final
-fix wave; keep 16.1, 16.4 and 16.8 as built until the live wave has evidence;
-confirm 16.5; schedule 16.6 as its own small task; remove the three entries of 16.7.
+**What remains for you.** Thirteen points. Two are about your machine and take
+minutes (16.7, 16.14). Four are confirmations of what is built (16.4, 16.5, 16.9,
+16.10). Four are over-stops that decide whether the tool is usable on common
+setups (16.2, 16.3, 16.12, and the git limit listed in 16.9). Three are about the
+window between check and install (16.1, 16.8, 16.11). One is about the evidence
+itself: every live run was Linux arm64 in Docker, none on macOS, where the tool
+will be used (16.13).
+
+**Recommendation in one line.** Before a release: run the reduced live suite in a
+macOS VM (16.13, which also answers 16.12), fix 16.2 and the global half of 16.3,
+and take the uv pin for `uv add` (16.1). Confirm 16.4, 16.5, 16.9 and 16.10 as
+built. Schedule 16.6 and 16.11 as tasks of their own; leave 16.8 for a later
+stage.
 
 | # | Fact | Covered now | What remains | Proposal | Effort |
 |---|---|---|---|---|---|
-| 16.1 | uv installs are not pinned to the checked versions | a note line says uv resolves again | a release published between check and install | keep; probe a constraints file in the live wave | probe: 1–2 h |
-| 16.2 | below Python 3.11, `add pip` stops in any folder with importable files | fail-closed stop with a hint | unusable inside projects on the macOS system Python | run check and install from an empty folder | about half a day plus a core review |
-| 16.3 | Composer stops for Flex version pins and for any global package | fail-closed stops | Symfony projects and developers with global tools cannot use `add composer` | narrow the global stop now; Flex after the live wave | global: 1–2 h; Flex: live wave |
-| 16.4 | `add uv <tool>` stops inside any uv project | fail-closed stop with a hint | the tool form is unusable where developers work | keep until the live wave; then lift or keep | probe: 1–2 h |
-| 16.5 | cargo installs with `--locked` when the published lockfile was checked | install equals a checked tree | users get the author's versions, not the newest | confirm as built | none |
-| 16.6 | the bumblebee guard does not see `python -m pip` | a note line (missing on two paths) | the guard's catalogue is not consulted for pip | check the report against the catalogue inside hiveguard | one task plus review |
-| 16.7 | three Go module cache entries left in your home by an early test run | nothing | they stay until removed | remove | minutes, by you |
-| 16.8 | npm and pnpm fix only packages typed without a version | a line per fixed package | ranges and all dependencies resolve again, with no line saying so | print a note now; decide on a full fix later | note: under 1 h |
+| 16.1 | uv installs are not fixed to the checked versions; live run: uv accepts them as constraints | a note line | a release published between check and install | build it for `uv add`; probe the tool form's upgrade behaviour first | `uv add`: half a day plus core review; probe: 1–2 h |
+| 16.2 | below Python 3.11, `add pip` stops in any folder with importable files (confirmed on 3.9) | fail-closed stop with a hint | unusable inside projects on the macOS system Python | run check and install from an empty folder | half a day plus core review |
+| 16.3 | Composer stops for Flex version pins and for any global package (global over-stop confirmed live) | fail-closed stops | Symfony projects and developers with global tools cannot use `add composer` | narrow the global stop; teach the check the Flex pin as its own task | global: 1–2 h; Flex: one task |
+| 16.4 | the uv tool-form stop inside projects was lifted on live evidence | twelve live cases, uv 0.13.12, Linux | one uv version only | confirm; keep the twelve cases as a repeatable probe | none now |
+| 16.5 | cargo installs with `--locked` when the published lockfile was checked | install equals a checked tree (33 of 69 crates, live) | users get the author's versions, not the newest | confirm as built | none |
+| 16.6 | the bumblebee guard does not see `python -m pip` | a note line on every path | the guard's catalogue is not consulted for pip | compare pip's report with the catalogue inside hiveguard | one task plus review |
+| 16.7 | three Go module cache entries left in your home by an early test run | nothing | they stay until you say | remove | minutes, by you |
+| 16.8 | node managers fix only packages typed without a version | two note lines now say what resolves again | ranges and all dependencies resolve again | keep; installing from the checked lockfile is a stage of its own | a stage |
+| 16.9 | rules decided during the build without you | built and reviewed | your yes or no | confirm the list | reading time |
+| 16.10 | the pinned install makes Yarn and pnpm save an exact version to `package.json` | Yarn's line says so; pnpm's does not | the file differs from what a plain add writes | keep; add the words for pnpm | under 1 h |
+| 16.11 | nothing compares the installed tree with the checked one after the install | done by hand in the live waves: equal every time | a difference would go unnoticed | compare after the install and warn | 1–2 days plus core review |
+| 16.12 | pnpm 9 and 10 in a workspace are "could not be checked"; with the built switch on they checked cleanly on Linux | fail-closed stop | your condition was a macOS listing; not run | open on Linux; macOS after the VM run of 16.13 | under 1 h plus the VM run |
+| 16.13 | all live evidence is Linux arm64; none on macOS | unit tests run on macOS with stand-in managers | real managers on macOS never exercised | reduced live suite in a macOS VM before release | half a day to a day; needs a VM |
+| 16.14 | this machine gets HTTP 403 from the advisory service over IPv4; IPv6 works | the tool works here through IPv6 | if IPv6 drops, every run is "could not be checked" | you check VPN and provider; a hint line for 403 | minutes, by you; hint: under 1 h |
 
 ### 16.1 uv: install the checked versions, or keep the note?
 
 - The fact: `add uv <tool>` and `add uv add <package>` check one resolution and
   then let uv resolve again. The output says `uv resolves again at install; a
-  release published since the check would not have been checked`.
+  release published since the check would not have been checked`. New, from the
+  live run (uv 0.13.12): uv accepts a constraints file in both forms. For `uv add`
+  the checked versions then land in `uv.lock` and `pyproject.toml` stays as the
+  user typed it. For the tool form uv records the constraints in the tool's own
+  record; what that does to a later `uv tool upgrade` was not looked at.
 - What it costs today: a release published in the seconds between the check and
   the install is installed unchecked after a "clean" line. pip, cargo and go no
   longer have this window; uv does.
-- The options: (a) keep as built; (b) hand uv the checked versions of the named
-  packages — the version then lands in the tool's record or in the project's
-  manifest, which changes what the user asked for (`requests` becomes
-  `requests==2.32.3` in `pyproject.toml`); (c) hand uv the checked versions of the
-  whole tree as constraints that are not recorded — UNVERIFIED whether uv accepts
-  that for both commands without recording it.
-- Recommendation: (a) for this release, and probe (c) in the live wave. If (c)
-  works, adopt it; it closes the window without changing the user's files. Do not
-  take (b): a tool that rewrites what you asked for into an exact pin will be
-  switched off.
+- The options: (a) keep the note; (b) hand uv the checked tree as constraints for
+  `uv add` only; (c) for both forms; (d) write the version into the user's request
+  (`requests` becomes `requests==2.32.3` in `pyproject.toml`).
+- Recommendation: (b) now, and (c) after a short probe of the upgrade behaviour —
+  if the recorded constraints hold a tool at the checked versions for ever, the
+  tool form keeps the note instead. Not (d). It affects every uv user: with (b)
+  the installed tree is the checked one. If wrong: a constraint uv cannot satisfy
+  at install makes the install fail after a "clean" line — visible, and nothing
+  unchecked is installed.
 
 ### 16.2 pip below Python 3.11: the stop in project folders
 
 - The fact: Python before 3.11 loads code from the current folder ahead of pip's
   own. The check therefore stops when the folder holds any top-level `.py` file or
-  package folder: `Python <v> puts this folder first on its module path and the
-  folder holds importable files (<name>); …`.
+  package folder. Confirmed live: on Python 3.9 a folder with one `app.py` stops
+  every `add pip`; on 3.12 a planted `json.py` was not run and nothing stops.
 - What it costs today: the macOS system Python is below 3.11. A user on it gets
   "could not be checked" for every `add pip` typed inside a Python project — the
   place where it is typed most. The hint (another folder, or a newer Python) works
@@ -3573,15 +4091,18 @@ confirm 16.5; schedule 16.6 as its own small task; remove the three entries of 1
   folder, with every relative path in the arguments made absolute — the folder's
   files then cannot be loaded, and no stop is needed; (c) drop the stop and accept
   that a cloned project can run code inside the check.
-- Recommendation: (b), in the final fix wave. It touches the argument reader,
-  which is critical core, so it needs the core review. Not (c): it brings back the
-  defect this build exists to close (the check itself running untrusted code).
+- Recommendation: (b), before a release. It was not done in the final wave. It
+  touches the argument reader, which is critical core, so it needs the core
+  review. Not (c): it brings back the defect this build exists to close.
 
 ### 16.3 Composer: Symfony Flex projects and global tools
 
 - The fact: the check runs with plugins off. It stops when the project pins its
   Symfony version through Flex, and when the user's global Composer setup requires
-  any package at all — plugin or not.
+  any package at all — plugin or not. Live (Composer 2.11.3, Flex 2.12.0): a
+  globally required package that is not a plugin stops the check, as feared. Flex
+  without the pin unpacked a pack package and added nothing the check had not
+  seen, so letting that case through was right.
 - What it costs today: the standard Symfony project layout has that pin, so
   Symfony projects cannot use `add composer`. Developers with any global Composer
   tool cannot use it in any project.
@@ -3589,28 +4110,34 @@ confirm 16.5; schedule 16.6 as its own small task; remove the three entries of 1
   package really is a plugin — the tool already reads that list. Flex: (a) keep the
   stop; (b) teach the check the pin (apply the same version limit itself); (c) let
   the check run with Flex enabled — which runs plugin code during the check.
-- Recommendation: global tools (b) now — small, and no loss of safety, because a
-  package that is not a plugin does not run in Composer. Flex (a) until the live
-  wave has shown what Flex changes; then (b) if the pin is the only effect. Never
-  (c).
+- Recommendation: global tools (b) in the next fix round — small, and no loss of
+  safety, because a package that is not a plugin does not run in Composer. Flex
+  (b) as a task of its own, with a live comparison of both trees; until then the
+  stop stays. Never (c).
 
-### 16.4 uv tool form: the stop inside projects
+### 16.4 uv tool form: the stop inside projects — lifted, to confirm
 
-- The fact: `add uv <tool>` stops when the current folder, or one above it, has a
-  uv settings file, a `pyproject.toml` with uv settings or a Python version file.
-  The reason is caution: it is not established that `uv tool install` ignores them.
-- What it costs today: the tool form is "could not be checked" inside most uv
-  projects. The way out — change folder — is easy but unexpected.
-- The options: (a) keep until measured; (b) lift now.
-- Recommendation: (a), with the measurement in the live wave. If `uv tool install`
-  is shown not to read those files, lift the stop for the ones it ignores. If
-  lifted wrongly, the check and the install could use different Python versions or
-  indexes and "clean" would be about another tree.
+- The fact: `add uv <tool>` used to stop when the current folder, or one above it,
+  had a uv settings file, a `pyproject.toml` with uv settings or a Python version
+  file. The live run showed `uv tool install` reads none of them (twelve cases,
+  15.7 U2), and the stop was lifted in the final wave. The same files in the
+  check's own temp path, the user's and the system's settings, the environment
+  and everything for `uv add` still stop.
+- What it costs today: nothing for the user. The evidence is one uv version
+  (0.13.12) on Linux.
+- The options: (a) confirm the lift; (b) confirm, and keep the twelve cases as a
+  probe that is repeated when uv's behaviour may have changed; (c) put the stop
+  back.
+- Recommendation: (b). If a later uv starts reading one of those files for the
+  tool form, the check and the install could use different Python versions or
+  indexes and "clean" would describe another tree; the probe is what would notice.
 
 ### 16.5 cargo: `--locked` added by hiveguard
 
 - The fact: when a crate was published with a lockfile and that lockfile was
-  checked, hiveguard adds `--locked` to the install, and says so.
+  checked, hiveguard adds `--locked` to the install, and says so, in the install
+  line and in the where line. Live (cargo 1.100.1): `hexyl` compiled 33 crates,
+  every one of them in the checked published lockfile of 69.
 - What it costs today: the user gets the dependency versions the author published.
   They can be older than what plain `cargo install` would pick, including versions
   with fixes missing — but those versions were scanned, and a finding stops the
@@ -3625,7 +4152,8 @@ confirm 16.5; schedule 16.6 as its own small task; remove the three entries of 1
 
 - The fact: the guard wraps the command `pip`. hiveguard installs with `<python>
   -m pip`, so that the Python that was checked is the one that installs. The guard
-  never sees that command. A note says so, except on two paths (15.1, F8).
+  never sees that command. A note says so on every path now; on a path that
+  installs without a scanned tree it says the install is checked by nothing.
 - What it costs today: for pip installs through `hiveguard add`, the guard's
   catalogue of known-compromised packages is not consulted. The advisory scan still
   runs. Section 10 also records that the guard's install-time coverage was observed
@@ -3635,47 +4163,143 @@ confirm 16.5; schedule 16.6 as its own small task; remove the three entries of 1
   wraps it — and lose the guarantee that the checked Python installs; (c) inside
   hiveguard, compare the name and version pairs of pip's report with the guard's
   catalogue before the install.
-- Recommendation: (c), as its own task after the fix wave, starting with a look at
-  what the catalogue holds for Python. Fix the two missing note paths in the fix
-  wave regardless.
+- Recommendation: (c), as its own task, starting with a look at what the catalogue
+  holds for Python.
 
 ### 16.7 Three entries in your Go module cache
 
 - The fact: an early test run downloaded three modules into `~/go/pkg/mod`:
   `rsc.io/quote@v1.5.2`, `rsc.io/sampler@v1.3.0`,
   `golang.org/x/text@v0.0.0-20170915032832-14c0d48ead0c`. The tests now keep Go's
-  cache in a temp folder.
+  cache in a temp folder, and every live run was in Docker. The three entries are
+  still there: no session removes anything from your home folder without your
+  word.
 - What it costs today: nothing functional. They are ordinary, checksum-verified
   module copies; Go would download them again if a project needed them. They are a
   trace of a test in your home folder, which the build's own rule forbids.
 - The options: keep, or remove those three (their folders and download records
   are read-only and need their permissions changed first; not `go clean -modcache`,
   which empties the whole cache).
-- Recommendation: remove them, so the home folder is as it was. It is your folder,
-  so no session did it.
+- Recommendation: remove them, so the home folder is as it was — by you, or by a
+  session once you say so.
 
-### 16.8 npm and pnpm: ranges and dependencies still resolve again
+### 16.8 npm, pnpm, yarn, bun: ranges and dependencies still resolve again
 
 - The fact: only a package typed without a version is fixed to the checked
   version. `left-pad@^1` is installed as typed, and the dependencies of every
-  package are resolved again by the manager at install. No line says so — unlike
-  uv and cargo.
-- What it costs today: the same window as 16.1, for most of the tree. The task
-  brief for this amendment described npm and pnpm as "install exactly the checked
-  version"; that holds for the named package only.
-- The options: (a) keep and add a note line like uv's; (b) install from the
-  checked lockfile — copy it into the project and let the manager install from it;
-  this is what section 10 called "a different product"; (c) keep silent.
-- Recommendation: (a) now — an honest line costs little. (b) is the real fix and
-  deserves its own stage, because it means hiveguard writes a file into the user's
-  project.
+  package are resolved again by the manager at install. Since the final wave two
+  note lines say so (15.4 N10).
+- What it costs today: the same window as 16.1, for most of the tree — named in
+  the output, not closed.
+- The options: (a) keep the notes; (b) install from the checked lockfile — copy it
+  into the project and let the manager install from it; this is what section 10
+  called "a different product".
+- Recommendation: (a) for this release. (b) is the real fix and deserves its own
+  stage, because it means hiveguard writes a file into the user's project. 16.11
+  is the cheaper step in between.
 
 ### 16.9 Confirmation of the rules decided during the build
 
 Every amendment of section 15 marked *orchestrator* was decided without you. Most
-only add stops for unusual setups. The ones that change what an ordinary user sees
-are 16.1–16.8 and these, which need a yes or no rather than a discussion: the
-install naming checked versions for pip, go, cargo and npm/pnpm (15.4 N1, 15.6 Y1,
-15.9 C1, 15.10 O1); gem options read against a table (15.8 R1); Composer projects
-with a `vcs` repository not covered (15.11 M2); pnpm inside a workspace shipped as
-a stop until the macOS listing is run (15.4 N5).
+only add stops for unusual setups. These change what an ordinary user sees and
+need a yes or no rather than a discussion:
+
+- the install naming checked versions for pip, go, cargo and the four node
+  managers (15.4 N1, 15.5 YB9, 15.6 Y1, 15.9 C1, 15.10 O1);
+- **a node project with any package from git, a URL or a local file cannot use
+  `add` at all** (15.4 N7–N9). The reason is hard evidence — managers run such a
+  package's scripts while resolving — but it shuts out company projects with
+  internal packages on GitHub. No narrower rule is known that keeps the check from
+  running that code;
+- "nothing to check" installs nothing, so `add pip <name> -U` on a satisfied
+  package does not upgrade (15.1 F9);
+- Yarn projects with plugins or `packageExtensions` are not covered (15.5 YB4);
+- a cargo default registry other than crates.io is not covered (15.9 C5);
+- gem options read against a table (15.8 R1);
+- Composer projects with a `vcs` repository not covered (15.11 M2).
+
+### 16.10 Yarn and pnpm: the pinned install saves an exact version
+
+- The fact: to install exactly the checked version, hiveguard types `name@1.3.0`
+  for a package typed without a version. Yarn and pnpm save what was typed, so
+  `package.json` gets `"1.3.0"` where a plain add would have saved `"^1.3.0"`.
+  npm and bun save a caret range either way. Yarn's output line says so; pnpm's
+  does not.
+- What it costs today: the next plain install in that project will not pick up
+  patch releases of that package until someone edits the line. Felt by every Yarn
+  and pnpm user of `add`.
+- The options: (a) keep, and add the words to pnpm's line; (b) type the caret
+  range instead — the file is as usual, but the manager resolves the range again
+  and a release published in between is installed unchecked; (c) install exactly
+  and rewrite the line in `package.json` afterwards — hiveguard edits the user's
+  file.
+- Recommendation: (a). An exact version in the file is visible and one edit away
+  from a range; (b) reopens the window the pin exists to close.
+
+### 16.11 A comparison after the install
+
+- The fact: after the install nothing compares what was installed with what was
+  checked. In the live waves this was done by hand for every real install — npm,
+  pnpm, yarn, bun, pip, uv, gem, cargo, go, Composer — and the two were equal each
+  time (for npm and pnpm by count and versions, not name by name).
+- What it threatens: for the managers that resolve again (uv, gem, Composer, the
+  dependencies of the node managers, cargo without `--locked`), a different tree
+  at install is named as possible in the output but would not be noticed when it
+  happens.
+- The options: (a) nothing; (b) after the install, read what the manager wrote
+  (its lockfile or its list of installed packages), compare with the checked tree,
+  and for anything not checked print a warning and scan it — it cannot undo the
+  install, and install scripts have already run; it turns a silent difference into
+  a reported one; (c) the full fix of 16.8.
+- Recommendation: (b), as a task of its own after this release, first for the
+  managers that leave a lockfile in the project (the node managers, `uv add`,
+  Composer). It is not built and no part of the design relies on it.
+
+### 16.12 pnpm inside a workspace
+
+- The fact: in a workspace, pnpm 9 and 10 install into the check's copy although
+  told to write the lockfile only; pnpm 8 and 12 do not. As shipped that is a
+  stop, so workspace users on pnpm 9 and 10 — both widely used — get
+  "could not be checked". The path that accepts it (a note line, then the check)
+  is built and switched off. With it switched on, the live run on Linux checked
+  the tree and left nothing outside the run's folder; scripts stay off.
+- Your condition for opening it (decision D9) was a listing on a macOS host
+  showing nothing written outside the temp folder. That was not run.
+- The options: (a) accept the Linux evidence and open it everywhere; (b) open it
+  on Linux now and on macOS after a run in a macOS VM (16.13); (c) keep it closed
+  everywhere until that run.
+- Recommendation: (b). The Linux evidence is real and the condition was about
+  macOS. If opened wrongly, pnpm writes files outside the temp folder during a
+  check — a broken promise of the tool, not an unchecked install.
+
+### 16.13 All live evidence is Linux arm64
+
+- The fact: the three live waves ran in Docker on Linux arm64. No real manager was
+  run through hiveguard on macOS; the rule that tests never touch your home folder
+  kept them off this machine. The unit tests do run on macOS, with stand-ins for
+  the managers.
+- What it threatens: macOS differs where this tool is sensitive — where temp
+  folders and manager caches live, the system Python 3.9 (16.2), a file system
+  that ignores case, the BSD versions of the shell tools. A stop that is right on
+  Linux can be an over-stop on macOS, and a "nothing written outside" result does
+  not carry over.
+- The options: (a) release with this stated as a limit; (b) run a reduced suite in
+  a macOS VM before a release — one clean add and one stop per manager, the pnpm
+  workspace listing, pip on the system Python; (c) run it on this machine, against
+  the home-folder rule.
+- Recommendation: (b). It needs a macOS VM, which is yours to provide or approve.
+  Not (c).
+
+### 16.14 This machine and the advisory service
+
+- The fact: from this machine the advisory service (`api.osv.dev`) answers HTTP
+  403 over IPv4 and 200 over IPv6. The second service the scanner used to ask for
+  pip trees (`api.deps.dev`) has IPv4 only and answers 403. The cause is unknown —
+  the provider or a VPN, not hiveguard.
+- What it costs today: nothing, as long as IPv6 is up — the scanner no longer asks
+  the second service (15.2 G5), and reaches the first over IPv6. Without IPv6
+  every run on this machine ends "could not be checked" with a service error,
+  which is fail-closed and puzzling.
+- The options: (a) nothing; (b) you look at the VPN and the provider; (c) a hint
+  line when the service answers 403 ("the service refuses this network address").
+- Recommendation: (b), and (c) as a small item on the fix log.
