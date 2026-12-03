@@ -48,6 +48,7 @@ add_sandbox
 # SR_LIMIT      run_bounded's limit for the writer (default 30)
 # SR_PREP_FAIL=1  a token file in the copy, then a refusal
 # SR_TOUCH_LOCK=1 rewrite the settled lockfile
+# SR_FAIL_HINT  INSTALL_FAIL_HINT, set at resolve (before any refusal)
 # Every resolver call plants $TMP/x/.npmrc with a token.
 mk_resolver() {  # family
   sed "s/@FAM@/$1/g" > "$SB/bin/add-resolve-$1.sh" <<'EOF'
@@ -91,6 +92,7 @@ hg_resolve_@FAM@() {
     GUARD_HITS=()
     for h in $SR_GUARD; do GUARD_HITS+=("$h"$'\t'"/cat/x.json"); done
   fi
+  if [ -n "${SR_FAIL_HINT:-}" ]; then INSTALL_FAIL_HINT="$SR_FAIL_HINT"; fi
   if [ "${SR_RO:-0}" = 1 ]; then
     mkdir -p "$TMP/go/mod/cache/x"; : > "$TMP/go/mod/cache/x/f"; chmod -R a-w "$TMP/go/mod"
   fi
@@ -695,6 +697,29 @@ fresh; osv clean; stub_tool gem 5; export SR_RESOLVE=1 SR_INSTALL="gem install r
 run_add --allow-unchecked gem rake
 check "install fails under --allow-unchecked → exit 4" 4 "$ADD_RC"
 t "… install failed line" out_line "✖ install failed (gem install rake exit 5)"
+
+# The resolver's hint for a failed install: printed under the failure line of a
+# checked install only; never on success, never under --allow-unchecked (the
+# check did not pass), never from the caller's environment.
+H_FAIL="the check passed; the install failed because of the stub"
+fresh; osv clean; stub_tool gem 7; export SR_INSTALL="gem install rake" SR_FAIL_HINT="$H_FAIL"
+run_add gem rake
+check "install-failure hint: exit 4" 4 "$ADD_RC"
+t "… the hint line" out_line "  $H_FAIL"
+t "… right under the failure line" cond '[ "$(line_no "  $H_FAIL")" = "$(( $(line_no "✖ install failed (gem install rake exit 7)") + 1 ))" ]'
+fresh; osv clean; stub_tool gem 0; export SR_INSTALL="gem install rake" SR_FAIL_HINT="$H_FAIL"
+run_add gem rake
+check "install-failure hint, install succeeds: exit 0" 0 "$ADD_RC"
+t "… no hint" no_text "$H_FAIL"
+fresh; osv clean; stub_tool gem 5; export SR_RESOLVE=1 SR_INSTALL="gem install rake" SR_INSTALL_UNCHECKED="gem install rake" SR_FAIL_HINT="$H_FAIL"
+run_add --allow-unchecked gem rake
+check "install-failure hint under --allow-unchecked: exit 4" 4 "$ADD_RC"
+t "… no hint (the check did not pass)" no_text "$H_FAIL"
+fresh; osv clean; stub_tool gem 7; export SR_INSTALL="gem install rake"
+INSTALL_FAIL_HINT="from the caller" run_add gem rake
+check "install-failure hint from the caller's environment: exit 4" 4 "$ADD_RC"
+t "… not printed" no_text "from the caller"
+unset INSTALL_FAIL_HINT
 
 : > "$SPECS/empty"
 fresh; stub_osv 2 "$SPECS/empty"

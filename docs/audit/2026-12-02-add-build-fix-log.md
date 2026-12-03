@@ -252,7 +252,8 @@ on a globally installed plugin; pnpm's line names the exact version it saves.
 5. **uv: a `uv.lock` with two versions of one package** gets no constraints and
    the old "resolves again" note.
 6. **uv tool form:** the probe of what recorded constraints do to a later
-   `uv tool upgrade` is still to run (16.1).
+   `uv tool upgrade` is still to run (16.1). **Run, 2026-12-04** — see "uv: a
+   later upgrade after a hiveguard install" at the end.
 7. **Composer: a global setup that sets its own vendor folder** (config or
    `COMPOSER_VENDOR_DIR`) and requires packages stops the check (fail closed).
 8. **Later tasks decided by the owner:** the bumblebee catalogue compared inside
@@ -327,6 +328,23 @@ Open after the run:
 2. **gem on the system Ruby:** `gem install` fails with a permission error
    (exit 4) unless the user types `--user-install`; the tool passes the command
    as typed and gives no hint.
+   **Built, 2026-12-04:** after the check, the resolver asks `gem env gemdir`
+   (bounded, like every manager call) and tests whether the user can write that
+   folder, or the nearest existing one above it. When the checked install fails
+   and the folder is not writable, one line follows the failure line: the check
+   passed; the install failed — Ruby's gem folder (…) is not writable by you:
+   repeat with `--user-install`, or use a Ruby of your own (rbenv, Homebrew).
+   No hint when the user chose a folder (`--user-install` or an abbreviation of
+   it, `--install-dir`, `-i`, `--build-root`, a gemrc naming `--user-install`,
+   `--norc` or `--config-file`), when gem names no absolute folder, under
+   `--allow-unchecked`, or when the install succeeds. The command is never
+   changed and `sudo` is never used. `safe-add` carries the line as a generic
+   `INSTALL_FAIL_HINT` (unset at start, printed on the exit-4 path of a checked
+   install only). Live in Docker as a non-root user: Ruby 2.6.10 / RubyGems
+   3.0.3.1 (the macOS pair) — `Gem::FilePermissionError`, exit 4, the hint line;
+   with `--user-install` installed, exit 0, no hint. RubyGems 3.5 (Ruby 3.3)
+   falls back to the user's folder by itself, so there the install succeeds and
+   no hint appears.
 3. **cargo: the count of the published tree** includes dev-dependencies and
    crates for other platforms that cargo does not build here (68 counted, 33
    built for hexyl 0.17.0). The check is wider than the install.
@@ -336,6 +354,53 @@ Open after the run:
 5. **Not run live on macOS:** `uv add` with constraints compared per
    dependency; gem and go per dependency; case-variant file names.
 6. **Suite summary line:** `failed=1` is a flag, not a count of failed checks.
+
+## uv: a later upgrade after a hiveguard install (probe of 2026-12-04, 16.1)
+
+Docker, uv 0.13.12 (`ghcr.io/astral-sh/uv:0.13.12-python3.12-trixie-slim`),
+the real `hiveguard add` end to end with a recorder in front of uv. The
+advisory service refused this machine that day (HTTP 403 from api.osv.dev and
+from the offline database bucket, host and container alike), so the real
+osv-scanner ran offline against an empty PyPI database: it listed every
+package, the gate's completeness checks ran as usual, and no advisory could be
+found. Nothing in the answers below depends on the advisories.
+
+1. **Tool form today: a later upgrade is not held to versions.**
+   `hiveguard add uv black` installed with `uv tool install black --no-build` —
+   no constraints. The receipt holds `requirements = [{ name = "black" }]` and
+   `[tool.options] no-build = true`, no constraints. `uv tool upgrade black` and
+   `uv tool upgrade --all`: "Nothing to upgrade", exit 0 (black was the newest).
+2. **Tool form with constraints (option 16.1 c), for the owner's rule:** uv
+   copies the constraints into the receipt (`constraints = [{ name = "black",
+   specifier = "==24.1.0" }, …]`), not the file path. Deleting the file changes
+   nothing: `uv tool upgrade black` and `--all` print "Nothing to upgrade", exit
+   0, with uv's hint that black "is pinned to 24.1.0 (installed with an exact
+   version pin)"; black 24.1.0 and click 8.1.3 stay. Only `uv tool install black
+   --reinstall` drops them. So (a): held for ever, silently — per the owner's
+   decision the tool form keeps the "resolves again" note and gets no
+   constraints. Nothing to change.
+3. **Defect, open — the tool form's `--no-build` is recorded and holds later
+   upgrades.** uv stores `no-build = true` in the receipt and applies it to every
+   later `uv tool upgrade`. Probe with a local index: tool 1.0 as a wheel,
+   installed with `--no-build`; then 1.1 published as an sdist only; `uv tool
+   upgrade`: "Nothing to upgrade", exit 0, 1.0 stays. The same without
+   `--no-build`: "Updated v1.0 -> v1.1". A tool installed through hiveguard
+   therefore never takes a release (of the tool or of a new dependency version)
+   that ships no wheel for the machine, and the upgrade says nothing about it.
+   Proposed fix (owner decides): a dim note after a tool-form install — uv
+   recorded `--no-build` for this tool; later `uv tool upgrade` takes only
+   releases with wheels; `uv tool install <tool> --reinstall` lifts it. Not
+   removing `--no-build` from the install: the install resolves again, and
+   without it could build an sdist release the check never saw. Not editing
+   uv's receipt.
+4. **`uv add`: a later plain upgrade behaves normally.** The install was `uv add
+   requests --no-build --constraints /tmp/hiveguard-add.…/uv/constraints.txt`
+   (five `name==version` lines; project with `dependencies = ["urllib3<2.3"]`).
+   Afterwards `pyproject.toml` holds `requests>=2.34.2` and `urllib3<2.3` only;
+   `uv.lock` holds no constraint, no manifest entry and no temp path. `uv sync`
+   exit 0; `uv lock --upgrade` exit 0; after the user lifts the cap to
+   `urllib3`, `uv lock --upgrade` printed "Updated urllib3 v2.2.3 -> v2.8.0" and
+   `uv sync` installed it. The deleted temp file is never asked for.
 
 ## Composer: the Symfony Flex pin applied by the check (16.3 b), 2026-12-04
 
