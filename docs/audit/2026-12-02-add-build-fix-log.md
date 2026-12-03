@@ -252,7 +252,8 @@ on a globally installed plugin; pnpm's line names the exact version it saves.
 5. **uv: a `uv.lock` with two versions of one package** gets no constraints and
    the old "resolves again" note.
 6. **uv tool form:** the probe of what recorded constraints do to a later
-   `uv tool upgrade` is still to run (16.1).
+   `uv tool upgrade` is still to run (16.1). **Run, 2026-12-04** — see "uv: a
+   later upgrade after a hiveguard install" at the end.
 7. **Composer: a global setup that sets its own vendor folder** (config or
    `COMPOSER_VENDOR_DIR`) and requires packages stops the check (fail closed).
 8. **Later tasks decided by the owner:** the bumblebee catalogue compared inside
@@ -345,3 +346,50 @@ Open after the run:
 5. **Not run live on macOS:** `uv add` with constraints compared per
    dependency; gem and go per dependency; case-variant file names.
 6. **Suite summary line:** `failed=1` is a flag, not a count of failed checks.
+
+## uv: a later upgrade after a hiveguard install (probe of 2026-12-04, 16.1)
+
+Docker, uv 0.13.12 (`ghcr.io/astral-sh/uv:0.13.12-python3.12-trixie-slim`),
+the real `hiveguard add` end to end with a recorder in front of uv. The
+advisory service refused this machine that day (HTTP 403 from api.osv.dev and
+from the offline database bucket, host and container alike), so the real
+osv-scanner ran offline against an empty PyPI database: it listed every
+package, the gate's completeness checks ran as usual, and no advisory could be
+found. Nothing in the answers below depends on the advisories.
+
+1. **Tool form today: a later upgrade is not held to versions.**
+   `hiveguard add uv black` installed with `uv tool install black --no-build` —
+   no constraints. The receipt holds `requirements = [{ name = "black" }]` and
+   `[tool.options] no-build = true`, no constraints. `uv tool upgrade black` and
+   `uv tool upgrade --all`: "Nothing to upgrade", exit 0 (black was the newest).
+2. **Tool form with constraints (option 16.1 c), for the owner's rule:** uv
+   copies the constraints into the receipt (`constraints = [{ name = "black",
+   specifier = "==24.1.0" }, …]`), not the file path. Deleting the file changes
+   nothing: `uv tool upgrade black` and `--all` print "Nothing to upgrade", exit
+   0, with uv's hint that black "is pinned to 24.1.0 (installed with an exact
+   version pin)"; black 24.1.0 and click 8.1.3 stay. Only `uv tool install black
+   --reinstall` drops them. So (a): held for ever, silently — per the owner's
+   decision the tool form keeps the "resolves again" note and gets no
+   constraints. Nothing to change.
+3. **Defect, open — the tool form's `--no-build` is recorded and holds later
+   upgrades.** uv stores `no-build = true` in the receipt and applies it to every
+   later `uv tool upgrade`. Probe with a local index: tool 1.0 as a wheel,
+   installed with `--no-build`; then 1.1 published as an sdist only; `uv tool
+   upgrade`: "Nothing to upgrade", exit 0, 1.0 stays. The same without
+   `--no-build`: "Updated v1.0 -> v1.1". A tool installed through hiveguard
+   therefore never takes a release (of the tool or of a new dependency version)
+   that ships no wheel for the machine, and the upgrade says nothing about it.
+   Proposed fix (owner decides): a dim note after a tool-form install — uv
+   recorded `--no-build` for this tool; later `uv tool upgrade` takes only
+   releases with wheels; `uv tool install <tool> --reinstall` lifts it. Not
+   removing `--no-build` from the install: the install resolves again, and
+   without it could build an sdist release the check never saw. Not editing
+   uv's receipt.
+4. **`uv add`: a later plain upgrade behaves normally.** The install was `uv add
+   requests --no-build --constraints /tmp/hiveguard-add.…/uv/constraints.txt`
+   (five `name==version` lines; project with `dependencies = ["urllib3<2.3"]`).
+   Afterwards `pyproject.toml` holds `requests>=2.34.2` and `urllib3<2.3` only;
+   `uv.lock` holds no constraint, no manifest entry and no temp path. `uv sync`
+   exit 0; `uv lock --upgrade` exit 0; after the user lifts the cap to
+   `urllib3`, `uv lock --upgrade` printed "Updated urllib3 v2.2.3 -> v2.8.0" and
+   `uv sync` installed it. The deleted temp file is never asked for.
