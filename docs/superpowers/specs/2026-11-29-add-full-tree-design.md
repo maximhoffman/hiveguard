@@ -4076,6 +4076,10 @@ stage.
   the installed tree is the checked one. If wrong: a constraint uv cannot satisfy
   at install makes the install fail after a "clean" line — visible, and nothing
   unchecked is installed.
+- **Decided by the owner, 2026-12-03: (b), plus the probe of the upgrade
+  behaviour for the tool form** — constraints go to the tool form only if a later
+  upgrade is not held at the checked versions; otherwise the tool form keeps the
+  note. Not built yet.
 
 ### 16.2 pip below Python 3.11: the stop in project folders
 
@@ -4147,6 +4151,8 @@ stage.
   every crate; (c) keep, and with `--locked` count only the published tree.
 - Recommendation: (a). It is the only way the cargo install equals a checked tree.
   (c) is a reasonable later refinement; it removes an over-stop, not a risk.
+- **Decided by the owner, 2026-12-03: (a), keep.** (c) stays on the fix log as a
+  later refinement.
 
 ### 16.6 The bumblebee guard and `python -m pip`
 
@@ -4165,6 +4171,9 @@ stage.
   catalogue before the install.
 - Recommendation: (c), as its own task, starting with a look at what the catalogue
   holds for Python.
+- **Decided by the owner, 2026-12-03: (c), as its own task after the merge.**
+  First step: look at whether the guard's catalogue holds Python packages; if it
+  does not, nothing is built and the note stays.
 
 ### 16.7 Three entries in your Go module cache
 
@@ -4203,6 +4212,8 @@ stage.
 - Recommendation: (a) for this release. (b) is the real fix and deserves its own
   stage, because it means hiveguard writes a file into the user's project. 16.11
   is the cheaper step in between.
+- **Decided by the owner, 2026-12-03: (a) for this release.** Installing from the
+  checked lockfile (b) is a separate future stage with its own discussion.
 
 ### 16.9 Confirmation of the rules decided during the build
 
@@ -4260,6 +4271,8 @@ need a yes or no rather than a discussion:
 - Recommendation: (b), as a task of its own after this release, first for the
   managers that leave a lockfile in the project (the node managers, `uv add`,
   Composer). It is not built and no part of the design relies on it.
+- **Decided by the owner, 2026-12-03: (b), as its own task after the merge,**
+  starting with the managers that leave a lockfile in the project.
 
 ### 16.12 pnpm inside a workspace
 
