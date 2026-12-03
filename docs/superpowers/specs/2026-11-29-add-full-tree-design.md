@@ -4098,6 +4098,8 @@ stage.
 - Recommendation: (b), before a release. It was not done in the final wave. It
   touches the argument reader, which is critical core, so it needs the core
   review. Not (c): it brings back the defect this build exists to close.
+- **Decided by the owner, 2026-12-03: (b), before the merge.** Critical core:
+  the argument reader gets the core review after the change.
 
 ### 16.3 Composer: Symfony Flex projects and global tools
 
@@ -4118,6 +4120,9 @@ stage.
   safety, because a package that is not a plugin does not run in Composer. Flex
   (b) as a task of its own, with a live comparison of both trees; until then the
   stop stays. Never (c).
+- **Decided by the owner, 2026-12-03: as recommended.** Global tools (b) in the
+  fix round before the merge; Flex (b) as a later task of its own, the stop stays
+  until then.
 
 ### 16.4 uv tool form: the stop inside projects — lifted, to confirm
 
@@ -4252,6 +4257,8 @@ need a yes or no rather than a discussion:
   file.
 - Recommendation: (a). An exact version in the file is visible and one edit away
   from a range; (b) reopens the window the pin exists to close.
+- **Decided by the owner, 2026-12-03: (a).** The exact version stays; pnpm's
+  output line gets the same words as Yarn's (small code item, not built yet).
 
 ### 16.11 A comparison after the install
 
