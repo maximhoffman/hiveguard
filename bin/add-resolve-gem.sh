@@ -20,6 +20,8 @@ _HGR_GEM_DOMAIN_TEXT="lets gem take .gem files from this folder instead of the r
 _HGR_GEM_GEMDEPS_TEXT="RUBYGEMS_GEMDEPS is set, which makes gem read a Gemfile; not covered"
 _HGR_GEM_NL_TEXT="an argument names '--config-file' after a line break; not covered"
 _HGR_GEM_HERE_HINT="run from another folder or add --remote"
+_HGR_GEM_RO_START="the check passed; the install failed — Ruby's gem folder"
+_HGR_GEM_RO_END="is not writable by you: repeat with --user-install, or use a Ruby of your own (rbenv, Homebrew)"
 
 # The system-wide gemrc is Etc.sysconfdir/gemrc (rubygems/config_file.rb), which
 # depends on how Ruby was built: /etc on Linux, /Library/Ruby/Site for macOS's
@@ -153,7 +155,7 @@ _hgr_gem_refuse() {  # <verdict> <option as typed>
 # A long option found the way OptionParser finds it (optparse.rb, Ruby 2.6):
 # '_' read as '-', any case, every '-'-separated part may be shortened; an exact
 # name wins, otherwise the shortest candidate must begin every other one. Sets
-# the caller's `m_cls` and `m_ver`; returns 1 when the name is unknown or
+# the caller's `m_cls`, `m_ver` and `m_name`; returns 1 when the name is unknown or
 # ambiguous. When any candidate is a refused option, that refusal is the answer.
 _hgr_gem_long() {  # <name without -- and =value>
   local k pat e nm best="" bad=""
@@ -165,7 +167,7 @@ _hgr_gem_long() {  # <name without -- and =value>
   for e in "${_HGR_GEM_LONG[@]}"; do
     nm="${e%%:*}"
     if [ "$nm" = "$k" ]; then
-      m_cls="${e#*:}"; m_cls="${m_cls%%:*}"; m_ver="${e##*:}"
+      m_cls="${e#*:}"; m_cls="${m_cls%%:*}"; m_ver="${e##*:}"; m_name="$nm"
       return 0
     fi
   done
@@ -174,7 +176,7 @@ _hgr_gem_long() {  # <name without -- and =value>
     [[ $nm =~ $pat ]] || continue
     case "${e##*:}" in a|rem|cfg) ;; *) [ -n "$bad" ] || bad="${e##*:}" ;; esac
     if [ -z "$best" ] || [ "${#nm}" -lt "${#best}" ]; then
-      best="$nm"; m_cls="${e#*:}"; m_cls="${m_cls%%:*}"; m_ver="${e##*:}"
+      best="$nm"; m_cls="${e#*:}"; m_cls="${m_cls%%:*}"; m_ver="${e##*:}"; m_name="$nm"
     fi
   done
   if [ -n "$bad" ]; then m_ver="$bad"; return 0; fi
@@ -215,7 +217,11 @@ _hgr_gem_rc_check() {  # <path>
   fi
   res="$(env LC_ALL=C awk -v okw="$_HGR_GEM_RC_OK" "$_HGR_GEM_RC_AWK" "$f" 2>/dev/null)" || res=""
   case "$res" in
-    ok) return 0 ;;
+    ok)
+      # A gemrc that names --user-install anywhere may send the install to
+      # the user's own folder: no hint about the system one then.
+      if env LC_ALL=C grep -q -F -e '--user-install' "$f" 2>/dev/null; then _HGR_GEM_OWN_DIR=1; fi
+      return 0 ;;
     source) UNCHECKED_REASON="$shown names another gem source; not covered" ;;
     "args	"*)
       w="${res#*	}"
@@ -262,7 +268,11 @@ _hgr_gem_rc_all() {  # <user file> <1 when given by --config-file, else 0>
 
 hg_plan_gem() {
   local n i a w label="" why="" hint="" remote=0 norc=0 cfg="" cfgset=0 need=0
-  local m_cls m_ver rest c nl found first
+  local m_cls m_ver m_name rest c nl found first user=0 dest=0
+  # 1 when the install goes to a folder the user chose (--user-install,
+  # --install-dir, -i, --build-root, a gemrc naming --user-install, or a gemrc
+  # other than the one `gem env` reads): no hint about Ruby's own gem folder.
+  _HGR_GEM_OWN_DIR=0
   nl="$(printf '\nx')" || nl=""
   nl="${nl%x}"
   n="${#USER_ARGS[@]}"
@@ -296,13 +306,18 @@ hg_plan_gem() {
     [ "$a" = "--" ] && break
     case "$a" in
       --*)
-        m_cls=""; m_ver=""
+        m_cls=""; m_ver=""; m_name=""
         if ! _hgr_gem_long "${a#--}"; then
           case "$a" in
             *=*) _hgr_gem_long "$(w="${a#--}"; printf '%s' "${w%%=*}")" || { _hgr_gem_refuse unknown "${a%%=*}"; continue; } ;;
             *) _hgr_gem_refuse unknown "$a"; continue ;;
           esac
         fi
+        case "$m_name" in
+          user-install) user=1 ;;
+          no-user-install) user=0 ;;
+          install-dir|build-root) dest=1 ;;
+        esac
         case "$m_ver" in
           a) ;;
           rem) remote=1 ;;
@@ -329,6 +344,7 @@ hg_plan_gem() {
           rest="${rest:1}"
           m_cls=""; m_ver=""
           _hgr_gem_short "$c" || { _hgr_gem_refuse unknown "-$c"; break; }
+          [ "$c" != i ] || dest=1
           case "$m_ver" in
             a) ;;
             rem) remote=1 ;;
@@ -358,6 +374,10 @@ hg_plan_gem() {
         ;;
     esac
   done
+
+  if [ "$user" = 1 ] || [ "$dest" = 1 ] || [ "$norc" = 1 ] || [ "$cfgset" = 1 ]; then
+    _HGR_GEM_OWN_DIR=1
+  fi
 
   if [ -z "$label" ] && [ -z "$why" ]; then
     USAGE_MSG="no gem named"
@@ -397,6 +417,35 @@ hg_plan_gem() {
       return 1
     fi
   fi
+  return 0
+}
+
+# The hint for a failed install (macOS live run of 2026-12-03): macOS's system
+# Ruby keeps its gems in /Library/Ruby/Gems/<version>, which only root may
+# write, so the check passes and the install fails. When the folder `gem env
+# gemdir` names (GEM_HOME and gemrc included) cannot be written by the user,
+# and the user chose no folder of their own, INSTALL_FAIL_HINT says so;
+# bin/safe-add prints it only when a checked install fails. The command itself
+# is never changed. Advisory: any doubt leaves the hint unset.
+_hgr_gem_fail_hint() {  # <working folder>
+  local out="$1/gemdir.out" err="$1/gemdir.err" dir p shown n rc=0
+  [ "${_HGR_GEM_OWN_DIR:-1}" = 0 ] || return 0
+  run_bounded "$HG_TIMEOUT" "$out" "$err" gem env gemdir || rc=$?
+  [ "$rc" -eq 0 ] || return 0
+  n="$(env LC_ALL=C grep -c '' "$out" 2>/dev/null)" || return 0
+  [ "$n" = 1 ] || return 0
+  dir="$(cat "$out")" || return 0
+  case "$dir" in /*) ;; *) return 0 ;; esac
+  # The folder itself, or the nearest one above it that exists (gem makes the
+  # missing ones).
+  p="$dir"
+  while [ ! -e "$p" ] && [ "$p" != / ]; do
+    p="${p%/*}"; [ -n "$p" ] || p=/
+  done
+  [ -d "$p" ] || return 0
+  [ ! -w "$p" ] || return 0
+  shown="$(_hgr_gem_show "$dir")" || return 0
+  INSTALL_FAIL_HINT="$_HGR_GEM_RO_START ($shown) $_HGR_GEM_RO_END"
   return 0
 }
 
@@ -494,5 +543,6 @@ hg_resolve_gem() {
   TREE_FOLD=exact
   TREE_WHERE="$_HGR_GEM_WHERE"
   TREE_NOTES=("$_HGR_GEM_NOTE_AGAIN")
+  _hgr_gem_fail_hint "$d"
   return 0
 }

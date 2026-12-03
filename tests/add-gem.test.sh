@@ -37,7 +37,8 @@ WHERE_LINE='checked: every gem this install would use — also the ones already 
 # gem_stub <fixture-or-empty> <exit> [<stderr-file>] [<sleep seconds>]
 gem_stub() {
   stub_reset gem
-  rm -f "$STUBS/gem.fixture" "$STUBS/gem.stderr" "$STUBS/gem.sleep" "$STUBS/gem.rc" "$STUBS/gem.tmpls"
+  rm -f "$STUBS/gem.fixture" "$STUBS/gem.stderr" "$STUBS/gem.sleep" "$STUBS/gem.rc" "$STUBS/gem.tmpls" \
+        "$STUBS/gem.envq" "$STUBS/gem.gemdir" "$STUBS/gem.installrc"
   [ -n "${1:-}" ] && cp "$1" "$STUBS/gem.fixture"
   printf '%s\n' "$2" > "$STUBS/gem.rc"
   [ -n "${3:-}" ] && cp "$3" "$STUBS/gem.stderr"
@@ -49,9 +50,28 @@ if [ "$2" = "--explain" ]; then
   [ -f "$_d/gem.stderr" ] && cat "$_d/gem.stderr" >&2
   exit "$(cat "$_d/gem.rc")"
 fi
+# `gem env gemdir` (the folder the install would write to): recorded in
+# gem.envq and answered from gem.gemdir; it is not counted as a call, so the
+# numbering of the check and install calls stays as it is.
+if [ "$1" = env ]; then
+  printf '%s\n' "$*" >> "$_d/gem.envq"
+  sed '$d' "$_d/gem.calls" > "$_d/gem.calls.t" && mv "$_d/gem.calls.t" "$_d/gem.calls"
+  rm -f "$_d/gem.argv.$HG_STUB_CALL"
+  _p=$((HG_STUB_CALL - 1))
+  if [ -f "$_d/gem.argv.$_p" ]; then cp "$_d/gem.argv.$_p" "$_d/gem.argv"; else rm -f "$_d/gem.argv"; fi
+  [ -f "$_d/gem.gemdir" ] && cat "$_d/gem.gemdir"
+  exit 0
+fi
 [ -n "${TMPDIR:-}" ] && ls "$TMPDIR" > "$_d/gem.tmpls"
+[ -f "$_d/gem.installrc" ] && exit "$(cat "$_d/gem.installrc")"
 exit 0
 EOF
+}
+# gem_dir <folder> [<install exit>]: what `gem env gemdir` answers, and the
+# exit code of the real install (default 0); after gem_stub.
+gem_dir() {
+  printf '%s\n' "$1" > "$STUBS/gem.gemdir"
+  printf '%s\n' "${2:-0}" > "$STUBS/gem.installrc"
 }
 
 # osv_copy <spec-file>: the scanner stub of add-helpers.sh, plus a copy of the
@@ -596,6 +616,70 @@ for t in "an invalid byte:$SB/fx/m3-bad.txt" "a Cyrillic letter:$SB/fx/m3-cyr.tx
 done
 assert_tree_unchanged "$SB/work" "$SB/work.before"
 
+# --- 10. a gem folder the user cannot write to (macOS live run, open item 2) ----
+# System Ruby keeps its gems under /Library/Ruby/Gems/2.6.0, which only root may
+# write: the check passes, the install fails. A failed checked install then gets
+# one hint line; the command is never changed (no flag added, no sudo).
+rm -f "$HOME/.gemrc"
+RO="$SB/ro-ruby/Gems/2.6.0"
+RW="$SB/rw-ruby/Gems/2.6.0"
+mkdir -p "$RO" "$RW"
+chmod 555 "$RO" "$SB/ro-ruby/Gems" "$SB/ro-ruby"
+HINT_START="the check passed; the install failed — Ruby's gem folder"
+HINT_END="is not writable by you: repeat with --user-install, or use a Ruby of your own (rbenv, Homebrew)"
+# ro_run <label> <hint|none> <gem folder> <install exit> <args…>
+ro_run() {
+  local label="$1" want="$2" dir="$3" irc="$4" shown
+  shift 4
+  gem_stub "$HG_FIX/gem-explain-sinatra.txt" 0
+  gem_dir "$dir" "$irc"
+  osv_copy "$SB/spec-sinatra"
+  run_add gem "$@"
+  if [ "$irc" = 0 ]; then check "$label: exit 0" 0 "$ADD_RC"; else check "$label: exit 4" 4 "$ADD_RC"; fi
+  if [ "$want" = hint ]; then
+    shown="$dir"
+    case "$shown" in "$HOME"/*) shown="~/${shown#"$HOME"/}" ;; esac
+    check "$label: the hint line" 1 "$(printf '%s\n' "$ADD_OUT" | grep -c -F -x -- "  $HINT_START ($shown) $HINT_END")"
+  else
+    check "$label: no hint" "! has 'is not writable by you' \"\$ADD_OUT\""
+  fi
+  EXPECT="$(printf 'install\n'; printf '%s\n' "$@")"
+  check "$label: the install ran as typed (nothing added)" "[ \"\$(cat \"\$STUBS/gem.argv.2\")\" = \"\$EXPECT\" ]"
+}
+ro_run "unwritable gem folder, install fails" hint "$RO" 1 sinatra
+check "… the failure line comes first" "[ \"\$(printf '%s\n' \"\$ADD_OUT\" | grep -n -F 'install failed (gem install sinatra exit 1)' | cut -d: -f1)\" -lt \"\$(printf '%s\n' \"\$ADD_OUT\" | grep -n -F 'is not writable by you' | cut -d: -f1)\" ]"
+check "… the folder was asked of gem itself" "[ \"\$(cat \"\$STUBS/gem.envq\")\" = 'env gemdir' ]"
+check "… no sudo anywhere" "! has 'sudo' \"\$ADD_OUT\""
+ro_run "unwritable gem folder, install succeeds" none "$RO" 0 sinatra
+ro_run "writable gem folder, install fails" none "$RW" 1 sinatra
+ro_run "a gem folder not made yet, under an unwritable one" hint "$RO/sub" 1 sinatra
+ro_run "--user-install" none "$RO" 1 sinatra --user-install
+check "--user-install: gem env not asked" "[ ! -e \"\$STUBS/gem.envq\" ]"
+ro_run "--user (an abbreviation of --user-install)" none "$RO" 1 sinatra --user
+ro_run "--user-install, then --no-user-install" hint "$RO" 1 sinatra --user-install --no-user-install
+ro_run "--install-dir=<folder>" none "$RO" 1 sinatra "--install-dir=$SB/gemhere"
+ro_run "-i <folder>" none "$RO" 1 sinatra -i "$SB/gemhere"
+ro_run "--norc (gem env would read another gemrc)" none "$RO" 1 sinatra --norc
+gem_stub "$HG_FIX/gem-explain-sinatra.txt" 0
+printf '1\n' > "$STUBS/gem.installrc"
+osv_copy "$SB/spec-sinatra"
+run_add gem sinatra
+check "gem env gives no folder, install fails: exit 4, no hint" "[ \"\$ADD_RC\" = 4 ] && ! has 'is not writable by you' \"\$ADD_OUT\""
+printf 'install: --user-install\n' > "$HOME/.gemrc"
+ro_run "~/.gemrc sets --user-install" none "$RO" 1 sinatra
+rm -f "$HOME/.gemrc"
+gem_stub "$HG_FIX/gem-explain-sinatra.txt" 0
+gem_dir "relative/gems" 1
+osv_copy "$SB/spec-sinatra"
+run_add gem sinatra
+check "a relative folder from gem env is not judged: no hint" "[ \"\$ADD_RC\" = 4 ] && ! has 'is not writable by you' \"\$ADD_OUT\""
+gem_stub "$HG_FIX/gem-explain-sinatra.txt" 0
+gem_dir "$RO" 1
+run_add --allow-unchecked gem sinatra --ignore-dependencies
+check "--allow-unchecked install fails: exit 4, no hint (the check did not pass)" "[ \"\$ADD_RC\" = 4 ] && ! has 'is not writable by you' \"\$ADD_OUT\""
+chmod 755 "$SB/ro-ruby" "$SB/ro-ruby/Gems" "$RO"
+assert_tree_unchanged "$SB/work" "$SB/work.before"
+
 # --- 8. the file itself: names and state (§2.2 rules 2, 3) -----------------------
 sed 's/^[[:space:]]*#.*//' "$RESOLVER" > "$SB/resolver.nocomment"
 bad_fn="$(grep -E '^[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\(\)' "$SB/resolver.nocomment" | sed 's/[[:space:]]*().*//' \
@@ -609,6 +693,7 @@ check "names: nothing at the top level but functions and _HGR_GEM_ constants" ""
 bad_asg="$(grep -E '^[[:space:]]*(PATH|IFS|HOME|TMPDIR|LC_[A-Z]*|LANG|TMP|MGR|USER_ARGS|_HG_[A-Z_]*|_HGP_[A-Z_]*|HG_[A-Z_]*|GATE_[A-Z_]*|_V_[A-Z_]*|PROJ_[A-Z_]*|RED|GRN|YEL|DIM|BLD|NC)(\[[^]]*\])?\+?=' "$SB/resolver.nocomment" || true)"
 check "names: no assignment to a name the main script owns" "" "$bad_asg"
 check "rule 7: the manager call goes through run_bounded" "grep -q 'run_bounded \"\$HG_TIMEOUT\" \"\$out\" \"\$err\" gem install --explain \"\${USER_ARGS\[@\]}\"' \"$RESOLVER\""
+check "rule 7: the gem folder query goes through run_bounded" "grep -q 'run_bounded \"\$HG_TIMEOUT\" \"\$out\" \"\$err\" gem env gemdir ' \"$RESOLVER\""
 check "bash -n" "bash -n \"$RESOLVER\""
 
 add_done

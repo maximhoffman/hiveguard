@@ -319,6 +319,23 @@ Open after the run:
 2. **gem on the system Ruby:** `gem install` fails with a permission error
    (exit 4) unless the user types `--user-install`; the tool passes the command
    as typed and gives no hint.
+   **Built, 2026-12-04:** after the check, the resolver asks `gem env gemdir`
+   (bounded, like every manager call) and tests whether the user can write that
+   folder, or the nearest existing one above it. When the checked install fails
+   and the folder is not writable, one line follows the failure line: the check
+   passed; the install failed — Ruby's gem folder (…) is not writable by you:
+   repeat with `--user-install`, or use a Ruby of your own (rbenv, Homebrew).
+   No hint when the user chose a folder (`--user-install` or an abbreviation of
+   it, `--install-dir`, `-i`, `--build-root`, a gemrc naming `--user-install`,
+   `--norc` or `--config-file`), when gem names no absolute folder, under
+   `--allow-unchecked`, or when the install succeeds. The command is never
+   changed and `sudo` is never used. `safe-add` carries the line as a generic
+   `INSTALL_FAIL_HINT` (unset at start, printed on the exit-4 path of a checked
+   install only). Live in Docker as a non-root user: Ruby 2.6.10 / RubyGems
+   3.0.3.1 (the macOS pair) — `Gem::FilePermissionError`, exit 4, the hint line;
+   with `--user-install` installed, exit 0, no hint. RubyGems 3.5 (Ruby 3.3)
+   falls back to the user's folder by itself, so there the install succeeds and
+   no hint appears.
 3. **cargo: the count of the published tree** includes dev-dependencies and
    crates for other platforms that cargo does not build here (68 counted, 33
    built for hexyl 0.17.0). The check is wider than the install.
