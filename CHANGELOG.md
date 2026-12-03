@@ -34,6 +34,11 @@ adhere to [Semantic Versioning](https://semver.org/).
   (and, in `uv.lock`, direct-URL ones) get a softer *not from the registry* note.
 
 ### Changed
+- **`hiveguard add uv add` is held to the checked tree in projects with a wide Python
+  range too.** When `uv.lock` holds two versions of one package (one per Python or
+  platform range), each version now goes into the constraints with the range `uv.lock`
+  gives it, instead of no constraints at all. If a range is missing or contains anything
+  outside a short safe set of characters, the run keeps the old "not held" note.
 - `hiveguard doctor` notes when the python the daily scan uses is older than 3.11, which
   cannot read `uv.lock` for the new origin lines.
 - **`hiveguard add` now stops where it used to guess.** Arguments the check does not

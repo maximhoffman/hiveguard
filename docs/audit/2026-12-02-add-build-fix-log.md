@@ -301,6 +301,21 @@ Open after the run:
    (one per Python range; seen with `requests` and `urllib3`), and the run then
    says the install is not held to the checked versions. Constraints with
    Python-version markers would close it; the owner decides.
+   **Decided by the owner, 2026-12-03:** do both — constraints that carry each
+   version with its Python range (after a probe that uv accepts such markers in
+   `uv add` and that the resulting `uv.lock` equals the checked one), and the
+   comparison after the install (16.11 b) in its own turn. If the probe does not
+   confirm, the note stays and the comparison is the only cover.
+   **Built, 2026-12-03:** the probe (uv 0.9.30 in Docker; the end-to-end run repeated on
+   uv 0.13.12 with the same result; `requires-python =
+   ">=3.9"`, `uv add requests`) confirmed it — constraints written as
+   `name==version ; <marker>` from each block's `resolution-markers` gave a
+   `uv.lock` byte-identical to the checked one, and moving one pin (forked or
+   not) moved exactly that version, so uv applies them per range. `uv add` in a
+   forked project is now held, with a per-range note; when a forked entry has no
+   marker, or one with characters outside a short safe set, the run falls back
+   to the old "not held" note. uv's docs do not mention markers in constraints
+   files; the support rests on the probe.
 2. **gem on the system Ruby:** `gem install` fails with a permission error
    (exit 4) unless the user types `--user-install`; the tool passes the command
    as typed and gives no hint.

@@ -241,7 +241,8 @@ fn_load() {  # turns `declare -a X=…` into global assignments (bash 3.2: no -g
 NOTE_AGAIN="uv resolves again at install; a release published since the check would not have been checked"
 NOTE_HELD="uv installs with the checked versions as constraints: the install is held to the checked tree; pyproject.toml keeps what you typed"
 NOTE_UVC="your UV_CONSTRAINT files are passed on to the install as well, so they still apply"
-notheld() { printf "the install is not held to the checked versions: uv.lock holds more than one version of '%s'" "$1"; }
+NOTE_HELD_FORK="uv installs with the checked versions as constraints, each with the Python or platform range uv.lock gives it: the install is held to the checked tree; pyproject.toml keeps what you typed"
+notheld() { printf "the install is not held to the checked versions: uv.lock holds more than one version of '%s', and the range of each could not be read" "$1"; }
 nonreg() { printf "'%s' in uv.lock does not come from a registry (%s); the scanner checks registry names only; not covered" "$1" "$2"; }
 lockx() {  # base name source-line → $SB/fx/lockx.toml: the base lock plus one block
   { cat "$1"; printf '\n[[package]]\nname = "%s"\nversion = "1.0"\nsource = %s\n' "$2" "$3"; } > "$SB/fx/lockx.toml"
@@ -1030,12 +1031,82 @@ check "P12 workspace: the held note, not the re-resolution note" "$NOTE_HELD" "$
 uv_stub; lockx "$AFTER" 'Foo.Bar' '{ registry = "https://pypi.org/simple" }'; uvsf lock "$SB/fx/lockx.toml"
 fn_uv "$P1" add requests; fn_load; . "$SB/fn.vars.sh"
 check "P12 name folded in the constraints" "0 1" "$FN_RRC $(grep -c -x 'foo-bar==1.0' "$FN_TMP/uv/constraints.txt" 2>/dev/null)"
-# two versions of one package (a split by platform or Python): not held, the note stays
+# two versions of one package without resolution-markers (no range to pass on): not held, the note stays
 uv_stub; lockx "$AFTER" idna '{ registry = "https://pypi.org/simple" }'; uvsf lock "$SB/fx/lockx.toml"
 fn_uv "$P1" add requests; fn_load; . "$SB/fn.vars.sh"
 check "P12 two versions: resolve 0" 0 "$FN_RRC"
 check "P12 two versions: install argv without constraints" "uv add requests --no-build" "${INSTALL_ARGV[*]-}"
 check "P12 two versions: no constraints file" "[ ! -e \"\$FN_TMP/uv/constraints.txt\" ]"
+# bash 3.2's declare -p writes a quote inside an array element as '\'' and fn_load keeps it: undo that
+fn_notes() { printf '%s' "${TREE_NOTES[*]-}" | sed "s/'\\\\''/'/g"; }
+check "P12 two versions: the not-held and re-resolution notes" "$(notheld idna) $NOTE_AGAIN" "$(fn_notes)"
+# a forked lock (a wide requires-python): each version held with the range uv.lock gives it.
+# lockf base markers-of-idna-2.10 markers-of-idna-1.0 → $SB/fx/lockf.toml; a marker argument is
+# the raw text of the array's lines ("-" = no resolution-markers line on that block)
+lockf() {
+  LC_ALL=C awk -v m="$2" '
+    { print }
+    $0 == "version = \"2.10\"" && m != "-" { print "resolution-markers = ["; n = split(m, a, "\n"); for (i = 1; i <= n; i++) print a[i]; print "]" }
+  ' "$1" > "$SB/fx/lockf.toml"
+  { printf '\n[[package]]\nname = "idna"\nversion = "1.0"\nsource = { registry = "https://pypi.org/simple" }\n'
+    [ "$3" = - ] || printf 'resolution-markers = [\n%s\n]\n' "$3"
+    printf 'sdist = { url = "https://x.example/idna-1.0.tar.gz" }\n'
+  } >> "$SB/fx/lockf.toml"
+}
+GE310="    \"python_full_version >= '3.10'\","
+LT310="    \"python_full_version < '3.10'\","
+uv_stub; lockf "$AFTER" "$GE310" "$LT310"; uvsf lock "$SB/fx/lockf.toml"
+fn_uv "$P1" add requests; fn_load; . "$SB/fn.vars.sh"
+check "P12 forked: resolve 0, install argv held" "0 uv add requests --no-build --constraints $FN_TMP/uv/constraints.txt" "$FN_RRC ${INSTALL_ARGV[*]-}"
+check "P12 forked: each version with its marker, the rest plain, in lock order" \
+  "$(printf '%s\n' certifi==2026.11.20 charset-normalizer==3.5.3 "idna==2.10 ; python_full_version >= '3.10'" requests==2.34.2 urllib3==2.8.0 "idna==1.0 ; python_full_version < '3.10'")" \
+  "$(cat "$FN_TMP/uv/constraints.txt" 2>/dev/null)"
+check "P12 forked: the per-range held note only" "$NOTE_HELD_FORK" "${TREE_NOTES[*]-}"
+# several markers on one entry: joined by or, each in parentheses
+uv_stub; lockf "$AFTER" "$GE310" "$(printf '%s\n%s' "    \"python_full_version < '3.10' and sys_platform == 'win32'\"," "    \"python_full_version < '3.10' and sys_platform != 'win32'\",")"; uvsf lock "$SB/fx/lockf.toml"
+fn_uv "$P1" add requests; fn_load; . "$SB/fn.vars.sh"
+check "P12 forked, two markers: joined by or" \
+  "idna==1.0 ; (python_full_version < '3.10' and sys_platform == 'win32') or (python_full_version < '3.10' and sys_platform != 'win32')" \
+  "$(tail -n 1 "$FN_TMP/uv/constraints.txt" 2>/dev/null)"
+check "P12 forked, two markers: 6 lines" 6 "$(wc -l < "$FN_TMP/uv/constraints.txt" 2>/dev/null | tr -d ' ')"
+# fail closed: one forked entry without a marker, or a marker the check will not pass on
+for mk1 in - "    \"\"," "    \"python_full_version < '3.10' --index-url https://evil.example/simple\"," \
+    "    \"python_full_version < '3.10' -i https://evil.example\"," "    \"python_full_version < '\`id\`'\"," \
+    "    \"python_full_version < '\$(id)'\"," "    \"python_full_version < '3.10'\\\\nevil==1\"," \
+    "    \"python_full_version < '3.10' # c\"," "    \"python_full_version < '3.10' ; x\"," \
+    "    \"python_full_version < \\\"3.10\\\"\"," "    \"python_full_version < '3.10'\", \"x\"," \
+    "    'python_full_version < \"3.10\"'," "  \"python_full_version < '3.10'\"," \
+    "$(printf '%s\n%s' "$LT310" 'evil==1')"; do
+  uv_stub; lockf "$AFTER" "$GE310" "$mk1"; uvsf lock "$SB/fx/lockf.toml"
+  fn_uv "$P1" add requests; fn_load; . "$SB/fn.vars.sh"
+  check "P12 forked, marker [$mk1]: not held, no constraints file, the fallback notes" \
+    "0 uv add requests --no-build no $(notheld idna) $NOTE_AGAIN" \
+    "$FN_RRC ${INSTALL_ARGV[*]-} $([ -e "$FN_TMP/uv/constraints.txt" ] && echo yes || echo no) $(fn_notes)"
+done
+# the resolution-markers line in one-line form is not read: fallback
+uv_stub; lockf "$AFTER" "$GE310" "$LT310"; sed "s/^resolution-markers = \\[\$/resolution-markers = [ \"python_full_version < '3.10'\" ]/" "$SB/fx/lockf.toml" > "$SB/fx/lockf1.toml"; uvsf lock "$SB/fx/lockf1.toml"
+fn_uv "$P1" add requests; fn_load; . "$SB/fn.vars.sh"
+check "P12 forked, one-line markers array: not held" "uv add requests --no-build" "${INSTALL_ARGV[*]-}"
+# markers on a package with one version only: a plain pin, byte for byte as before
+uv_stub; LC_ALL=C awk '{ print } $0 == "version = \"2.10\"" { print "resolution-markers = ["; print "    \"python_full_version >= '"'"'3.10'"'"'\","; print "]" }' "$AFTER" > "$SB/fx/lock1m.toml"; uvsf lock "$SB/fx/lock1m.toml"
+fn_uv "$P1" add requests; fn_load; . "$SB/fn.vars.sh"
+check "P12 one version with markers: the plain pins" \
+  "$(printf '%s\n' certifi==2026.11.20 charset-normalizer==3.5.3 idna==2.10 requests==2.34.2 urllib3==2.8.0)" "$(cat "$FN_TMP/uv/constraints.txt" 2>/dev/null)"
+check "P12 one version with markers: the plain held note" "$NOTE_HELD" "${TREE_NOTES[*]-}"
+# forked + the user's UV_CONSTRAINT: both apply
+export UV_CONSTRAINT="/abs/u1.txt"
+uv_stub; lockf "$AFTER" "$GE310" "$LT310"; uvsf lock "$SB/fx/lockf.toml"
+fn_uv "$P1" add requests; fn_load; . "$SB/fn.vars.sh"
+unset UV_CONSTRAINT
+check "P12 forked + UV_CONSTRAINT: both apply" "uv add requests --no-build --constraints /abs/u1.txt --constraints $FN_TMP/uv/constraints.txt" "${INSTALL_ARGV[*]-}"
+check "P12 forked + UV_CONSTRAINT: the notes" "$NOTE_HELD_FORK $NOTE_UVC" "${TREE_NOTES[*]-}"
+# forked, full run: the per-range note printed, the not-held line absent
+uv_stub; uvsf lock "$SB/fx/lockf.toml"; { cat "$SB/fx/spec-after"; printf '%s\n' '1 idna 1.0'; } > "$SB/fx/spec-2idna"; osv "$SB/fx/spec-2idna"
+run_add uv add requests
+check "P12 forked, full run: exit 0, held install" "0 add requests --no-build --constraints $(cat "$STUBS/uv.tmp" 2>/dev/null)/uv/constraints.txt" "$ADD_RC $(argv_of 2)"
+check "P12 forked, full run: the per-range note" "has \"\$NOTE_HELD_FORK\" \"\$ADD_OUT\""
+check "P12 forked, full run: no not-held line" "! has 'the install is not held' \"\$ADD_OUT\""
+check "P12 forked, full run: the file uv got carries the markers" "has \"idna==1.0 ; python_full_version < '3.10'\" \"\$(cat \"\$STUBS/uv.constraints\" 2>/dev/null)\""
 uv_stub; uvsf lock "$SB/fx/lockx.toml"; { cat "$SB/fx/spec-after"; printf '%s\n' '1 idna 1.0'; } > "$SB/fx/spec-2idna"; osv "$SB/fx/spec-2idna"
 run_add uv add requests
 check "P12 two versions, full run: exit 0, plain install" "0 add requests --no-build" "$ADD_RC $(argv_of 2)"

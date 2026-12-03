@@ -1099,9 +1099,12 @@ manager to open it.
 - **What the scanner gets.** The resulting tool tree, or the project's `uv.lock`.
 - **Is the install what was checked?** **`uv add`: yes, the whole tree.** The install
   gets the checked versions as a constraints file, and `pyproject.toml` keeps what you
-  typed. Your own `UV_CONSTRAINT` files still apply. The exception: when `uv.lock` holds
-  two versions of one package (a split by platform or Python), no constraints are passed
-  and the run says the install is not held to the checked versions. **Tool form: no** —
+  typed. Your own `UV_CONSTRAINT` files still apply. When `uv.lock` holds two versions of
+  one package (a project that allows a wide Python range, or a split by platform), each
+  version is passed with the Python or platform range `uv.lock` gives it, so the install
+  is held per range. The exception: if that range is missing or cannot be read safely,
+  no constraints are passed and the run says the install is not held to the checked
+  versions. **Tool form: no** —
   uv resolves again at install, and the run says so.
 - **Flags the check understands.** Tool form: `--with <pkg>` (one tool per run;
   `--with a,b` is split, and any piece that is not a plain spec is refused). Project
