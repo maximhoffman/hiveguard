@@ -3916,9 +3916,8 @@ bun's own.
   `pestphp/pest-plugin`, `infection/extension-installer`, `symfony/runtime`, and two
   conditional entries: `symfony/flex` only when the project has no
   `extra.symfony.require`, `bamarni/composer-bin-plugin` only without
-  `extra.bamarni-bin`. With them: `this project pins Symfony versions through the
-  Flex plugin (extra.symfony.require); the check runs without plugins and would
-  resolve another tree; not covered`. Also `this project merges other composer.json
+  `extra.bamarni-bin`. With the Flex pin the check applies the pin itself since
+  2026-12-04 (16.3, built), or stops with the reason why it cannot. Also `this project merges other composer.json
   files through the merge plugin (extra.merge-plugin); …`.
 - Rule, global: `<file> may install global Composer plugins, which the check runs
   without; not covered` when the global `composer.json` requires any package or has
@@ -3937,7 +3936,8 @@ bun's own.
   2.11.3 with Flex 2.12.0, T9a): without the pin, the check counted 46 packages and
   the install left 45 — Flex removed the pack package itself and added none, so no
   unchecked package was installed. The global over-stop is confirmed: a globally
-  required package that is not a plugin stops every `add composer`.
+  required package that is not a plugin stops every `add composer`. The Flex pin
+  over-stop is lifted (16.3, 2026-12-04).
 
 **M2. Only Composer-type repositories; only known download hosts.**
 - Rule: a repository of any type other than `composer` (entries that switch a
@@ -4125,6 +4125,20 @@ stage.
 - **Decided by the owner, 2026-12-03: as recommended.** Global tools (b) in the
   fix round before the merge; Flex (b) as a later task of its own, the stop stays
   until then.
+- **Probed and built, 2026-12-04 (Flex (b)).** Probe in Docker (Composer 2.11.3,
+  Flex 2.12.0, 8.1.* and 7.4.* skeletons; a component, a third-party bundle with
+  wide Symfony ranges, a pack): a plugin-less resolve with one root `conflict`
+  per package Flex restricts (`<X.Y || >=X.Y+1`; the PSR-7 bridge keeps below
+  6.4) and `COMPOSER_PREFER_DEV_OVER_PRERELEASE=1` locked the same names and
+  versions as a Flex-enabled `composer require` in every case; without the
+  conflict, up to eight Symfony packages came out a major line higher. The list
+  is read as data from Flex's two default index files. Applied only with a pin
+  `X.Y.*`, Flex allowed and locked at 2.12.x; every other form, a differing
+  `SYMFONY_REQUIRE`, another endpoint, non-stable `minimum-stability`,
+  `symfony/symfony`, `--prefer-lowest`, an own conflict on a restricted package,
+  a locked version outside the pin, or an index that cannot be fetched or read
+  stops with a reason. A root constraint outside the pin (Flex lets it through
+  with a warning) fails the resolve and stops.
 
 ### 16.4 uv tool form: the stop inside projects — lifted, to confirm
 
