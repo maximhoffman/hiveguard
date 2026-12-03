@@ -45,6 +45,7 @@ has() { case "$2" in *"$1"*) return 0 ;; *) return 1 ;; esac; }
 #   $STUBS/cz.svn     "mkdir" creates ~/.subversion, "readme" adds README.txt
 #   $STUBS/cz.nolock  write no lockfile at all
 #   $STUBS/cz.binary  print binary noise as the "lockfile"
+#   $STUBS/cz.instlock  the install call writes it as composer.lock
 cz() {
   stub_reset composer
   rm -f "$STUBS"/cz.* "$STUBS"/composer.env.* "$STUBS"/composer.cwd.*
@@ -79,6 +80,7 @@ if [ "$_res" = 1 ]; then
   exit "$_rc"
 fi
 [ -n "${TMPDIR:-}" ] && ls "$TMPDIR" > "$_d/cz.tmpls"
+[ -f "$_d/cz.instlock" ] && cp "$_d/cz.instlock" composer.lock
 exit 0
 EOF
 }
@@ -896,6 +898,65 @@ cz "" 0
 run_add composer --allow-unchecked --frobnicate monolog/monolog
 check "10 allow-unchecked after a plan refusal: installs" 0 "$ADD_RC"
 check "10 allow-unchecked: the user's words" "$(printf 'require\n--frobnicate\nmonolog/monolog\n')" "$(cat "$STUBS/composer.argv.1")"
+
+# ============================================================================
+# 10b. (16.11 b) the installed composer.lock compared with the checked one
+# ============================================================================
+# A project outside $SB/work (whose tree must stay unchanged); the install
+# call writes $STUBS/cz.instlock as the project's composer.lock.
+CP="$SB/cmpproj"
+CMP_NOTE="after the install, the tree installed in your project is compared with this checked tree; anything new is checked then"
+AFTERC="$HG_FIX/composer-project-after.lock.json"
+jq '.packages[0].name = "Monolog/Monolog"' "$AFTERC" > "$SB/fx/after-case.lock.json"
+jq '."packages-dev" = [{"name":"PSR/Container","version":"2.0.2","dist":{"type":"zip","url":"https://api.github.com/repos/php-fig/container/zipball/x"}}]' \
+  "$AFTERC" > "$SB/fx/after-dev.lock.json"
+spec "$SB/spec-cont" <<'EOF'
+1 psr/container 2.0.2
+EOF
+spec "$SB/spec-cont-mal" <<'EOF'
+1 psr/container 2.0.2 MAL-2026-0003 0
+EOF
+newproj "$CP" "$HG_FIX/composer-project-before.lock.json"; cd "$CP" || exit 1
+cz "$AFTERC" 0; cp "$SB/fx/after-case.lock.json" "$STUBS/cz.instlock"
+stub_osv 1 "$SB/spec-after"
+run_add composer monolog/monolog
+check "10b equal: exit 0" 0 "$ADD_RC"
+check "10b: the resolves-again note stays" "has \"\$N_AGAIN\" \"\$ADD_OUT\""
+check "10b: and says the installed tree is compared" "has \"\$CMP_NOTE\" \"\$ADD_OUT\""
+check "10b equal (a name in another case): the line" "has 'installed tree equals the checked tree (2 packages)' \"\$ADD_OUT\""
+newproj "$CP" "$HG_FIX/composer-project-before.lock.json"; cd "$CP" || exit 1
+cz "$AFTERC" 0; cp "$SB/fx/after-dev.lock.json" "$STUBS/cz.instlock"
+stub_reset osv-scanner; stub_osv_seq 1 "$SB/spec-after" "" 0 "$SB/spec-cont" ""
+run_add composer monolog/monolog
+check "10b packages-dev extra, clean: exit 0" 0 "$ADD_RC"
+check "10b extra: the warning" "has '⚠ the installed tree differs from the checked tree: 1 packages were installed that the check did not see' \"\$ADD_OUT\""
+check "10b extra: the pair, in lower case" "has '  psr/container@2.0.2' \"\$ADD_OUT\""
+check "10b extra: scanned" "has 'checked after the install: 1 packages (composer)' \"\$ADD_OUT\""
+check "10b extra: clean" "has '✓ the packages added at install are clean — no known vulnerabilities' \"\$ADD_OUT\""
+check "10b extra: two scans" 2 "$(stub_calls osv-scanner)"
+newproj "$CP" "$HG_FIX/composer-project-before.lock.json"; cd "$CP" || exit 1
+cz "$AFTERC" 0; cp "$SB/fx/after-dev.lock.json" "$STUBS/cz.instlock"
+stub_reset osv-scanner; stub_osv_seq 1 "$SB/spec-after" "" 1 "$SB/spec-cont-mal" ""
+run_add composer monolog/monolog
+check "10b extra, malicious: exit 1" 1 "$ADD_RC"
+check "10b extra, malicious: the line" "has '✖ findings in the packages added at install: MALICIOUS packages (MAL): 1 — they are installed; remove them' \"\$ADD_OUT\""
+newproj "$CP" "$HG_FIX/composer-project-before.lock.json"; cd "$CP" || exit 1
+cz "$AFTERC" 0; cp "$SB/fx/after-dev.lock.json" "$STUBS/cz.instlock"
+stub_reset osv-scanner; stub_osv_seq 1 "$SB/spec-after" "" 1 "$SB/spec-cont-mal" ""
+run_add composer --force monolog/monolog
+check "10b extra, malicious, --force: exit 0" 0 "$ADD_RC"
+newproj "$CP" "$HG_FIX/composer-project-before.lock.json"; cd "$CP" || exit 1
+cz "$AFTERC" 0; printf '{"not":"a lock"}\n' > "$STUBS/cz.instlock"
+stub_osv 1 "$SB/spec-after"
+run_add composer monolog/monolog
+check "10b unreadable after: exit 0" 0 "$ADD_RC"
+check "10b unreadable after: could not compare" "has 'could not compare the installed tree with the checked one: the installed composer.lock' \"\$ADD_OUT\""
+cd "$SB/work" || exit 1
+cz "$HG_FIX/composer-bare-monolog.lock.json" 0
+stub_osv 0 "$SB/spec-monolog"
+run_add composer monolog/monolog
+check "10b outside a project: could not compare, said" "has 'could not compare the installed tree with the checked one: there is no project lockfile to read' \"\$ADD_OUT\""
+rm -rf "$CP"
 
 # ============================================================================
 # 11. a "real" composer, php and svn on the host are never reached

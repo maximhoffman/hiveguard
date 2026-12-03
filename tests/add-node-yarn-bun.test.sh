@@ -62,13 +62,14 @@ tmpr() { sed -n 's|^\(.*/hiveguard-add\.[^/]*\).*|\1|p' "$STUBS/$1.rescwd" 2>/de
 
 # ystub <version answer (printf %b)> <version exit> <add exit> [body on the resolution call]
 #       [answer in the real folder (default: the same)] [YN0073 line on the newer line: 1|0]
+#       [body on the install call, in its cwd]
 # The version calls are `yarn --version`: in the copy (under the temp folder)
 # and in the real folder; the resolution call is told apart by
 # --mode=update-lockfile (newer line, which prints Yarn's YN0073 line) or
 # --non-interactive (Yarn 1); every other call is the install. Every call
 # keeps its environment as yarn.env.<n>; version calls their cwd as yarn.vercwd.<n>.
 ystub() {
-  local ver="$1" vrc="$2" rc="$3" body="${4:-}" rver="${5-$1}" yn="${6:-1}"
+  local ver="$1" vrc="$2" rc="$3" body="${4:-}" rver="${5-$1}" yn="${6:-1}" inst="${7:-:}"
   stub_reset yarn
   stub_script yarn <<EOF
 cp "\$_d/yarn.env" "\$_d/yarn.env.\$HG_STUB_CALL"
@@ -91,15 +92,17 @@ for _w in "\$@"; do
       exit $rc ;;
   esac
 done
+$inst
 _t=\$(sed -n 's|^\(.*/hiveguard-add\.[^/]*\).*|\1|p' "\$_d/yarn.rescwd" 2>/dev/null)
 if [ -n "\$_t" ] && [ -d "\$_t" ]; then echo present; else echo gone; fi > "\$_d/yarn.tmpstate"
 exit 0
 EOF
   [ -x "$STUBS/yarn" ] || check "SAFETY: ystub wrote an executable stub" "stub present" "stub missing"
 }
-# bstub <exit> [body on the resolution call] — told apart by --lockfile-only
+# bstub <exit> [body on the resolution call] [body on the install call] — told
+# apart by --lockfile-only
 bstub() {
-  local rc="$1" body="${2:-}"
+  local rc="$1" body="${2:-}" inst="${3:-:}"
   stub_reset bun
   stub_script bun <<EOF
 for _w in "\$@"; do
@@ -111,6 +114,7 @@ for _w in "\$@"; do
     exit $rc
   fi
 done
+$inst
 _t=\$(sed -n 's|^\(.*/hiveguard-add\.[^/]*\).*|\1|p' "\$_d/bun.rescwd" 2>/dev/null)
 if [ -n "\$_t" ] && [ -d "\$_t" ]; then echo present; else echo gone; fi > "\$_d/bun.tmpstate"
 exit 0
@@ -1204,6 +1208,68 @@ cd "$GP" || exit 1
 clr; prun; run_add pnpm left-pad
 dirstop "G3: the real key after a longer one" "pnpm-workspace.yaml" "virtualStoreDir"
 cd "$P" || exit 1
+
+# --- 16b. (16.11 b) the installed tree compared with the checked tree: yarn, bun ----------------------------------
+# The install call writes the lockfile the manager would leave in the project.
+CMP_EQ="installed tree equals the checked tree (1 packages)"
+CMP_DIFF1="⚠ the installed tree differs from the checked tree: 1 packages were installed that the check did not see"
+SP_MS="$(spec cms '1 ms 2.0.0')"
+SP_MSC="$(spec cmsc '1 ms 2.0.0 GHSA-cms-0001 9.4')"
+SP_MSM="$(spec cmsm '1 ms 2.0.0 MAL-2026-0002 0')"
+cmp_clean() { rm -f "$P/yarn.lock" "$P/bun.lock"; }
+# Yarn 1
+{ cat "$Y1L"; nl "" "ms@^2.0.0:" '  version "2.0.0"' '  resolved "https://registry.yarnpkg.com/ms/-/ms-2.0.0.tgz#abc"'; } > "$SB/y1-ms.lock"
+cmp_clean; clr; ystub '1.22.22\n' 0 0 "$YW1" '1.22.22\n' 1 "$(cpto "$Y1L" yarn.lock)"; osv "$SP_LP"
+run_add yarn left-pad
+check "cmp yarn1 equal: exit 0" 0 "$ADD_RC"
+t "cmp yarn1 equal: the line" outl "$CMP_EQ"
+cmp_clean; clr; ystub '1.22.22\n' 0 0 "$YW1" '1.22.22\n' 1 "$(cpto "$SB/y1-ms.lock" yarn.lock)"
+stub_osv_seq 0 "$SP_LP" "" 0 "$SP_MS" ""; osv_keep
+run_add yarn left-pad
+check "cmp yarn1 extra, clean: exit 0" 0 "$ADD_RC"
+t "cmp yarn1 extra: the warning" outl "$CMP_DIFF1"
+t "cmp yarn1 extra: the pair" outl "  ms@2.0.0"
+t "cmp yarn1 extra: scanned as yarn" outl "checked after the install: 1 packages (yarn)"
+t "cmp yarn1 extra: clean" outl "✓ the packages added at install are clean — no known vulnerabilities"
+t "cmp yarn1 extra: the scanner got exactly the extra pair" eval '[ "$(jq -c "[.packages | to_entries[] | select(.key != \"\") | [.key, .value.version]]" "$STUBS/L.1")" = "[[\"node_modules/ms\",\"2.0.0\"]]" ]'
+# Yarn Berry: the installed lockfile names the project itself and an npm: alias.
+{ cat "$Y4L"; nl "" '"x@npm:left-pad@1.3.0":' "  version: 1.3.0" '  resolution: "left-pad@npm:1.3.0"' \
+  "" '"ms@npm:^2.0.0":' "  version: 2.0.0" '  resolution: "ms@npm:2.0.0"'; } \
+  | sed 's/hiveguard-resolve@workspace/app@workspace/g' > "$SB/y4-ms.lock"
+cmp_clean; clr; ystub '4.5.0\n' 0 0 "$YW4" '4.5.0\n' 1 "$(cpto "$Y4L" yarn.lock)"; osv "$SP_LP"
+run_add yarn left-pad
+check "cmp berry equal: exit 0" 0 "$ADD_RC"
+t "cmp berry equal: the line" outl "$CMP_EQ"
+cmp_clean; clr; ystub '4.5.0\n' 0 0 "$YW4" '4.5.0\n' 1 "$(cpto "$SB/y4-ms.lock" yarn.lock)"
+stub_osv_seq 0 "$SP_LP" "" 1 "$SP_MSC" ""; osv_keep
+run_add yarn left-pad
+check "cmp berry extra, critical: exit 1" 1 "$ADD_RC"
+t "cmp berry extra: only ms is new (the alias is the checked left-pad)" outl "$CMP_DIFF1"
+t "cmp berry extra: the pair" outl "  ms@2.0.0"
+t "cmp berry extra: the critical line" outl "✖ findings in the packages added at install: critical (CVSS≥9): 1 — they are installed; remove or update them"
+cmp_clean; clr; ystub '4.5.0\n' 0 0 "$YW4" '4.5.0\n' 1 "$(cpto "$SB/y4-ms.lock" yarn.lock)"
+stub_osv_seq 0 "$SP_LP" "" 1 "$SP_MSC" ""; osv_keep
+run_add --force yarn left-pad
+check "cmp berry extra, critical, --force: exit 0" 0 "$ADD_RC"
+t "cmp berry extra --force: accepted" outl "--force: accepting the findings above"
+# bun
+{ sed '/^  }$/,$d' "$BNL"; nl '    "ms": ["ms@2.0.0", "", {}, "sha512-MS"],' "  }" "}"; } > "$SB/bun-ms.lock"
+cmp_clean; clr; bstub 0 "$(cpto "$BNL" bun.lock)" "$(cpto "$BNL" bun.lock)"; osv "$SP_LP"
+run_add bun left-pad
+check "cmp bun equal: exit 0" 0 "$ADD_RC"
+t "cmp bun equal: the line" outl "$CMP_EQ"
+cmp_clean; clr; bstub 0 "$(cpto "$BNL" bun.lock)" "$(cpto "$SB/bun-ms.lock" bun.lock)"
+stub_osv_seq 0 "$SP_LP" "" 1 "$SP_MSM" ""; osv_keep
+run_add bun left-pad
+check "cmp bun extra, malicious: exit 1" 1 "$ADD_RC"
+t "cmp bun extra: the pair" outl "  ms@2.0.0"
+t "cmp bun extra: scanned as bun" outl "checked after the install: 1 packages (bun)"
+t "cmp bun extra: the malicious line" outl "✖ findings in the packages added at install: MALICIOUS packages (MAL): 1 — they are installed; remove them"
+cmp_clean; clr; bstub 0 "$(cpto "$BNL" bun.lock)" "printf 'binary\\000' > bun.lockb"; osv "$SP_LP"
+run_add bun left-pad
+check "cmp bun, only bun.lockb after the install: exit 0" 0 "$ADD_RC"
+t "cmp bun, only bun.lockb after: could not compare" outl "could not compare the installed tree with the checked one: the project has no bun.lock after the install (~/y1/bun.lock)"
+rm -f "$P/bun.lockb"; cmp_clean
 
 # --- 17. the resolver's text: names, state, core E ---------------------------------------------------------------------
 SRC="$(grep -v -E '^[[:space:]]*#' "$HG_REPO/bin/add-resolve-node.sh" | sed "s/'[^']*'/''/g")"

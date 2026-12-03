@@ -1,0 +1,343 @@
+# shellcheck shell=bash
+# bin/add-compare.sh — sourced by safe-add next to add-gate.sh and
+# add-project.sh (design 16.11, owner decision (b) of 2026-12-03): after an
+# install that followed a passed check, the lockfile the manager wrote in the
+# project is read with the same reader as the checked one, and the two sets of
+# registry packages (name, version) are compared.
+#
+# Covered lockfiles: package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml
+# (version 6 and later), yarn.lock (Yarn 1 and Berry), bun.lock, uv.lock,
+# composer.lock. Every file is only read (jq, awk); nothing in it is run or
+# handed to a shell. Entries that do not come from a registry (workspace
+# members, local folders, git, Yarn patches) are left out on both sides and
+# counted; the project itself is left out without a count.
+#
+# Bash 3.2.
+
+# _hg_cmp_kind <basename> — the reader for a lockfile name, or 1.
+_hg_cmp_kind() {
+  case "$1" in
+    package-lock.json|npm-shrinkwrap.json) printf 'npm\n' ;;
+    pnpm-lock.yaml) printf 'pnpm\n' ;;
+    yarn.lock) printf 'yarn\n' ;;
+    bun.lock) printf 'bun\n' ;;
+    uv.lock) printf 'uv\n' ;;
+    composer.lock) printf 'composer\n' ;;
+    *) return 1 ;;
+  esac
+}
+
+# _hg_cmp_fold <kind> — how names are compared, as the check folds them
+# (the gate's TREE_FOLD): node exact, Composer lower case, uv pep503.
+_hg_cmp_fold() {
+  case "$1" in
+    uv) printf 'pep503\n' ;;
+    composer) printf 'lower\n' ;;
+    *) printf 'exact\n' ;;
+  esac
+}
+
+# _hg_cmp_raw <kind> <file> — one line per entry: `P<TAB>name<TAB>version`
+# for a registry package, `S` for an entry left out (not from a registry).
+# Non-zero with a reason on stderr when the file is not in the expected form.
+_hg_cmp_raw() {
+  local k="$1" f="$2" h
+  case "$k" in
+    npm)
+      # Link entries point at a folder entry, which is the one counted. A
+      # folder entry (a key without node_modules/: workspace member, file:
+      # dependency) and an entry whose `resolved` is not an http(s) archive
+      # (git, file) are left out.
+      jq -r '
+        if type != "object" then error("not a JSON object") else . end
+        | if (.packages | type) != "object"
+          then error("it has no packages section (lockfile version 1 is not read)") else . end
+        | .packages | to_entries[] | select(.key != "")
+        | .key as $k | .value as $v
+        | if ($v | type) != "object" then error("an entry is not an object")
+          elif ($v.link // false) == true then empty
+          elif ($k | test("(^|/)node_modules/") | not) then "S"
+          elif (($v.resolved // "https://") | tostring | test("^https?://") | not) then "S"
+          elif (($v.version // "") | tostring | test("^[0-9]") | not) then "S"
+          else "P\t\(($v.name // ($k | split("node_modules/") | last)) | tostring)\t\($v.version | tostring)" end' \
+        "$f" ;;
+    pnpm)
+      # The keys of `packages:` (version 9: name@version; version 6: a
+      # leading / and the peer suffix in brackets, which is dropped). A key
+      # whose version does not start with a digit (file:, link:, a git or
+      # archive URL) is left out.
+      LC_ALL=C awk -v q="'" '
+        function unq(s) {
+          if ((substr(s, 1, 1) == q || substr(s, 1, 1) == "\"") && substr(s, length(s), 1) == substr(s, 1, 1))
+            s = substr(s, 2, length(s) - 2)
+          return s
+        }
+        /^lockfileVersion:/ {
+          v = $0; sub(/^lockfileVersion:[ \t]*/, "", v); v = unq(v)
+          if (v !~ /^[0-9]+(\.[0-9]+)?$/ || v + 0 < 6) { why = "pnpm lockfile version " v " is not read"; exit }
+          hv = 1; next
+        }
+        /^packages:[ \t]*$/ { p = 1; seen = 1; next }
+        p && /^[^ \t#]/ { p = 0 }
+        p && /^  [^ \t#]/ {
+          k = $0; sub(/^  /, "", k)
+          if (k !~ /:$/ && k !~ /: \{\}$/) { why = "a key of its packages section is not in the expected form"; exit }
+          sub(/: \{\}$/, "", k); sub(/:$/, "", k); k = unq(k); sub(/^\//, "", k)
+          i = index(k, "("); if (i > 0) k = substr(k, 1, i - 1)
+          at = 0
+          for (j = length(k); j > 1; j--) if (substr(k, j, 1) == "@") { at = j; break }
+          if (at == 0) { print "S"; next }
+          ver = substr(k, at + 1)
+          if (ver ~ /^[0-9]/) print "P\t" substr(k, 1, at - 1) "\t" ver; else print "S"
+        }
+        END {
+          if (why == "" && !hv) why = "it has no lockfileVersion line"
+          if (why == "" && !seen) why = "it has no packages section"
+          if (why != "") { print why > "/dev/stderr"; exit 1 }
+        }' "$f" ;;
+    yarn)
+      h="$(LC_ALL=C grep -m 1 -E -x '# yarn lockfile v1|__metadata:' "$f" 2>/dev/null)" || h=""
+      case "$h" in
+        '# yarn lockfile v1')
+          # The first spec of each head names the package (an npm: alias names
+          # the real package after npm:); a registry entry has a version and an
+          # http(s) archive under /-/. file:, link: and git entries are left out.
+          LC_ALL=C awk '
+            function done(  s, i, at, j, n) {
+              if (!inb) return
+              inb = 0
+              s = h; sub(/:$/, "", s)
+              i = index(s, ", "); if (i > 0) s = substr(s, 1, i - 1)
+              gsub(/"/, "", s)
+              i = index(s, "@npm:"); if (i > 1) s = substr(s, i + 5)
+              at = 0
+              for (j = length(s); j > 1; j--) if (substr(s, j, 1) == "@") { at = j; break }
+              if (at == 0) { print "S"; return }
+              n = substr(s, 1, at - 1)
+              if (res ~ /^https?:\/\// && index(res, "/-/") > 0 && ver ~ /^[0-9]/) print "P\t" n "\t" ver
+              else print "S"
+            }
+            /^[^ \t#]/ { done(); if ($0 ~ /:$/) { inb = 1; h = $0; ver = ""; res = "" }; next }
+            inb && /^  version / { ver = $2; gsub(/"/, "", ver); next }
+            inb && /^  resolved / { res = $2; gsub(/"/, "", res); next }
+            END { done() }' "$f" ;;
+        __metadata:)
+          # Berry: the `resolution:` of each entry; `name@npm:version` is a
+          # registry package. The project itself (@workspace:.) is left out
+          # without a count; other workspaces, patch:, file:, link:, portal:
+          # and git resolutions are left out and counted.
+          LC_ALL=C awk '
+            /^[^ \t#]/ { inb = ($0 !~ /^__metadata:/); next }
+            inb && /^  resolution: / {
+              r = $0; sub(/^  resolution:[ \t]*/, "", r); gsub(/"/, "", r)
+              if (r ~ /@workspace:\.$/) next
+              i = index(substr(r, 2), "@npm:")
+              if (i > 0) {
+                n = substr(r, 1, i); v = substr(r, i + 6)
+                if (n !~ /@/ || n ~ /^@[^@]+$/) { if (v ~ /^[0-9]/) { print "P\t" n "\t" v; next } }
+              }
+              print "S"
+            }' "$f" ;;
+        *) printf 'it is neither a Yarn 1 nor a Yarn Berry lockfile\n' >&2; return 1 ;;
+      esac ;;
+    bun)
+      # The entries of "packages": the first word of each array is
+      # name@version; workspace:, file:, link:, github: and git entries are
+      # left out. Any other line inside the section makes the file unreadable.
+      LC_ALL=C awk '
+        /^  "packages": \{/ { p = 1; seen = 1; next }
+        p && /^  \}/ { p = 0; next }
+        p && /^[ \t]*$/ { next }
+        p {
+          if (!match($0, /^    "[^"]*": \["[^"]*"/)) { why = "an entry of its packages section is not in the expected form"; exit }
+          s = substr($0, RSTART, RLENGTH); sub(/^    "[^"]*": \["/, "", s); sub(/"$/, "", s)
+          at = 0
+          for (j = length(s); j > 1; j--) if (substr(s, j, 1) == "@") { at = j; break }
+          if (at == 0) { print "S"; next }
+          v = substr(s, at + 1)
+          if (v ~ /^[0-9]/) print "P\t" substr(s, 1, at - 1) "\t" v; else print "S"
+        }
+        END {
+          if (why == "" && !seen) why = "it has no packages section"
+          if (why != "") { print why > "/dev/stderr"; exit 1 }
+        }' "$f" ;;
+    uv)
+      # Every [[package]] block: from an http(s) registry → name and
+      # version (a forked lock gives one line per version); the project
+      # itself (editable or virtual ".") left out without a count; anything
+      # else (workspace members, path, directory, git, url, a local
+      # registry) left out and counted. The top-level `version = N` line
+      # is required: without it the file is not a uv.lock.
+      LC_ALL=C awk '
+        function done() {
+          if (!inb) return
+          inb = 0
+          if (name == "" || nsrc != 1) { why = "a package entry has no name or not one source"; return }
+          if (kind == "registry" && val ~ /^https?:\/\/[^\/]/) {
+            if (nver != 1 || ver == "") { why = "a registry package has no version"; return }
+            print "P\t" name "\t" ver; return
+          }
+          if ((kind == "editable" || kind == "virtual") && val == ".") return
+          print "S"
+        }
+        !inb && !tbl && /^version = [0-9]+$/ { hv = 1; next }
+        /^\[\[package\]\]$/ { done(); tbl = 1; inb = 1; sb = 0; name = ""; ver = ""; nver = 0; nsrc = 0; kind = ""; val = ""; next }
+        /^[ \t]*\[/ {
+          tbl = 1
+          if ($0 ~ /^\[package(\.[a-z][a-z0-9-]*)+\]$/ || $0 ~ /^\[\[package(\.[a-z][a-z0-9-]*)+\]\]$/) sb = 1
+          else done()
+          next
+        }
+        inb && !sb && /^name[ \t]*=/ {
+          if ($0 ~ /^name = "[A-Za-z0-9._-]+"$/) { name = $0; sub(/^name = "/, "", name); sub(/"$/, "", name) }
+          else why = "a package name is not in the expected form"
+          next
+        }
+        inb && !sb && /^version[ \t]*=/ {
+          nver++
+          if ($0 ~ /^version = "[A-Za-z0-9.+!_-]+"$/) { ver = $0; sub(/^version = "/, "", ver); sub(/"$/, "", ver) }
+          else why = "a version is not in the expected form"
+          next
+        }
+        inb && !sb && /^source[ \t]*=/ {
+          nsrc++
+          if ($0 ~ /^source = \{ [a-z][a-z-]* = "[^"]*" \}$/) {
+            kind = $0; sub(/^source = \{ /, "", kind); sub(/ = ".*$/, "", kind)
+            val = $0; sub(/^source = \{ [a-z][a-z-]* = "/, "", val); sub(/" \}$/, "", val)
+          } else why = "a source line is not in the expected form"
+          next
+        }
+        END {
+          done()
+          if (why == "" && !hv) why = "it has no lockfile version line"
+          if (why != "") { print why > "/dev/stderr"; exit 1 }
+        }' "$f" ;;
+    composer)
+      # packages and packages-dev. A metapackage installs no code and is not
+      # counted by the check either: left out without a count. A dev- or
+      # -dev version (a branch) and anything not in a zip or tar archive
+      # (path repositories) are left out and counted.
+      jq -r '
+        def list($k): (.[$k] // []) | if type == "array" then . else error("\($k) is not a list") end;
+        if type != "object" then error("not a JSON object") else . end
+        | if has("packages") then . else error("it has no packages list") end
+        | (list("packages") + list("packages-dev"))[]
+        | if type != "object" or (.name | type) != "string" or (.version | type) != "string"
+          then error("an entry without a name or a version")
+          elif .type == "metapackage" then empty
+          elif (.version | ascii_downcase | test("^dev-|-dev$")) then "S"
+          elif ((.dist.type // "") | tostring | ascii_downcase) as $t | ($t != "zip" and $t != "tar") then "S"
+          else "P\t\(.name)\t\(.version)" end' "$f" ;;
+    *) printf 'no reader for it\n' >&2; return 1 ;;
+  esac
+}
+
+# hg_cmp_read <lockfile> <lockfile name> <out> — the registry packages of a
+# lockfile as sorted, distinct `name<TAB>version` lines in <out> (names folded
+# as the check folds them). Sets HG_CMP_SKIP (entries left out and counted) and
+# HG_CMP_COUNT (lines in <out>). 1 with HG_CMP_WHY when the file is missing,
+# not a regular file, not a covered lockfile, not in the expected form, or
+# holds a name or version outside a short safe set of characters.
+hg_cmp_read() {
+  local f="$1" b="$2" out="$3" k fold s n
+  HG_CMP_SKIP=0; HG_CMP_COUNT=0; HG_CMP_WHY=""
+  k="$(_hg_cmp_kind "$b")" || { HG_CMP_WHY="$b is not a lockfile this comparison reads"; return 1; }
+  if [ ! -e "$f" ] && [ ! -L "$f" ]; then HG_CMP_WHY="there is no $b"; return 1; fi
+  [ -f "$f" ] || { HG_CMP_WHY="$b is not a regular file"; return 1; }
+  [ -s "$f" ] || { HG_CMP_WHY="$b is empty"; return 1; }
+  hg_need jq || { HG_CMP_WHY="jq is not installed"; return 1; }
+  fold="$(_hg_cmp_fold "$k")"
+  rm -f "$out" "$out.raw" "$out.err" "$out.all" || { HG_CMP_WHY="internal: the comparison could not write its files"; return 1; }
+  if ! _hg_cmp_raw "$k" "$f" > "$out.raw" 2> "$out.err"; then
+    HG_CMP_WHY="$b could not be read: $(hg_first_line "$out.err" '.')"
+    HG_CMP_WHY="${HG_CMP_WHY%: }"
+    return 1
+  fi
+  s="$(LC_ALL=C awk -F '\t' -v fold="$fold" -v out="$out.all" '
+        $0 == "S" { s++; next }
+        $1 == "P" && NF == 3 && $2 ~ /^[A-Za-z0-9@\/._~-]+$/ && $3 ~ /^[A-Za-z0-9._+!~-]+$/ {
+          n = $2
+          if (fold != "exact") { n = tolower(n); if (fold == "pep503") gsub(/[-_.]+/, "-", n) }
+          print n "\t" $3 > out; next
+        }
+        { bad = 1; exit }
+        END { if (bad) exit 1; printf "%d\n", s }' "$out.raw")" || {
+    HG_CMP_WHY="$b holds an entry this comparison cannot read"; return 1; }
+  [ -f "$out.all" ] || : > "$out.all"
+  LC_ALL=C sort -u "$out.all" > "$out" || { HG_CMP_WHY="internal: the comparison could not sort its list"; return 1; }
+  n="$(wc -l < "$out" | tr -d ' ')"
+  case "$s" in ''|*[!0-9]*) HG_CMP_WHY="internal: the comparison lost its count"; return 1 ;; esac
+  case "$n" in ''|*[!0-9]*) HG_CMP_WHY="internal: the comparison lost its count"; return 1 ;; esac
+  HG_CMP_SKIP="$s"; HG_CMP_COUNT="$n"
+  rm -f "$out.raw" "$out.err" "$out.all"
+  return 0
+}
+
+# hg_cmp_diff <checked> <installed> <extra> <missing> — two sorted lists from
+# hg_cmp_read → the pairs only in the installed list (<extra>) and only in the
+# checked list (<missing>), as `name<TAB>version`. Sets HG_CMP_NEXTRA and
+# HG_CMP_NMISSING.
+hg_cmp_diff() {
+  local c="$1" i="$2" e="$3" m="$4" r
+  HG_CMP_NEXTRA=""; HG_CMP_NMISSING=""
+  r="$(LC_ALL=C awk -v e="$e" -v m="$m" '
+        BEGIN { printf "" > e; printf "" > m }
+        FNR == NR { if ($0 != "") ck[$0] = 1; next }
+        $0 != "" { ins[$0] = 1; if (!($0 in ck)) { print > e; ne++ } }
+        END {
+          for (k in ck) if (!(k in ins)) { print k > m; nm++ }
+          printf "%d %d\n", ne, nm
+        }' "$c" "$i")" || return 1
+  LC_ALL=C sort "$e" -o "$e" && LC_ALL=C sort "$m" -o "$m" || return 1
+  read -r HG_CMP_NEXTRA HG_CMP_NMISSING <<<"$r" || return 1
+  case "$HG_CMP_NEXTRA$HG_CMP_NMISSING" in ''|*[!0-9]*) return 1 ;; esac
+  return 0
+}
+
+# hg_cmp_tree <lockfile name> <extra> <dir> — the hand-over to the gate for
+# the extra pairs: a lockfile the scanner reads, in the ecosystem of the
+# manager (an npm package-lock for node, a requirements list for uv, a
+# composer.lock for Composer). A name with several new versions is spread over
+# several files (one version per name per file). Sets TREE_* as a resolver
+# would; 1 when the files could not be written.
+hg_cmp_tree() {
+  local b="$1" x="$2" d="$3" k r f nm
+  k="$(_hg_cmp_kind "$b")" || return 1
+  rm -rf "$d" && mkdir -p "$d" || return 1
+  LC_ALL=C awk -F '\t' -v d="$d" 'NF == 2 { r = ++seen[$1]; print > (d "/r" r ".pairs") }' "$x" || return 1
+  TREE_LOCKS=(); TREE_MIN=(); TREE_BASE=(); TREE_BASE_SUM=(); TREE_NAMES=(); TREE_SKIP=()
+  r=1
+  while [ -f "$d/r$r.pairs" ]; do
+    mkdir -p "$d/r$r" || return 1
+    case "$k" in
+      npm|pnpm|yarn|bun)
+        f="$d/r$r/package-lock.json"
+        jq -R -n '[ inputs | split("\t") | { key: ("node_modules/" + .[0]), value: { name: .[0], version: .[1] } } ]
+                  | from_entries
+                  | { name: "hiveguard-compare", lockfileVersion: 3, requires: true,
+                      packages: ({ "": { name: "hiveguard-compare" } } + .) }' "$d/r$r.pairs" > "$f" || return 1 ;;
+      uv)
+        f="$d/r$r/requirements.txt"
+        LC_ALL=C awk -F '\t' '{ print $1 "==" $2 }' "$d/r$r.pairs" > "$f" || return 1 ;;
+      composer)
+        f="$d/r$r/composer.lock"
+        jq -R -n '{ packages: [ inputs | split("\t") | { name: .[0], version: .[1] } ], "packages-dev": [] }' \
+          "$d/r$r.pairs" > "$f" || return 1 ;;
+      *) return 1 ;;
+    esac
+    TREE_LOCKS+=("$f")
+    TREE_MIN+=("$(wc -l < "$d/r$r.pairs" | tr -d ' ')")
+    TREE_BASE+=(""); TREE_BASE_SUM+=("")
+    r=$((r + 1))
+  done
+  [ "${#TREE_LOCKS[@]}" -ge 1 ] || return 1
+  while IFS= read -r nm; do
+    [ -n "$nm" ] && TREE_NAMES+=("$nm")
+  done < <(LC_ALL=C cut -f 1 "$x" | LC_ALL=C sort -u)
+  case "$k" in
+    uv) TREE_FOLD=pep503 ;;
+    composer) TREE_FOLD=lower ;;
+    *) TREE_FOLD=exact; TREE_SKIP=(hiveguard-compare) ;;
+  esac
+  return 0
+}

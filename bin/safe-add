@@ -41,6 +41,11 @@
 #   3  stopped: could not be checked
 #   4  the check passed but the install command failed (its exit code shown)
 #   With --check-only the exit code is the outcome's, whatever other flags.
+#   npm, pnpm, yarn, bun, composer and `uv add` compare the installed lockfile
+#   with the checked one after the install; packages that only the install
+#   brought are scanned then: a malicious or critical finding gives 1 (0 with
+#   --force), a scan that cannot run gives 3 — in both cases the install is
+#   already in place.
 #
 # The check calls the managers directly with their own safety switches and
 # installs nothing. The install that follows goes through the bumblebee guard
@@ -71,6 +76,7 @@ set -euo pipefail
 # exit 3 — never 0, never 1 — or 4 once the install has started.
 _HG_DONE=0
 _HG_INSTALLING=0
+_HG_COMPARING=0
 _HG_RUN_TMP=""
 _HG_SIGNALLED=""
 _HG_OWN=""
@@ -135,6 +141,12 @@ _hg_on_exit() {
   _hg_stop_children
   _hg_cleanup
   case "$_HG_SIGNALLED" in 1|2|15) exit $((128 + _HG_SIGNALLED)) ;; esac
+  # A stop while the installed tree was compared (16.11): the install is in
+  # place, its new packages were not checked.
+  if [ "$_HG_COMPARING" = 1 ] && [ "$_HG_DONE" != 1 ]; then
+    printf '✖ NOT CHECKED after install: internal: hiveguard add stopped during the comparison\n'
+    exit 3
+  fi
   # Who called exit: the call stack is still visible here. A frame that is not
   # one of this script's own functions (a resolver, a helper, a sourced file)
   # makes the end unexpected, whatever _HG_DONE says.
@@ -291,7 +303,8 @@ _V_PKGS=0; _V_TOTAL=0; _V_MAL=0; _V_CRIT=0; _V_HIGH=0
 say() { printf '%s\n' "$*"; }
 
 # --- loading (step 4, plan §2.1) ------------------------------------------------
-# The gate, the project helper and exactly one resolver file. Any of them
+# The gate, the project helper, the comparison after the install
+# (add-compare.sh) and exactly one resolver file. Any of them
 # missing, failing to load, or a function missing → "could not be checked".
 # The gate's and the project helper's functions are made read-only right after
 # their files are sourced, and their text is recorded: the resolver, sourced
@@ -306,7 +319,7 @@ _hg_fn_sum() {  # the text of the helper functions, as one checksum
 _hg_load() {
   local f fn before
   before=" $(compgen -A function | tr '\n' ' ') "
-  for f in add-gate.sh add-project.sh; do
+  for f in add-gate.sh add-project.sh add-compare.sh; do
     [ -f "$HG_BIN/$f" ] || return 1
     # shellcheck disable=SC1090
     . "$HG_BIN/$f" || return 1
@@ -322,7 +335,8 @@ _hg_load() {
   [ -f "$HG_BIN/$f" ] || return 1
   # shellcheck disable=SC1090
   . "$HG_BIN/$f" || return 1
-  for fn in hg_gate_scan hg_project_verify "hg_plan_$_HG_FAM" "hg_resolve_$_HG_FAM"; do
+  for fn in hg_gate_scan hg_project_verify hg_cmp_read hg_cmp_diff hg_cmp_tree \
+            "hg_plan_$_HG_FAM" "hg_resolve_$_HG_FAM"; do
     declare -F "$fn" >/dev/null 2>&1 || return 1
   done
   return 0
@@ -557,7 +571,164 @@ _hg_check() {
     0) ;;
     *) say "${DIM}your Go toolchain has ${GATE_STDLIB} known advisories — update Go (not counted here)${NC}" ;;
   esac
+  _hg_cmp_prepare
+  [ "$_HG_CMP" = on ] \
+    && say "${DIM}after the install, the tree installed in your project is compared with this checked tree; anything new is checked then${NC}"
   _HG_STATE="$_HG_VERDICT"
+  return 0
+}
+
+# --- the comparison after the install (design 16.11 b) --------------------------
+# npm, pnpm, Yarn, bun, Composer and `uv add`: the checked lockfile's registry
+# packages are read now, before the temp folder goes; after an install that
+# followed a passed check, the lockfile the manager wrote in the project is
+# read with the same reader and the two sets are compared. Not with
+# --check-only (no install). _HG_CMP: "" (not this manager), on, off (with
+# _HG_CMP_WHY: there is nothing to compare against).
+_HG_CMP=""; _HG_CMP_WHY=""; _HG_CMP_PAIRS=""; _HG_CMP_SKIP=0; _HG_CMP_LOCK=""; _HG_CMP_NAME=""
+_hg_cmp_prepare() {
+  local f
+  _HG_CMP=""; _HG_CMP_WHY=""; _HG_CMP_PAIRS=""; _HG_CMP_SKIP=0; _HG_CMP_LOCK=""; _HG_CMP_NAME=""
+  case "$_HG_MGR:${USER_ARGS[0]}" in
+    npm:*|pnpm:*|yarn:*|bun:*|composer:*|uv:add) ;;
+    *) return 0 ;;
+  esac
+  [ "$_HG_CHECK_ONLY" = 1 ] && return 0
+  _HG_CMP=off
+  if [ "${PROJ_MODE:-}" != project ] || [ -z "${PROJ_ROOT:-}" ] || [ -z "${PROJ_LOCK_NAME:-}" ] \
+     || [ -z "${PROJ_NEW_LOCK:-}" ]; then
+    _HG_CMP_WHY="there is no project lockfile to read (the add ran outside a project, or as a global install)"
+    return 0
+  fi
+  f="$TMP/cmp.checked"
+  if ! hg_cmp_read "$PROJ_NEW_LOCK" "$PROJ_LOCK_NAME" "$f"; then
+    _HG_CMP_WHY="the checked ${HG_CMP_WHY:-lockfile could not be read}"
+    return 0
+  fi
+  _HG_CMP_PAIRS="$(cat "$f")" || { _HG_CMP_WHY="internal: the checked list could not be kept"; return 0; }
+  _HG_CMP_SKIP="$HG_CMP_SKIP"
+  _HG_CMP_NAME="$PROJ_LOCK_NAME"
+  _HG_CMP_LOCK="$PROJ_ROOT/$PROJ_LOCK_NAME"
+  _HG_CMP=on
+  return 0
+}
+_hg_cmp_say_list() {  # file cap — the first <cap> pairs as name@version, then "… and N more"
+  local n=0 nm v
+  while IFS=$'\t' read -r nm v; do
+    n=$((n + 1))
+    [ "$n" -le "$2" ] && say "  ${nm}@${v}"
+  done < "$1"
+  [ "$n" -gt "$2" ] && say "  … and $((n - $2)) more"
+  return 0
+}
+_hg_cmp_inline() {  # file cap — the first <cap> pairs on one line
+  local n=0 nm v out=""
+  while IFS=$'\t' read -r nm v; do
+    n=$((n + 1))
+    [ "$n" -le "$2" ] && out="${out:+$out, }${nm}@${v}"
+  done < "$1"
+  [ "$n" -gt "$2" ] && out="$out, … and $((n - $2)) more"
+  printf '%s' "$out"
+}
+# The extra pairs' scan could not run: the install stays in place, exit 3.
+_hg_cmp_unchecked() {  # reason
+  say "${RED}✖ NOT CHECKED after install: ${1:-internal: no reason was given}${NC}"
+  say "the install is in place; the packages listed above were not checked"
+  hg_exit 3
+}
+_hg_cmp_cannot() {  # reason
+  say "could not compare the installed tree with the checked one: $1"
+  return 0
+}
+# Runs after a successful install of a checked tree. Returns 0 when the run
+# ends with 0; ends the run itself with 1 (findings in the new packages) or 3
+# (they could not be checked).
+_hg_compare() {
+  local d line t why="" nl rc
+  case "$_HG_CMP" in
+    on) ;;
+    off) _hg_cmp_cannot "$_HG_CMP_WHY"; return 0 ;;
+    *) return 0 ;;
+  esac
+  _HG_COMPARING=1
+  # The check's temp folder went before the install (uv add keeps it while
+  # the install names its constraints file in it): a private one again.
+  if [ -z "$_HG_RUN_TMP" ] || [ ! -d "$_HG_RUN_TMP" ]; then
+    t="$(mktemp -d "${TMPDIR:-/tmp}/hiveguard-add.XXXXXX" 2>/dev/null)" && [ -n "$t" ] \
+      && t="$(cd "$t" && pwd -P)" || t=""
+    if [ -z "$t" ]; then
+      _HG_COMPARING=0; _hg_cmp_cannot "internal: the temporary folder could not be made"; return 0
+    fi
+    TMP="$t"; _HG_RUN_TMP="$t"
+    line="$(ls -ld "$TMP" 2>/dev/null)" || line=""
+    case "$line" in
+      drwx------*) ;;
+      *) _HG_COMPARING=0; _hg_cmp_cannot "internal: the temporary folder is not private to you"; return 0 ;;
+    esac
+  fi
+  d="$TMP/compare"
+  rm -rf "$d" && mkdir -p "$d" || { _HG_COMPARING=0; _hg_cmp_cannot "internal: the comparison could not write its files"; return 0; }
+  t="$_HG_CMP_LOCK"
+  case "$t" in "$HOME"/*) t="~${t#"$HOME"}" ;; esac
+  if [ ! -e "$_HG_CMP_LOCK" ] && [ ! -L "$_HG_CMP_LOCK" ]; then
+    why="the project has no $_HG_CMP_NAME after the install ($t)"
+  elif ! hg_cmp_read "$_HG_CMP_LOCK" "$_HG_CMP_NAME" "$d/installed"; then
+    why="the installed ${HG_CMP_WHY:-lockfile could not be read} ($t)"
+  fi
+  if [ -n "$why" ]; then _HG_COMPARING=0; _hg_cmp_cannot "$why"; return 0; fi
+  printf '%s\n' "$_HG_CMP_PAIRS" > "$d/checked" \
+    && hg_cmp_diff "$d/checked" "$d/installed" "$d/extra" "$d/missing" \
+    || { _HG_COMPARING=0; _hg_cmp_cannot "internal: the two lists could not be compared"; return 0; }
+
+  if [ "$((_HG_CMP_SKIP + HG_CMP_SKIP))" -gt 0 ]; then
+    say "${DIM}not compared: entries that do not come from a registry (workspace, local, git or patched) — ${_HG_CMP_SKIP} in the checked tree, ${HG_CMP_SKIP} in the installed one${NC}"
+  fi
+  if [ "$HG_CMP_NEXTRA" = 0 ] && [ "$HG_CMP_NMISSING" = 0 ]; then
+    say "${GRN}installed tree equals the checked tree (${HG_CMP_COUNT} packages)${NC}"
+    _HG_COMPARING=0; return 0
+  fi
+  if [ "$HG_CMP_NMISSING" != 0 ]; then
+    say "${DIM}${HG_CMP_NMISSING} checked packages are not in the installed ${_HG_CMP_NAME}: $(_hg_cmp_inline "$d/missing" 5)${NC}"
+  fi
+  if [ "$HG_CMP_NEXTRA" = 0 ]; then _HG_COMPARING=0; return 0; fi
+
+  # Packages installed that the check did not see.
+  nl="$HG_CMP_NEXTRA"
+  say "${YEL}${BLD}⚠ the installed tree differs from the checked tree: ${nl} packages were installed that the check did not see${NC}"
+  _hg_cmp_say_list "$d/extra" 10
+  say "${YEL}the install has ALREADY happened: install scripts of these packages may have run${NC}"
+  say "${DIM}checking the ${nl} new packages now…${NC}"
+  hg_cmp_tree "$_HG_CMP_NAME" "$d/extra" "$d/scan" \
+    || _hg_cmp_unchecked "internal: the new packages could not be handed to the scanner"
+  UNCHECKED_REASON=""; UNCHECKED_HINT=""; GATE_JSON=""; GATE_COUNT=""
+  _hg_step hg_gate_scan; rc="$_HG_STEP_RC"
+  [ -z "$_HG_TAMPER" ] || _hg_cmp_unchecked "$_HG_TAMPER"
+  [ "$rc" = 0 ] || _hg_cmp_unchecked "${UNCHECKED_REASON:-internal: the scan failed without a reason}"
+  case "${GATE_COUNT:-}" in
+    ''|*[!0-9]*) _hg_cmp_unchecked "internal: the gate gave no package count" ;;
+  esac
+  [ "$((10#$GATE_COUNT))" -ge 1 ] || _hg_cmp_unchecked "internal: the gate counted no packages"
+  say "checked after the install: $GATE_COUNT packages ($_HG_MGR)"
+  _hg_verdict || _hg_cmp_unchecked "internal: the gate's answer could not be read"
+  case "$_HG_VERDICT" in
+    clean)
+      say "${GRN}✓ the packages added at install are clean — no known vulnerabilities${NC}" ;;
+    warn)
+      say "${YEL}⚠ findings in the packages added at install: ${_V_TOTAL} known vulnerabilities in ${_V_PKGS} packages (high: ${_V_HIGH}), none critical${NC}" ;;
+    block-mal|block-critical)
+      if [ "$_HG_VERDICT" = block-mal ]; then
+        say "${RED}${BLD}✖ findings in the packages added at install: MALICIOUS packages (MAL): ${_V_MAL} — they are installed; remove them${NC}"
+      else
+        say "${RED}✖ findings in the packages added at install: critical (CVSS≥9): ${_V_CRIT} — they are installed; remove or update them${NC}"
+      fi
+      if [ "$_HG_FORCE" = 1 ]; then
+        say "${YEL}--force: accepting the findings above${NC}"
+      else
+        _HG_COMPARING=0; hg_exit 1
+      fi ;;
+    *) _hg_cmp_unchecked "internal: unknown outcome '$_HG_VERDICT'" ;;
+  esac
+  _HG_COMPARING=0
   return 0
 }
 
@@ -724,6 +895,8 @@ _hg_install() {
     say "${RED}✖ install failed (${cmd} exit ${rc})${NC}"
     hg_exit 4
   fi
+  # A checked install: the tree now in the project against the checked one.
+  [ "$mode" = checked ] && _hg_compare
   hg_exit 0
 }
 

@@ -109,6 +109,7 @@ t="$(cat "$_d/uv.tmp" 2>/dev/null)"
 if [ -n "$t" ] && [ -d "$t" ]; then echo yes; else echo no; fi > "$_d/uv.tmpexists"
 p=""
 for a in "$@"; do [ "$p" = --constraints ] && { cp "$a" "$_d/uv.constraints" 2>/dev/null || :; }; p="$a"; done
+[ "$1" = add ] && [ -f "$c/instlock" ] && cp "$c/instlock" uv.lock
 exit 0
 EOF
 }
@@ -1150,6 +1151,72 @@ uv_stub; uvsf req "$SB/fx/req-httpie.txt"
 fn_uv "$W" httpie --with rich; fn_load; . "$SB/fn.vars.sh"
 check "P12 tool form: not held" "uv tool install httpie --with rich --no-build" "${INSTALL_ARGV[*]-}"
 check "P12 tool form: the re-resolution note" "$NOTE_AGAIN" "${TREE_NOTES[*]-}"
+
+# --- P13. (16.11 b) the installed uv.lock compared with the checked one ---------------------------
+# The install call writes $STUBS/uvs/instlock as the project's uv.lock; the
+# project's own lockfile is put back after each run.
+cd "$P1" || exit 1
+CMP_NOTE="after the install, the tree installed in your project is compared with this checked tree; anything new is checked then"
+# uv spells a name its own way: the comparison folds case and separators.
+sed -e 's/^name = "charset-normalizer"$/name = "Charset_Normalizer"/' "$AFTER" > "$SB/fx/after-spelled.lock.toml"
+{ cat "$AFTER"; printf '%s\n' '' '[[package]]' 'name = "six"' 'version = "1.16.0"' 'source = { registry = "https://pypi.org/simple" }' \
+  '' '[[package]]' 'name = "urllib3"' 'version = "1.26.20"' 'source = { registry = "https://pypi.org/simple" }' \
+  'resolution-markers = [' "    \"python_full_version < '3.14'\"," ']'; } > "$SB/fx/after-forked.lock.toml"
+printf '%s\n' '1 six 1.16.0' '1 urllib3 1.26.20' > "$SB/fx/spec-forked"
+printf '%s\n' '1 six 1.16.0 GHSA-six-0001 9.0' '1 urllib3 1.26.20' > "$SB/fx/spec-forked-crit"
+osv_last() {  # after stub_osv_seq: keep a copy of the last -L file the scanner got
+  mv "$STUBS/osv-scanner" "$STUBS/osv-inner"
+  cat > "$STUBS/osv-scanner" <<EOF
+#!/bin/sh
+_p=""
+for _a in "\$@"; do [ "\$_p" = -L ] && cp "\$_a" "$STUBS/osv.last"; _p="\$_a"; done
+exec "$STUBS/osv-inner" "\$@"
+EOF
+  chmod +x "$STUBS/osv-scanner"; rm -f "$STUBS/osv.last"
+}
+
+uv_stub; uvsf lock "$AFTER"; uvsf instlock "$SB/fx/after-spelled.lock.toml"; osv "$SB/fx/spec-after"
+run_add uv add requests
+check "P13 equal: exit 0" 0 "$ADD_RC"
+check "P13 equal: the note" "has '$CMP_NOTE' \"\$ADD_OUT\""
+check "P13 equal (another spelling of a name): the line" "has 'installed tree equals the checked tree (5 packages)' \"\$ADD_OUT\""
+cp "$BEFORE" "$P1/uv.lock"
+
+uv_stub; uvsf lock "$AFTER"; uvsf instlock "$SB/fx/after-forked.lock.toml"
+stub_reset osv-scanner; rm -f "$STUBS/osv.L"; stub_osv_seq 0 "$SB/fx/spec-after" "" 0 "$SB/fx/spec-forked" ""; osv_last
+run_add uv add requests
+check "P13 forked extra, clean: exit 0" 0 "$ADD_RC"
+check "P13 forked extra: the warning" "has '⚠ the installed tree differs from the checked tree: 2 packages were installed that the check did not see' \"\$ADD_OUT\""
+check "P13 forked extra: the second version of urllib3" "has '  urllib3@1.26.20' \"\$ADD_OUT\""
+check "P13 forked extra: six" "has '  six@1.16.0' \"\$ADD_OUT\""
+check "P13 forked extra: already happened" "has 'the install has ALREADY happened: install scripts of these packages may have run' \"\$ADD_OUT\""
+check "P13 forked extra: scanned" "has 'checked after the install: 2 packages (uv)' \"\$ADD_OUT\""
+check "P13 forked extra: the scanner read a requirements list of exactly the new pairs" \
+  "$(printf '%s\n' six==1.16.0 urllib3==1.26.20)" "$(cat "$STUBS/osv.last" 2>/dev/null || echo none)"
+check "P13 forked extra: clean" "has '✓ the packages added at install are clean — no known vulnerabilities' \"\$ADD_OUT\""
+cp "$BEFORE" "$P1/uv.lock"
+
+uv_stub; uvsf lock "$AFTER"; uvsf instlock "$SB/fx/after-forked.lock.toml"
+stub_reset osv-scanner; rm -f "$STUBS/osv.L"; stub_osv_seq 0 "$SB/fx/spec-after" "" 1 "$SB/fx/spec-forked-crit" ""
+run_add uv add requests
+check "P13 forked extra, critical: exit 1" 1 "$ADD_RC"
+check "P13 forked extra, critical: the line" "has '✖ findings in the packages added at install: critical (CVSS≥9): 1 — they are installed; remove or update them' \"\$ADD_OUT\""
+cp "$BEFORE" "$P1/uv.lock"
+
+uv_stub; uvsf lock "$AFTER"; printf 'not a lockfile\n' > "$STUBS/uvs/instlock"; osv "$SB/fx/spec-after"
+run_add uv add requests
+check "P13 unreadable after: exit 0" 0 "$ADD_RC"
+check "P13 unreadable after: could not compare" "has 'could not compare the installed tree with the checked one: the installed uv.lock' \"\$ADD_OUT\""
+check "P13 unreadable after: never equal" "! has 'installed tree equals' \"\$ADD_OUT\""
+cp "$BEFORE" "$P1/uv.lock"
+
+uv_stub; uvsf lock "$AFTER"; uvsf instlock "$SB/fx/after-forked.lock.toml"; osv "$SB/fx/spec-after"
+run_add --check-only uv add requests
+check "P13 --check-only: exit 0, nothing compared" "0 1" "$ADD_RC $(! has 'installed tree' "$ADD_OUT" && ! has 'could not compare' "$ADD_OUT" && ! has "$CMP_NOTE" "$ADD_OUT" && echo 1)"
+cp "$BEFORE" "$P1/uv.lock"
+uv_stub; uvsf req "$SB/fx/req-httpie.txt"; osv "$SB/fx/spec-httpie"
+run_add uv httpie
+check "P13 tool form: nothing about the comparison" "0 1" "$ADD_RC $(! has 'installed tree' "$ADD_OUT" && ! has 'could not compare' "$ADD_OUT" && echo 1)"
 
 # --- no real uv ran: a real uv would have written its cache under the sandbox HOME --------------
 check "no real uv: no uv cache or data under the sandbox HOME" \

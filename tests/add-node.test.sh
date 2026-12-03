@@ -56,6 +56,7 @@ clr() {
 nl() { printf '%s\n' "$@"; }
 
 # nstub <manager> <exit> <shell body run on the resolution call, in its cwd>
+#       [<shell body run on the install call, in its cwd>]
 # The resolution call is told apart by its no-install switch; every other call
 # is the install: it records whether the run's temp folder still exists.
 nstub() {
@@ -72,6 +73,7 @@ for _w in "\$@"; do
     exit $rc
   fi
 done
+${4:-:}
 _t=\$(sed -n 's|^\(.*/hiveguard-add\.[^/]*\).*|\1|p' "\$_d/$mgr.rescwd" 2>/dev/null)
 if [ -n "\$_t" ] && [ -d "\$_t" ]; then echo present; else echo gone; fi > "\$_d/$mgr.tmpstate"
 exit 0
@@ -942,7 +944,7 @@ rm -f "$HOME/.npmrc"
 npml_with a10pre.json node_modules/y '{"version":"2.0.0","resolved":"https://r2.example/y/-/y-2.0.0.tgz",'"$INT"'}' > /dev/null
 cp "$SB/a10pre.json" "$A10/package-lock.json"
 F="$(jq 'del(.packages["node_modules/y"]) | .packages["node_modules/x"] = {"version":"1.0.0","resolved":"https://r2.example/x/-/x-1.0.0.tgz","integrity":"sha512-AAAA"}' "$SB/a10pre.json" > "$SB/a10post.json"; printf '%s' "$SB/a10post.json")"
-clr; nstub npm 0 "$(cpto "$F" package-lock.json)"; osv "$SP_LPX"
+clr; nstub npm 0 "$(cpto "$F" package-lock.json)" "$(cpto "$F" package-lock.json)"; osv "$SP_LPX"
 run_add npm left-pad
 [ "$ADD_RC" = 0 ] || printf "  diag: %s\n" "$(printf "%s\n" "$ADD_OUT" "$ADD_ERR" | grep -m 2 "NOT CHECKED\|✖")"
 check "A10 npm a host the pre-add lockfile named: exit 0" 0 "$ADD_RC"
@@ -1038,6 +1040,66 @@ clr; nstub npm 0 "$(cpto "$LPMS" package-lock.json)"; osv "$(spec a5 '1 left-pad
 run_add npm left-pad
 t "A5 a tree beyond the named package: the note" outl "dependencies of the named packages resolve again at install"
 t "A5 exact pin: no typed-range note" nouth "is installed as typed"
+t "16.11 b: the notes say the installed tree is compared afterwards" outl "after the install, the tree installed in your project is compared with this checked tree; anything new is checked then"
+
+# --- 14e. (16.11 b) the installed tree compared with the checked tree: npm, pnpm -----
+# The install stub writes the lockfile the manager would leave in the project.
+cd "$P" || exit 1
+CMP_EQ_LINE="installed tree equals the checked tree (1 packages)"
+CMP_ALREADY="the install has ALREADY happened: install scripts of these packages may have run"
+SP_MS="$(spec ms '1 ms 2.0.0')"
+clr; rm -f "$P/package-lock.json"
+nstub npm 0 "$(cpto "$NPML" package-lock.json)" "$(cpto "$NPML" package-lock.json)"; osv "$SP_LP"
+run_add npm left-pad
+check "cmp npm equal: exit 0" 0 "$ADD_RC"
+t "cmp npm equal: the line" outl "$CMP_EQ_LINE"
+rm -f "$P/package-lock.json"
+clr; nstub npm 0 "$(cpto "$NPML" package-lock.json)" "$(cpto "$LPMS" package-lock.json)"
+stub_osv_seq 0 "$SP_LP" "" 0 "$SP_MS" ""; osv_keep
+run_add npm left-pad
+check "cmp npm extra: exit 0 (the new package is clean)" 0 "$ADD_RC"
+t "cmp npm extra: the warning" outl "⚠ the installed tree differs from the checked tree: 1 packages were installed that the check did not see"
+t "cmp npm extra: the pair" outl "  ms@2.0.0"
+t "cmp npm extra: already happened" outl "$CMP_ALREADY"
+t "cmp npm extra: scanned" outl "checked after the install: 1 packages (npm)"
+t "cmp npm extra: the scanner got exactly the extra pair" eval '[ "$(jq -c "[.packages | to_entries[] | select(.key != \"\") | [.key, .value.version]]" "$STUBS/L.1")" = "[[\"node_modules/ms\",\"2.0.0\"]]" ]'
+t "cmp npm extra: clean" outl "✓ the packages added at install are clean — no known vulnerabilities"
+rm -f "$P/package-lock.json"
+# npm nests a second version of one name: a new pair, scanned on its own.
+jq '.packages["node_modules/x/node_modules/left-pad"] = {"version":"1.2.0","resolved":"https://registry.npmjs.org/left-pad/-/left-pad-1.2.0.tgz"}' "$NPML" > "$SB/lp2.package-lock.json"
+clr; nstub npm 0 "$(cpto "$NPML" package-lock.json)" "$(cpto "$SB/lp2.package-lock.json" package-lock.json)"
+stub_osv_seq 0 "$SP_LP" "" 1 "$(spec lp12 '1 left-pad 1.2.0 GHSA-lp12-0001 9.1')" ""; osv_keep
+run_add npm left-pad
+check "cmp npm nested second version, critical: exit 1" 1 "$ADD_RC"
+t "cmp npm nested: the pair" outl "  left-pad@1.2.0"
+t "cmp npm nested: the critical line" outl "✖ findings in the packages added at install: critical (CVSS≥9): 1 — they are installed; remove or update them"
+rm -f "$P/package-lock.json"
+
+clr; nstub pnpm 0 "$(cpto "$PNPL" pnpm-lock.yaml)" "$(cpto "$PNPL" pnpm-lock.yaml)"; osv "$SP_LP"
+run_add pnpm left-pad
+check "cmp pnpm equal: exit 0" 0 "$ADD_RC"
+t "cmp pnpm equal: the line" outl "$CMP_EQ_LINE"
+rm -f "$P/pnpm-lock.yaml"
+# The installed lockfile holds the peer suffix and one package more.
+nl "lockfileVersion: '9.0'" "" "importers:" "" "  .:" "    dependencies:" "      left-pad:" \
+  "        specifier: ^1.3.0" "        version: 1.3.0(react@18.0.0)" "" "packages:" "" \
+  "  left-pad@1.3.0(react@18.0.0):" "    resolution: {integrity: sha512-X}" "" \
+  "  ms@2.0.0:" "    resolution: {integrity: sha512-Y}" "" "snapshots:" "" "  left-pad@1.3.0(react@18.0.0): {}" "" "  ms@2.0.0: {}" \
+  > "$SB/pnpm-peer-ms.yaml"
+clr; nstub pnpm 0 "$(cpto "$PNPL" pnpm-lock.yaml)" "$(cpto "$SB/pnpm-peer-ms.yaml" pnpm-lock.yaml)"
+stub_osv_seq 0 "$SP_LP" "" 1 "$(spec msw '1 ms 2.0.0 GHSA-ms-0001 5.3')" ""; osv_keep
+run_add pnpm left-pad
+check "cmp pnpm extra (warn): exit 0" 0 "$ADD_RC"
+t "cmp pnpm extra: only ms is new (the peer suffix is not a new version)" outl "⚠ the installed tree differs from the checked tree: 1 packages were installed that the check did not see"
+t "cmp pnpm extra: the pair" outl "  ms@2.0.0"
+t "cmp pnpm extra: left-pad not listed" nouth "  left-pad@"
+t "cmp pnpm extra: scanned as pnpm" outl "checked after the install: 1 packages (pnpm)"
+t "cmp pnpm extra: the warn line" outl "⚠ findings in the packages added at install: 1 known vulnerabilities in 1 packages (high: 0), none critical"
+rm -f "$P/pnpm-lock.yaml"
+clr; nstub npm 0 "$(cpto "$NPML" package-lock.json)"; osv "$SP_LP"
+run_add npm left-pad
+t "cmp npm, no lockfile after the install: said, never equal" outl "could not compare the installed tree with the checked one: the project has no package-lock.json after the install (~/p1/package-lock.json)"
+t "cmp npm, no lockfile after the install: no equals line" nouth "installed tree equals"
 
 # --- 15. names and state (rules 2, 3): a static check of the resolver's text ----------
 # Comment lines and single-quoted text (awk and jq programs) are left out.
