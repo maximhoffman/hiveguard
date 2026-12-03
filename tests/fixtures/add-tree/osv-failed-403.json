@@ -1,0 +1,50 @@
+{
+  "results": [
+    {
+      "source": {
+        "path": "@LOCK@",
+        "type": "lockfile"
+      },
+      "packages": [
+        {
+          "package": {
+            "name": "http-2",
+            "version": "1.3.0",
+            "ecosystem": "RubyGems",
+            "purl": "pkg:gem/http-2@1.3.0"
+          }
+        },
+        {
+          "package": {
+            "name": "nokogiri",
+            "version": "1.19.7",
+            "ecosystem": "RubyGems",
+            "purl": "pkg:gem/nokogiri@1.19.7"
+          }
+        },
+        {
+          "package": {
+            "name": "rack",
+            "version": "2.0.1",
+            "ecosystem": "RubyGems",
+            "purl": "pkg:gem/rack@2.0.1"
+          }
+        },
+        {
+          "package": {
+            "name": "sinatra",
+            "version": "2.0.0",
+            "ecosystem": "RubyGems",
+            "purl": "pkg:gem/sinatra@2.0.0"
+          }
+        }
+      ]
+    }
+  ],
+  "experimental_config": {
+    "licenses": {
+      "summary": false,
+      "allowlist": null
+    }
+  }
+}

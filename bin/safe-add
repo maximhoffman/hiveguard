@@ -1,184 +1,747 @@
 #!/usr/bin/env bash
-# safe-add — install a package ONLY after it clears the OSV database.
-# Resolves the dependency tree WITHOUT installing → scans with osv-scanner → installs if clean.
-# Layers: OSV (this check) + bumblebee (kicks in automatically on npm/pip/go/cargo at install).
+# hiveguard add — check the whole dependency tree, then install.
 #
-# Policy:
-#   - MAL-* (malicious package)   -> HARD STOP
-#   - critical (CVSS >= 9)        -> STOP (override with --force)
-#   - other CVEs                  -> warning, install proceeds
+# The manager's own resolver works out what the install would bring, without
+# installing and without running code of the candidate packages; osv-scanner
+# checks that tree; a gate decides whether the scanner answered for all of it.
+# Every run ends in exactly one of three outcomes:
+#   checked and clean   no known vulnerabilities in the tree → install
+#   findings            MAL- (malicious) or CVSS ≥ 9 → stop (unless --force);
+#                       anything else → warning, install
+#   could not be checked  manager missing, resolver failed, an argument the
+#                       check does not understand, the scanner did not answer
+#                       for the whole tree, time limit → stop, nothing installed
+#                       (unless --allow-unchecked)
 #
 # Usage:
-#   safe-add npm  react-router
-#   safe-add npm  react-router -g        # extra args pass through to install
-#   safe-add pip  requests
-#   safe-add uv   serena-agent           # uv tool install
-#   safe-add gem  nokogiri               # coarse check (name only, no tree)
-#   safe-add cargo ripgrep
-#   Flags:
-#     --force        install anyway despite a critical/MAL verdict — use once
-#                    you've reviewed the findings and accept the risk
-#     --check-only   run the OSV check and print the verdict, but skip the
-#                    install — use to preview risk before deciding
-#     -h, --help     show this help
+#   hiveguard add npm  react-router
+#   hiveguard add npm  left-pad express -D   # every package is checked
+#   hiveguard add pip  requests
+#   hiveguard add uv   serena-agent
+#   hiveguard add --check-only cargo ripgrep
+#   Managers: npm pnpm yarn bun pip uv gem cargo go composer
 #
-# Full-tree ecosystems: npm, pnpm, yarn, bun, pip, uv.
-# Coarse (top-level package via OSV API): gem, cargo, go, composer.
+# Flags (hiveguard's own; only before the manager name or right after it,
+# before the first package — everything after it goes to the manager):
+#   --check-only        run the check, print the outcome, never install
+#   --force             install despite a malicious or critical finding;
+#                       no effect on "could not be checked"
+#   --allow-unchecked   install although the check could not run; no effect
+#                       on findings
+#   -h, --help          show this help
+# A flag after the first package belongs to the manager:
+#   hiveguard add npm left-pad --force   passes --force to npm;
+#   hiveguard add npm --force left-pad   is hiveguard's --force.
+#
+# Exit codes:
+#   0  checked (clean, findings below the stop line, or a stop overridden by
+#      its own flag) and, without --check-only, installed
+#   1  stopped: malicious or critical finding
+#   2  usage error
+#   3  stopped: could not be checked
+#   4  the check passed but the install command failed (its exit code shown)
+#   With --check-only the exit code is the outcome's, whatever other flags.
+#
+# The check calls the managers directly with their own safety switches and
+# installs nothing. The install that follows goes through the bumblebee guard
+# where the guard covers the manager (npm, pnpm, bun).
+#
+# Environment: HIVEGUARD_ADD_TIMEOUT (seconds per resolver call and per scan,
+# default 300), HIVEGUARD_TOOL_PATH (folders put in front of PATH; tests).
+
+# --- functions from the caller's environment ------------------------------------
+# A function exported by the caller (export -f; rvm's `cd`, for one) would
+# shadow a builtin or a tool in this script. In POSIX mode the special builtins
+# (unset, set, …) are found before functions, so the `unset -f` below is the
+# real one even when `unset` itself was exported. Every function present now
+# came from the environment: none of this script's own is defined yet.
+POSIXLY_CORRECT=1
+unset -f compgen command builtin declare printf 2>/dev/null
+for _hg_f in $(compgen -A function); do unset -f "$_hg_f"; done
+unset _hg_f
+set +o posix
+unset POSIXLY_CORRECT CDPATH
+
 set -euo pipefail
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
-FORCE=0; CHECK_ONLY=0; ARGS=()
-for a in "$@"; do
-  case "$a" in
-    --force) FORCE=1 ;;
-    --check-only) CHECK_ONLY=1 ;;
-    -h|--help)
-      here="$(cd "$(dirname "$0")" && pwd)"
-      if [ -t 1 ]; then awk -v pretty=1 -f "$here/help.awk" "$0"; else awk -v pretty=0 -f "$here/help.awk" "$0"; fi
-      exit 0 ;;
-    *) ARGS+=("$a") ;;
-  esac
-done
-[ "${#ARGS[@]}" -ge 2 ] || { echo "usage: safe-add <manager> <package> [args]"; exit 2; }
-MGR="${ARGS[0]}"; PKG="${ARGS[1]}"; EXTRA=("${ARGS[@]:2}")
-
-command -v osv-scanner >/dev/null || { echo "osv-scanner not found (brew install osv-scanner)"; exit 1; }
-command -v jq >/dev/null || { echo "jq required"; exit 1; }
-
-RED=$'\033[31m'; GRN=$'\033[32m'; YEL=$'\033[33m'; DIM=$'\033[2m'; BLD=$'\033[1m'; NC=$'\033[0m'
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-
-# -- resolve the tree without installing -> path to a lockfile/requirements --
-resolve_lockfile() {
-  case "$MGR" in
-    npm|pnpm|yarn|bun)
-      ( cd "$TMP" && npm init -y >/dev/null 2>&1 \
-        && npm install "$PKG" --package-lock-only --ignore-scripts --no-audit --no-fund >/dev/null 2>&1 ) || return 1
-      [ -f "$TMP/package-lock.json" ] && echo "$TMP/package-lock.json" || return 1 ;;
-    pip)
-      python3 -m pip install "$PKG" --dry-run --quiet --report "$TMP/r.json" >/dev/null 2>&1 || return 1
-      jq -r '.install[]?.metadata | "\(.name)==\(.version)"' "$TMP/r.json" > "$TMP/requirements.txt" 2>/dev/null
-      [ -s "$TMP/requirements.txt" ] && echo "$TMP/requirements.txt" || return 1 ;;
-    uv)
-      printf '%s\n' "$PKG" | uv pip compile - -o "$TMP/requirements.txt" --quiet 2>/dev/null || return 1
-      [ -s "$TMP/requirements.txt" ] && echo "$TMP/requirements.txt" || return 1 ;;
-    *) return 2 ;;  # coarse mode
-  esac
+# --- the end of every run ------------------------------------------------------
+# Every deliberate end goes through hg_exit, called from this script's own
+# functions. Any other end (an unbound variable, a failed command under
+# `set -e`, a resolver or helper calling `exit` or `hg_exit`) is turned into
+# exit 3 — never 0, never 1 — or 4 once the install has started.
+_HG_DONE=0
+_HG_INSTALLING=0
+_HG_RUN_TMP=""
+_HG_SIGNALLED=""
+_HG_OWN=""
+# The run's temp folder can hold copied settings files with registry tokens
+# (.npmrc, .yarnrc.yml, uv.toml): it is removed on every way out — EXIT, INT,
+# TERM, HUP — after the processes this run started are stopped, and before the
+# install starts. (KILL cannot be handled.)
+_hg_cleanup() {  # 0 = gone (or nothing to remove); 1 = still there, said on stderr
+  local d="$_HG_RUN_TMP"
+  [ -n "$d" ] || return 0
+  if [ -e "$d" ]; then
+    chmod -R u+w "$d" 2>/dev/null
+    rm -rf "$d" 2>/dev/null
+  fi
+  if [ -e "$d" ]; then
+    printf 'hiveguard add: could not remove its temp folder %s — it may hold copied settings files with registry tokens; remove it by hand\n' "$d" >&2
+    return 1
+  fi
+  _HG_RUN_TMP=""
+  return 0
 }
-
-# -- coarse: check a single package via the OSV API --------------------------
-osv_ecosystem() {
-  case "$MGR" in
-    gem) echo "RubyGems" ;; cargo) echo "crates.io" ;; go) echo "Go" ;;
-    composer) echo "Packagist" ;; *) echo "" ;;
-  esac
+_hg_desc() {  # pid — all descendants of pid, parents first
+  local c
+  for c in $(pgrep -P "$1" 2>/dev/null); do printf '%s\n' "$c"; _hg_desc "$c"; done
 }
-
-VERDICT="clean"  # clean | warn | block
-print_findings_lockfile() {  # $1 = json
-  local j="$1"
-  local mal crit high total
-  mal=$(jq '[.results[]?.packages[]?.vulnerabilities[]?.id | select(startswith("MAL-"))]|length' <<<"$j")
-  crit=$(jq '[.results[]?.packages[]?.groups[]?.max_severity | (tonumber? // 0) | select(.>=9)]|length' <<<"$j")
-  high=$(jq '[.results[]?.packages[]?.groups[]?.max_severity | (tonumber? // 0) | select(.>=7 and .<9)]|length' <<<"$j")
-  total=$(jq '[.results[]?.packages[]?.vulnerabilities[]?]|length' <<<"$j")
-  local pkgs; pkgs=$(jq '[.results[]?.packages[]?]|length' <<<"$j")
-  echo "${DIM}vulnerable packages in tree: $pkgs${NC}"
-  if [ "$total" -gt 0 ]; then
-    jq -r '
-      .results[]?.packages[]? as $p | ($p.vulnerabilities // []) | select(length>0) |
-      ($p.package.name) as $n | ($p.package.version) as $v |
-      ([$p.groups[]?.max_severity | (tonumber? // 0)] | max // 0) as $s |
-      ([.[].id] | map(select(startswith("MAL-"))) | length) as $m |
-      "\($n)@\($v)\t\($s)\t\($m)\t\([.[].id]|join(","))"
-    ' <<<"$j" 2>/dev/null | while IFS=$'\t' read -r nv sev malc ids; do
-      tag="CVE"; col="$YEL"
-      awk "BEGIN{exit !($sev>=9)}" && { tag="CRIT"; col="$RED"; }
-      [ "${malc:-0}" -gt 0 ] && { tag="MAL"; col="$RED$BLD"; }
-      printf "  %s%-5s%s %-28s %s\n" "$col" "$tag" "$NC" "$nv" "${DIM}${ids}${NC}"
+# TERM to every process this run started (a manager under run_bounded keeps
+# writing into the temp folder otherwise), up to 1 s to end, then KILL.
+_hg_stop_children() {
+  local pids p alive n=0
+  pids="$(_hg_desc $$)"
+  [ -n "$pids" ] || return 0
+  # shellcheck disable=SC2086
+  kill -TERM $pids 2>/dev/null
+  while :; do
+    alive=""
+    for p in $pids $(_hg_desc $$); do kill -0 "$p" 2>/dev/null && alive="$alive $p"; done
+    [ -n "$alive" ] || return 0
+    [ "$n" -lt 5 ] || break
+    sleep 0.2; n=$((n + 1))
+  done
+  # shellcheck disable=SC2086
+  kill -KILL $alive $(_hg_desc $$) 2>/dev/null
+  return 0
+}
+_hg_on_signal() {  # signal number — stop the children, clean up, exit 128+n
+  set +eu
+  trap '' INT TERM HUP
+  PATH=/usr/bin:/bin:/usr/sbin:/sbin
+  _HG_SIGNALLED="$1"
+  _hg_stop_children
+  _hg_cleanup
+  if [ "$_HG_DONE" != 1 ] && [ "$_HG_INSTALLING" != 1 ]; then
+    printf '✖ NOT CHECKED — hiveguard add was interrupted\n'
+    printf 'Nothing was installed.\n'
+  fi
+  exit $((128 + $1))
+}
+_hg_on_exit() {
+  local i fn foreign=0
+  set +eu
+  PATH=/usr/bin:/bin:/usr/sbin:/sbin
+  _hg_stop_children
+  _hg_cleanup
+  case "$_HG_SIGNALLED" in 1|2|15) exit $((128 + _HG_SIGNALLED)) ;; esac
+  # Who called exit: the call stack is still visible here. A frame that is not
+  # one of this script's own functions (a resolver, a helper, a sourced file)
+  # makes the end unexpected, whatever _HG_DONE says.
+  if [ -n "$_HG_OWN" ]; then
+    i=1
+    while [ "$i" -lt "${#FUNCNAME[@]}" ]; do
+      fn="${FUNCNAME[$i]}"
+      case "$_HG_OWN main " in *" $fn "*) ;; *) foreign=1 ;; esac
+      i=$((i + 1))
     done
   fi
-  echo
-  if [ "$mal" -gt 0 ]; then
-    echo "${RED}${BLD}✖ MALICIOUS packages (MAL): $mal — install blocked${NC}"; VERDICT="block"
-  elif [ "$crit" -gt 0 ]; then
-    echo "${RED}✖ critical (CVSS≥9): $crit${NC}"; VERDICT="block"
-  elif [ "$total" -gt 0 ]; then
-    echo "${YEL}⚠ vulnerabilities present ($total; high: $high), none critical — proceeding${NC}"; VERDICT="warn"
-  else
-    echo "${GRN}✓ clean per OSV${NC}"; VERDICT="clean"
+  if [ "$foreign" = 1 ] || [ "$_HG_DONE" != 1 ]; then
+    if [ "$foreign" = 0 ] && [ "$_HG_INSTALLING" = 1 ]; then
+      printf '✖ install failed (hiveguard add stopped during the install step)\n'
+      exit 4
+    fi
+    printf '✖ NOT CHECKED — internal: hiveguard add stopped unexpectedly\n'
+    printf 'Nothing was installed.\n'
+    exit 3
   fi
 }
-
-print_findings_api() {  # coarse
-  local eco; eco="$(osv_ecosystem)"
-  [ -n "$eco" ] || { echo "${YEL}⚠ ecosystem '$MGR' unsupported for scanning — installing without the OSV gate${NC}"; VERDICT="warn"; return; }
-  echo "${DIM}coarse mode: checking only the package '$PKG' via the OSV API (no tree)${NC}"
-  local body resp mal total
-  body=$(printf '{"package":{"name":"%s","ecosystem":"%s"}}' "$PKG" "$eco")
-  resp=$(curl -s -X POST 'https://api.osv.dev/v1/query' -H 'Content-Type: application/json' -d "$body" || echo '{}')
-  total=$(jq '(.vulns // [])|length' <<<"$resp" 2>/dev/null || echo 0)
-  mal=$(jq '[(.vulns // [])[].id | select(startswith("MAL-"))]|length' <<<"$resp" 2>/dev/null || echo 0)
-  if [ "${mal:-0}" -gt 0 ]; then
-    echo "${RED}${BLD}✖ package is listed as MALICIOUS (MAL) in OSV — stop${NC}"; VERDICT="block"
-  elif [ "${total:-0}" -gt 0 ]; then
-    echo "${YEL}⚠ package has OSV records ($total) — see https://osv.dev/list?q=$PKG${NC}"; VERDICT="warn"
-  else
-    echo "${GRN}✓ no OSV records${NC}"; VERDICT="clean"
-  fi
+_hg_traps() {
+  trap _hg_on_exit EXIT
+  trap '_hg_on_signal 2' INT
+  trap '_hg_on_signal 15' TERM
+  trap '_hg_on_signal 1' HUP
 }
+_hg_traps
+readonly _HG_TRAPS="$(trap -p EXIT INT TERM HUP)"
+# A sourced file or a resolver must not replace the cleanup: checked after
+# every step that runs their code; a replaced trap is put back and the run
+# ends as "could not be checked".
+_hg_traps_ok() {
+  [ "$(trap -p EXIT INT TERM HUP)" = "$_HG_TRAPS" ] && return 0
+  _hg_traps
+  return 1
+}
+hg_exit() { _HG_DONE=1; exit "$1"; }
 
-# -- real install (the bumblebee gate turns itself on) -----------------------
-do_install() {
-  # Resolve this script's own real directory (follow symlinks) so we can find
-  # a sibling bumblebee-guard.sh — e.g. under a Homebrew libexec/bin layout,
-  # where there is no ~/bin symlink.
-  local src="$0" self_dir n=0
+# --- saved before anything touches PATH or the folder (plan §2.2) -------------
+HG_USER_PATH="$PATH"
+readonly _HG_USER_PATH="$PATH"
+HG_CWD="$(pwd -P 2>/dev/null)" || HG_CWD=""
+readonly _HG_CWD="$HG_CWD"
+# The PATH for the check and for hiveguard's own tools: the user's PATH first
+# (a version manager's shim wins, as in the user's own command), the usual
+# folders only as a fallback. Relative and empty entries (".", "", "bin") are
+# dropped: a project folder must not supply osv-scanner, jq or a manager.
+_hg_abs_path() {  # PATH → only its absolute entries, order kept
+  local e out=""
+  local -a parts=()
+  IFS=: read -r -a parts <<<"$1" || :
+  for e in ${parts[@]+"${parts[@]}"}; do case "$e" in /*) out="$out${out:+:}$e" ;; esac; done
+  printf '%s' "$out"
+}
+_HG_ABS_USER_PATH="$(_hg_abs_path "$PATH")"
+export PATH="${HIVEGUARD_TOOL_PATH:+$HIVEGUARD_TOOL_PATH:}${_HG_ABS_USER_PATH:+$_HG_ABS_USER_PATH:}/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+unset _HG_ABS_USER_PATH
+
+RED=$'\033[31m'; GRN=$'\033[32m'; YEL=$'\033[33m'; DIM=$'\033[2m'; BLD=$'\033[1m'; NC=$'\033[0m'
+
+# This script's own folder, following symlinks: the helpers, the resolvers and
+# the bumblebee guard (under Homebrew: libexec/bin) lie next to it.
+_hg_self_dir() {
+  local src="$0" target n=0
   while [ -L "$src" ]; do
     n=$((n + 1)); [ "$n" -gt 10 ] && break
-    local target; target="$(readlink "$src")"
+    target="$(readlink "$src")"
     case "$target" in
       /*) src="$target" ;;
       *)  src="$(cd "$(dirname "$src")" && pwd)/$target" ;;
     esac
   done
-  self_dir="$(cd "$(dirname "$src")" && pwd)"
-  # shellcheck disable=SC1090,SC1091
-  if [ -f "$self_dir/bumblebee-guard.sh" ]; then
-    source "$self_dir/bumblebee-guard.sh" 2>/dev/null || true
-  elif [ -f "$HOME/bin/bumblebee-guard.sh" ]; then
-    source "$HOME/bin/bumblebee-guard.sh" 2>/dev/null || true
-  fi
-  echo "${BLD}→ installing: $MGR $PKG ${EXTRA[*]:-}${NC}"
-  case "$MGR" in
-    npm)  npm install "$PKG" "${EXTRA[@]}" ;;
-    pnpm) pnpm add "$PKG" "${EXTRA[@]}" ;;
-    yarn) yarn add "$PKG" "${EXTRA[@]}" ;;
-    bun)  bun add "$PKG" "${EXTRA[@]}" ;;
-    pip)  python3 -m pip install "$PKG" "${EXTRA[@]}" ;;
-    uv)   uv tool install "$PKG" "${EXTRA[@]}" ;;
-    gem)  gem install "$PKG" "${EXTRA[@]}" ;;
-    cargo) cargo install "$PKG" "${EXTRA[@]}" ;;
-    go)   go install "$PKG" "${EXTRA[@]}" ;;
-    *) echo "don't know how to install '$MGR'"; return 1 ;;
-  esac
+  cd "$(dirname "$src")" && pwd
+}
+HG_BIN="$(_hg_self_dir)"
+readonly HG_BIN
+
+_hg_usage() {
+  {
+    printf 'usage: hiveguard add [--check-only] [--force] [--allow-unchecked] <manager> <package…> [manager flags]\n'
+    printf 'managers: npm pnpm yarn bun pip uv gem cargo go composer\n'
+    printf "hiveguard's own flags go before the first package; everything after it goes to the manager\n"
+    [ -n "${1:-}" ] && printf '%s\n' "$1"
+  } >&2
+  hg_exit 2
 }
 
-echo "${BLD}safe-add:${NC} checking ${BLD}$PKG${NC} (${MGR}) against OSV..."
-if lf="$(resolve_lockfile)"; then
-  json=$(osv-scanner scan source -L "$lf" --format json 2>/dev/null) || true  # exit 1 = vulnerabilities found, normal
-  [ -n "$json" ] || json='{"results":[]}'
-  print_findings_lockfile "$json"
-else
-  rc=$?
-  if [ "$rc" -eq 2 ]; then print_findings_api
-  else echo "${YEL}⚠ could not build the tree (resolve failed) — installing without the gate is risky${NC}"; VERDICT="warn"; fi
-fi
+_hg_help() {
+  if [ -t 1 ]; then awk -v pretty=1 -f "$HG_BIN/help.awk" "$0"; else awk -v pretty=0 -f "$HG_BIN/help.awk" "$0"; fi
+  hg_exit 0
+}
 
-echo
-if [ "$VERDICT" = "block" ] && [ "$FORCE" -ne 1 ]; then
-  echo "${RED}Install cancelled. Override deliberately with --force${NC}"; exit 1
-fi
-[ "$VERDICT" = "block" ] && echo "${YEL}--force: installing despite critical/MAL${NC}"
-if [ "$CHECK_ONLY" -eq 1 ]; then echo "${DIM}--check-only: skipping install${NC}"; exit 0; fi
-do_install
+# --- flags (step 2): only before the manager or right after it ---------------
+_f_force=0; _f_check=0; _f_allow=0
+_hg_own_flag() {
+  case "$1" in
+    --force) _f_force=1 ;;
+    --check-only) _f_check=1 ;;
+    --allow-unchecked) _f_allow=1 ;;
+    -h|--help) _hg_help ;;
+    *) return 1 ;;
+  esac
+}
+_hg_args=("$@")
+_hg_n="$#"
+_hg_i=0
+while [ "$_hg_i" -lt "$_hg_n" ] && _hg_own_flag "${_hg_args[$_hg_i]}"; do _hg_i=$((_hg_i + 1)); done
+[ "$_hg_i" -lt "$_hg_n" ] || _hg_usage
+MGR="${_hg_args[$_hg_i]}"
+_hg_i=$((_hg_i + 1))
+while [ "$_hg_i" -lt "$_hg_n" ] && _hg_own_flag "${_hg_args[$_hg_i]}"; do _hg_i=$((_hg_i + 1)); done
+USER_ARGS=("${_hg_args[@]:$_hg_i}")
+[ "${#USER_ARGS[@]}" -ge 1 ] || _hg_usage "no package given"
+case "$MGR" in
+  npm|pnpm|yarn|bun) _HG_FAM=node ;;
+  pip|uv|gem|cargo|go|composer) _HG_FAM="$MGR" ;;
+  *) _hg_usage "unknown manager: '$MGR'" ;;
+esac
+# Read-only from here on: the resolvers are sourced into this shell, and none
+# of them may change a flag, the manager or the folder the install runs in
+# (an assignment ends the run as "could not be checked" through the trap).
+readonly _HG_FORCE="$_f_force" _HG_CHECK_ONLY="$_f_check" _HG_ALLOW="$_f_allow"
+readonly _HG_MGR="$MGR" _HG_FAM
+# The manager, found once on the check's PATH: the resolver calls it by name on
+# this PATH, and the install is made to run the same binary.
+_HG_MGR_BIN="$(type -P "$_HG_MGR" 2>/dev/null)" || _HG_MGR_BIN=""
+readonly _HG_MGR_BIN
+
+HG_TIMEOUT="${HIVEGUARD_ADD_TIMEOUT:-300}"
+case "$HG_TIMEOUT" in ''|*[!0-9]*) HG_TIMEOUT=300 ;; esac
+[ "$((10#$HG_TIMEOUT))" -ge 1 ] || HG_TIMEOUT=300
+HG_TIMEOUT="$((10#$HG_TIMEOUT))"
+
+# Everything a resolver hands over starts unset: a value from the caller's
+# environment must never read as the resolver's answer, and the gate refuses
+# TREE_* arrays the resolver did not declare itself.
+unset TREE_LOCKS TREE_MIN TREE_BASE TREE_BASE_SUM TREE_NAMES TREE_FOLD TREE_SKIP \
+      TREE_WHERE TREE_NOTES TREE_NOLOCK TREE_COUNT_FMT TREE_GO_VERSION \
+      PROJ_MODE PROJ_TOP PROJ_COPY PROJ_COPY_CWD PROJ_PKG PROJ_CANDS PROJ_ROOT \
+      PROJ_NEW_LOCK PROJ_LOCK_NAME PROJ_BASE PROJ_BASE_SUM PROJ_SETTLED \
+      PROJ_NOCHANGE PROJ_SUMS PROJ_MIGRATED_FROM GATE_JSON GATE_COUNT GATE_PREEXISTING GATE_STDLIB \
+      NOTHING_TEXT USAGE_MSG PKG_LABEL INSTALL_ARGV INSTALL_ARGV_UNCHECKED INSTALL_CWD
+# INSTALL_CWD: empty → the install runs in the user's folder. Set by the pip
+# resolver to an empty folder directly inside the run's temp folder: the
+# install then runs there (see _hg_install_cwd).
+INSTALL_CWD=""
+UNCHECKED_REASON=""
+UNCHECKED_HINT=""
+INSTALL_ARGV=()
+INSTALL_ARGV_UNCHECKED=()
+_V_PKGS=0; _V_TOTAL=0; _V_MAL=0; _V_CRIT=0; _V_HIGH=0
+
+say() { printf '%s\n' "$*"; }
+
+# --- loading (step 4, plan §2.1) ------------------------------------------------
+# The gate, the project helper and exactly one resolver file. Any of them
+# missing, failing to load, or a function missing → "could not be checked".
+# The gate's and the project helper's functions are made read-only right after
+# their files are sourced, and their text is recorded: the resolver, sourced
+# after them, can neither replace them nor the script's own functions (those
+# are read-only before anything is loaded).
+_HG_HELPER_FNS=""
+_HG_HELPER_SUM=""
+_hg_fn_sum() {  # the text of the helper functions, as one checksum
+  # shellcheck disable=SC2086
+  declare -f $_HG_HELPER_FNS 2>/dev/null | shasum -a 256 | cut -c1-64
+}
+_hg_load() {
+  local f fn before
+  before=" $(compgen -A function | tr '\n' ' ') "
+  for f in add-gate.sh add-project.sh; do
+    [ -f "$HG_BIN/$f" ] || return 1
+    # shellcheck disable=SC1090
+    . "$HG_BIN/$f" || return 1
+  done
+  for fn in $(compgen -A function); do
+    case "$before" in *" $fn "*) ;; *) _HG_HELPER_FNS="$_HG_HELPER_FNS $fn" ;; esac
+  done
+  [ -n "$_HG_HELPER_FNS" ] || return 1
+  # shellcheck disable=SC2086
+  readonly -f $_HG_HELPER_FNS
+  _HG_HELPER_SUM="$(_hg_fn_sum)" && [ -n "$_HG_HELPER_SUM" ] || return 1
+  f="add-resolve-$_HG_FAM.sh"
+  [ -f "$HG_BIN/$f" ] || return 1
+  # shellcheck disable=SC1090
+  . "$HG_BIN/$f" || return 1
+  for fn in hg_gate_scan hg_project_verify "hg_plan_$_HG_FAM" "hg_resolve_$_HG_FAM"; do
+    declare -F "$fn" >/dev/null 2>&1 || return 1
+  done
+  return 0
+}
+
+# bash's own complaint about a guarded name in a step's stderr: "…: NAME:
+# readonly variable", "…: NAME: readonly function", "…: unset: NAME: cannot
+# unset: readonly …". Only a name hiveguard guards counts — one of this
+# script's or the helpers' functions, or a read-only variable of its own
+# (_HG_*, HG_*) — so a manager's message that merely holds the words does not.
+_hg_tamper_seen() {  # err-file → 0 when such a complaint is in it
+  local kind n f
+  while read -r kind n; do
+    case "$kind" in
+      function)
+        case " $_HG_OWN $_HG_HELPER_FNS " in *" $n "*) return 0 ;; esac ;;
+      variable)
+        case "$n" in _HG_*|HG_*) ;; *) continue ;; esac
+        f="$(declare -p "$n" 2>/dev/null)" || continue
+        f="${f#declare -}"; f="${f%% *}"
+        case "$f" in *r*) return 0 ;; esac ;;
+    esac
+  done < <(sed -n -E 's/^.*: ([A-Za-z_][A-Za-z0-9_]*): (cannot unset: )?readonly (function|variable)$/\3 \1/p' "$1" 2>/dev/null)
+  return 1
+}
+
+# One step of code that is not this script's (loading, the plan, the
+# resolution, verify, the gate). Its stderr passes through after the step;
+# bash's own complaint about a guarded function or variable in it means the
+# step tried to replace something of hiveguard's → _HG_TAMPER. Afterwards the
+# traps and the helper functions must be what they were.
+_HG_TAMPER=""
+_hg_step() {  # command… → its exit code in _HG_STEP_RC
+  local e="$_HG_RUN_TMP/hg-step.err"
+  _HG_STEP_RC=0
+  "$@" 2> "$e" || _HG_STEP_RC=$?
+  # A step that changed IFS or umask does not change how the rest of this
+  # script splits words or creates files.
+  IFS="$_HG_SNAP_IFS"; umask "$_HG_SNAP_UMASK"
+  if [ -f "$e" ]; then
+    cat "$e" >&2 2>/dev/null
+    if _hg_tamper_seen "$e"; then
+      _HG_TAMPER="internal: the resolver or a helper tried to replace a part of hiveguard"
+    fi
+    rm -f "$e"
+  fi
+  _hg_traps_ok || _HG_TAMPER="internal: the resolver or a helper replaced hiveguard's cleanup of its temp folder"
+  if [ -n "$_HG_HELPER_SUM" ] && [ "$(_hg_fn_sum)" != "$_HG_HELPER_SUM" ]; then
+    _HG_TAMPER="internal: the resolver replaced a function of the gate or the project helper"
+  fi
+  return 0
+}
+
+# --- the verdict (step 6): today's counting over the gate's filtered copy ------
+# Prints the finding rows; sets the counts _V_* and the state _HG_VERDICT.
+# Returns 1 when the copy cannot be read (→ "could not be checked").
+_hg_verdict() {
+  local j="${GATE_JSON:-}" s rows nv sev malc ids tag col
+  _HG_VERDICT=""
+  [ -n "$j" ] && [ -f "$j" ] || return 1
+  s="$(jq -r '
+    def sev: (.max_severity | tonumber? // 0);
+    def ids: ([ (.vulnerabilities // [])[] | .id ] + [ (.groups // [])[] | (.ids // [])[] ])
+             | map(select(type == "string")) | unique;
+    [ .results[] | (.packages // [])[] ] as $p
+    | [ ($p | length),
+        ([ $p[] | (.vulnerabilities // [])[] ] | length),
+        ([ $p[] | ids[] | select(startswith("MAL-")) ] | length),
+        ([ $p[] | (.groups // [])[] | sev | select(. >= 9) ] | length),
+        ([ $p[] | (.groups // [])[] | sev | select(. >= 7 and . < 9) ] | length) ]
+    | map(tostring) | join(" ")' "$j")" || return 1
+  read -r _V_PKGS _V_TOTAL _V_MAL _V_CRIT _V_HIGH <<<"$s" || return 1
+  for s in "$_V_PKGS" "$_V_TOTAL" "$_V_MAL" "$_V_CRIT" "$_V_HIGH"; do
+    case "$s" in ''|*[!0-9]*) return 1 ;; esac
+  done
+  rows="$(jq -r '
+    def ids: ([ (.vulnerabilities // [])[] | .id ] + [ (.groups // [])[] | (.ids // [])[] ])
+             | map(select(type == "string")) | unique;
+    .results[] | (.packages // [])[]
+    | "\(.package.name)@\(.package.version // "")\t\([ (.groups // [])[] | (.max_severity | tonumber? // 0) ] | max // 0)\t\([ ids[] | select(startswith("MAL-")) ] | length)\t\(ids | join(","))"' "$j")" || return 1
+  if [ -n "$rows" ]; then
+    while IFS=$'\t' read -r nv sev malc ids; do
+      tag="CVE"; col="$YEL"
+      awk -v s="$sev" 'BEGIN { exit !(s + 0 >= 9) }' && { tag="CRIT"; col="$RED"; }
+      [ "${malc:-0}" -gt 0 ] && { tag="MAL"; col="$RED$BLD"; }
+      printf '  %s%-5s%s %-28s %s\n' "$col" "$tag" "$NC" "$nv" "${DIM}${ids}${NC}"
+    done <<<"$rows"
+  fi
+  if [ "$_V_PKGS" -eq 0 ] && [ "$_V_TOTAL" -eq 0 ]; then _HG_VERDICT=clean
+  elif [ "$_V_MAL" -gt 0 ]; then _HG_VERDICT=block-mal
+  elif [ "$_V_CRIT" -gt 0 ]; then _HG_VERDICT=block-critical
+  else _HG_VERDICT=warn
+  fi
+  return 0
+}
+
+# --- the check (steps 3–6) ---------------------------------------------------
+# Sets _HG_STATE. Every early return goes through _hg_fail, which sets the
+# state to "unchecked" after the resolver has returned — a resolver cannot
+# leave any other state behind. Only "nothing" (pip) and the verdict at the
+# end set anything else.
+_HG_STATE=unchecked
+_hg_fail() {  # [reason] — without one, the reason the helper or resolver set
+  _HG_STATE=unchecked
+  if [ "$#" -gt 0 ]; then UNCHECKED_REASON="$1"; UNCHECKED_HINT=""; fi
+  [ -n "$UNCHECKED_REASON" ] || UNCHECKED_REASON="internal: a step failed without a reason"
+  return 0
+}
+# After a tampering step nothing from the resolver is run, not even under
+# --allow-unchecked.
+_hg_no_install() { INSTALL_ARGV=(); INSTALL_ARGV_UNCHECKED=(); return 0; }
+# The resolver's note lines, once per run: after the where line of a resolved
+# tree, or before an unchecked install when the check stopped earlier (a
+# resolver may set notes in its plan for that path).
+_HG_NOTES_SHOWN=0
+_hg_notes() {
+  local line
+  [ "$_HG_NOTES_SHOWN" = 0 ] || return 0
+  _HG_NOTES_SHOWN=1
+  for line in ${TREE_NOTES[@]+"${TREE_NOTES[@]}"}; do say "${DIM}${line}${NC}"; done
+  return 0
+}
+# The guard covers npm, pnpm, yarn and bun by their bare name: an install
+# command for them that starts with anything else (a path, env, command)
+# would run around it.
+_hg_argv_ok() {
+  case "$_HG_MGR" in
+    npm|pnpm|yarn|bun)
+      if [ "${#INSTALL_ARGV[@]}" -gt 0 ] && [ "${INSTALL_ARGV[0]}" != "$_HG_MGR" ]; then return 1; fi
+      if [ "${#INSTALL_ARGV_UNCHECKED[@]}" -gt 0 ] && [ "${INSTALL_ARGV_UNCHECKED[0]}" != "$_HG_MGR" ]; then return 1; fi ;;
+  esac
+  return 0
+}
+_hg_check() {
+  local rc line
+  _HG_STATE=unchecked
+  [ -n "$_HG_CWD" ] || { _hg_fail "internal: the current folder could not be read"; return 0; }
+  TMP="$(mktemp -d "${TMPDIR:-/tmp}/hiveguard-add.XXXXXX" 2>/dev/null)" && [ -n "$TMP" ] \
+    && TMP="$(cd "$TMP" && pwd -P)" \
+    || { _hg_fail "internal: the temporary folder could not be made"; return 0; }
+  _HG_RUN_TMP="$TMP"
+  # Access for the user only (mktemp -d makes it so; checked, not assumed).
+  line="$(ls -ld "$TMP" 2>/dev/null)" || line=""
+  case "$line" in
+    drwx------*) ;;
+    *) _hg_fail "internal: the temporary folder is not private to you"; return 0 ;;
+  esac
+
+  _hg_step _hg_load; rc="$_HG_STEP_RC"
+  [ -z "$_HG_TAMPER" ] || { _hg_fail "$_HG_TAMPER"; return 0; }
+  [ "$rc" = 0 ] || { _hg_fail "internal: no resolver for $_HG_MGR"; return 0; }
+
+  # The plan: pure, no manager call.
+  _hg_step "hg_plan_$_HG_FAM"; rc="$_HG_STEP_RC"
+  [ -z "$_HG_TAMPER" ] || { _hg_fail "$_HG_TAMPER"; _hg_no_install; return 0; }
+  _hg_argv_ok || { _hg_fail "internal: the install command does not start with $_HG_MGR"; _hg_no_install; return 0; }
+  case "$rc" in
+    0) ;;
+    1) [ -n "${PKG_LABEL:-}" ] && say "${BLD}hiveguard add:${NC} checking ${BLD}${PKG_LABEL}${NC} ($_HG_MGR) before installing"
+       _hg_fail; return 0 ;;
+    2) _hg_usage "${USAGE_MSG:-}" ;;
+    *) _hg_fail "internal: the resolver's plan failed (exit $rc)"; return 0 ;;
+  esac
+  if [ -z "${PKG_LABEL:-}" ] || [ "${#INSTALL_ARGV[@]}" -eq 0 ]; then
+    _hg_fail "internal: the resolver gave no install command"; return 0
+  fi
+  say "${BLD}hiveguard add:${NC} checking ${BLD}${PKG_LABEL}${NC} ($_HG_MGR) before installing"
+  say "${DIM}resolving the dependency tree without installing ($_HG_MGR; can take a few minutes)…${NC}"
+
+  _hg_step "hg_resolve_$_HG_FAM"; rc="$_HG_STEP_RC"
+  [ -z "$_HG_TAMPER" ] || { _hg_fail "$_HG_TAMPER"; _hg_no_install; return 0; }
+  _hg_argv_ok || { _hg_fail "internal: the install command does not start with $_HG_MGR"; _hg_no_install; return 0; }
+  case "$rc" in
+    0) ;;
+    1) _hg_fail; return 0 ;;
+    3) # "Nothing to check" exists for pip only (D§2.6); from any other manager
+       # it is refused. It never installs (hg_decide).
+       [ "$_HG_MGR" = pip ] || { _hg_fail "internal: the $_HG_MGR resolver reported nothing to check"; return 0; }
+       [ -n "${NOTHING_TEXT:-}" ] || { _hg_fail "internal: the resolver reported nothing to check without saying why"; return 0; }
+       _HG_STATE=nothing; return 0 ;;
+    *) _hg_fail "internal: the resolver failed (exit $rc)"; return 0 ;;
+  esac
+
+  # Project copy (plan §2.5): verified here, so that no resolver can forget it.
+  # These five managers always resolve in a project copy or an empty project,
+  # and so does uv's project form (`hiveguard add uv add <pkg>`; its pip-like
+  # tool form has no project copy).
+  case "$_HG_MGR:${USER_ARGS[0]}" in
+    npm:*|pnpm:*|yarn:*|bun:*|composer:*|uv:add)
+      [ -n "${PROJ_MODE:-}" ] || {
+        _hg_fail "internal: the resolver did not confirm where the lockfile was written"; return 0; } ;;
+  esac
+  if [ -n "${PROJ_MODE:-}" ]; then
+    UNCHECKED_REASON=""; UNCHECKED_HINT=""
+    _hg_step hg_project_verify; rc="$_HG_STEP_RC"
+    [ -z "$_HG_TAMPER" ] || { _hg_fail "$_HG_TAMPER"; _hg_no_install; return 0; }
+    [ "$rc" = 0 ] || { _hg_fail; return 0; }
+  fi
+
+  [ -n "${TREE_WHERE:-}" ] && say "${DIM}${TREE_WHERE}${NC}"
+  _hg_notes
+  [ -n "${TREE_NOLOCK:-}" ] \
+    && say "${DIM}this project has no ${TREE_NOLOCK}: every package in the tree counts, not only what this add brings${NC}"
+
+  UNCHECKED_REASON=""; UNCHECKED_HINT=""
+  _hg_step hg_gate_scan; rc="$_HG_STEP_RC"
+  [ -z "$_HG_TAMPER" ] || { _hg_fail "$_HG_TAMPER"; _hg_no_install; return 0; }
+  [ "$rc" = 0 ] || { _hg_fail; return 0; }
+  case "${GATE_COUNT:-}" in
+    ''|*[!0-9]*) _hg_fail "internal: the gate gave no package count"; return 0 ;;
+  esac
+  # A tree of zero packages is never "checked": the requested package itself
+  # is always in it.
+  [ "$((10#$GATE_COUNT))" -ge 1 ] || { _hg_fail "internal: the gate counted no packages in the tree"; return 0; }
+  if [ -n "${TREE_COUNT_FMT:-}" ]; then
+    say "${TREE_COUNT_FMT//\{N\}/$GATE_COUNT}"
+  else
+    say "tree checked: $GATE_COUNT packages ($_HG_MGR)"
+  fi
+
+  _hg_verdict || { _hg_fail "internal: the gate's answer could not be read"; return 0; }
+  # The dim lines: never change the state (D1, D3).
+  case "${GATE_PREEXISTING:-}" in
+    ''|0) ;;
+    *) say "${DIM}already in your project and unchanged by this add: ${GATE_PREEXISTING} packages with known vulnerabilities — not counted here, see the daily report (or run: hiveguard scan)${NC}" ;;
+  esac
+  # GATE_STDLIB: empty = the scanner did not list Go's stdlib; 0 = listed,
+  # no advisories (nothing to say); n = n advisories.
+  case "${GATE_STDLIB:-}" in
+    '') [ "$_HG_MGR" = go ] \
+          && say "${DIM}the Go toolchain itself (${TREE_GO_VERSION:-version unknown}) is not covered by this check${NC}" ;;
+    0) ;;
+    *) say "${DIM}your Go toolchain has ${GATE_STDLIB} known advisories — update Go (not counted here)${NC}" ;;
+  esac
+  _HG_STATE="$_HG_VERDICT"
+  return 0
+}
+
+# --- the outcome decision (step 5; critical core B) ----------------------------
+# The only place that prints an outcome line, an override line or "Nothing was
+# installed", and the only place that decides to install. In: one state
+# (clean, warn, block-critical, block-mal, unchecked, nothing) and the flags.
+# Out: _HG_ACT ("" = no install, "checked", "unchecked") and _HG_RC.
+#
+#   state      | none     | --force   | --allow-unchecked | both      | --check-only
+#   clean/warn | inst, 0  | inst, 0   | inst, 0           | inst, 0   | no, 0
+#   block      | stop, 1  | inst, 0   | stop, 1           | inst, 0   | no, 1
+#   unchecked  | stop, 3  | stop, 3   | inst unchecked, 0 | same      | no, 3
+#   nothing    | no, 0    | no, 0     | no, 0             | no, 0     | no, 0
+# "nothing" never installs: the install command would resolve again, and with
+# -U (or a release published since) it could bring a tree nobody checked.
+hg_decide() {
+  local state="$1"
+  _HG_ACT=""; _HG_RC=3
+  echo
+  case "$state" in
+    nothing)
+      say "nothing to check: ${NOTHING_TEXT:-} — nothing was installed"
+      _HG_RC=0
+      [ "$_HG_CHECK_ONLY" = 1 ] && say "${DIM}--check-only: skipping install${NC}" ;;
+    clean|warn)
+      case "$state" in
+        clean)   say "${GRN}✓ checked and clean — no known vulnerabilities in the tree${NC}" ;;
+        warn)    say "${YEL}⚠ findings: ${_V_TOTAL} known vulnerabilities in ${_V_PKGS} packages (high: ${_V_HIGH}), none critical — proceeding${NC}" ;;
+      esac
+      _HG_RC=0
+      if [ "$_HG_CHECK_ONLY" = 1 ]; then say "${DIM}--check-only: skipping install${NC}"
+      else _HG_ACT=checked
+      fi ;;
+    block-critical|block-mal)
+      if [ "$state" = block-mal ]; then
+        say "${RED}${BLD}✖ findings: MALICIOUS packages (MAL): ${_V_MAL} — install stopped. Override deliberately with --force${NC}"
+      else
+        say "${RED}✖ findings: critical (CVSS≥9): ${_V_CRIT} — install stopped. Override deliberately with --force${NC}"
+      fi
+      _HG_RC=1
+      if [ "$_HG_CHECK_ONLY" = 1 ]; then say "${DIM}--check-only: skipping install${NC}"
+      elif [ "$_HG_FORCE" = 1 ]; then
+        say "${YEL}--force: installing despite the findings above${NC}"
+        _HG_ACT=checked; _HG_RC=0
+      fi ;;
+    *)
+      # unchecked — and any state this function does not know, which never
+      # installs, not even with --allow-unchecked.
+      if [ "$state" != unchecked ]; then
+        UNCHECKED_REASON="internal: unknown outcome '$state'"; UNCHECKED_HINT=""
+        INSTALL_ARGV=(); INSTALL_ARGV_UNCHECKED=()
+      fi
+      say "${RED}✖ NOT CHECKED — ${UNCHECKED_REASON:-internal: no reason was given}${NC}"
+      [ -n "${UNCHECKED_HINT:-}" ] && say "  ${UNCHECKED_HINT}"
+      [ "$_HG_FORCE" = 1 ] && say "${YEL}--force does not apply: it overrides findings, not a check that could not run${NC}"
+      _HG_RC=3
+      if [ "$_HG_CHECK_ONLY" = 1 ]; then say "${DIM}--check-only: skipping install${NC}"
+      elif [ "$_HG_ALLOW" = 1 ]; then
+        if [ "${#INSTALL_ARGV_UNCHECKED[@]}" -gt 0 ] || [ "${#INSTALL_ARGV[@]}" -gt 0 ]; then
+          say "${YEL}⚠ --allow-unchecked: installing WITHOUT a vulnerability check${NC}"
+          _HG_ACT=unchecked; _HG_RC=0
+        else
+          say "--allow-unchecked does not apply: there is no install command for this request"
+          say "Nothing was installed."
+        fi
+      else
+        say "Nothing was installed. To install without this check, repeat the command with --allow-unchecked"
+      fi ;;
+  esac
+  return 0
+}
+
+# --- the install (step 7) --------------------------------------------------------
+# Reached only from hg_decide's answer. The install runs in a subshell with the
+# environment as it was before anything was loaded (exported variables, PATH,
+# umask, IFS, the folder; functions a resolver left are removed), and the
+# bumblebee guard is sourced there and nowhere earlier.
+#
+# _hg_install_cwd — the empty folder a resolver asked the install to run from
+# (INSTALL_CWD; pip, design 16.2 b): it must be a real folder directly inside
+# the run's private temp folder. Everything else in the temp folder is
+# removed first (it can hold settings copies with tokens), then the folder
+# must still be empty and the only thing left. It goes with the temp folder
+# at exit. 0, or 1 (the install does not start).
+_hg_install_cwd() {
+  local c="$INSTALL_CWD" t="${TMP:-}" e left
+  [ -n "$t" ] && [ "$t" = "$_HG_RUN_TMP" ] || return 1
+  case "${c#"$t/"}" in "$c"|''|*/*|.|..) return 1 ;; esac
+  [ -d "$c" ] && [ ! -L "$c" ] || return 1
+  for e in "$t"/* "$t"/.*; do
+    case "${e##*/}" in .|..) continue ;; esac
+    [ "$e" = "$c" ] && continue
+    if [ -e "$e" ] || [ -L "$e" ]; then
+      chmod -R u+w "$e" 2>/dev/null
+      rm -rf "$e" 2>/dev/null
+    fi
+  done
+  left="$(ls -A "$t" 2>/dev/null)" || return 1
+  [ "$left" = "${c##*/}" ] || return 1
+  left="$(ls -A "$c" 2>/dev/null)" || return 1
+  [ -z "$left" ] || return 1
+  return 0
+}
+_hg_install() {
+  local mode="$1" guard="" rc=0 cmd a keep=0 dir="$_HG_CWD"
+  local -a argv
+  IFS="$_HG_SNAP_IFS"
+  if [ "$mode" = unchecked ] && [ "${#INSTALL_ARGV_UNCHECKED[@]}" -gt 0 ]; then
+    argv=("${INSTALL_ARGV_UNCHECKED[@]}")
+  elif [ "${#INSTALL_ARGV[@]}" -gt 0 ]; then
+    argv=("${INSTALL_ARGV[@]}")
+  else
+    say "${RED}✖ install failed (no install command)${NC}"; hg_exit 4
+  fi
+  cmd="${argv[*]}"
+  # The temp folder goes before the install, unless the install command
+  # names a path inside it (no resolver of plan §6 does; kept for safety:
+  # it is then removed at exit).
+  for a in "${argv[@]}"; do
+    case "$a" in *"$TMP"*) [ -n "${TMP:-}" ] && keep=1 ;; esac
+  done
+  if [ -n "${INSTALL_CWD:-}" ]; then
+    # The install runs where the check ran: in the empty folder.
+    _hg_install_cwd || { say "${RED}✖ install failed (the empty folder for the install could not be prepared)${NC}"; hg_exit 4; }
+    dir="$INSTALL_CWD"
+  else
+    [ "$keep" = 1 ] || _hg_cleanup || :
+  fi
+  if [ -f "$HG_BIN/bumblebee-guard.sh" ]; then guard="$HG_BIN/bumblebee-guard.sh"
+  elif [ -f "$HOME/bin/bumblebee-guard.sh" ]; then guard="$HOME/bin/bumblebee-guard.sh"
+  fi
+  say "${BLD}→ installing: ${cmd}${NC}"
+  _HG_INSTALLING=1
+  (
+    set +eu
+    umask "$_HG_SNAP_UMASK"
+    for a in $(compgen -e); do
+      case "$_HG_SNAP_NAMES" in *" $a "*) ;; *) unset "$a" 2>/dev/null || export -n "$a" 2>/dev/null ;; esac
+    done
+    eval "$_HG_SNAP_EXPORTS" || exit 125
+    # The user's PATH as inherited; if it would find another binary for the
+    # manager than the check used, the check's one goes in front.
+    export PATH="$_HG_USER_PATH"
+    if [ "${argv[0]}" = "$_HG_MGR" ] && [ -n "$_HG_MGR_BIN" ] \
+       && [ "$(type -P "$_HG_MGR" 2>/dev/null)" != "$_HG_MGR_BIN" ]; then
+      export PATH="${_HG_MGR_BIN%/*}:$PATH"
+    fi
+    for a in $(compgen -A function); do
+      case "$_HG_OWN $_HG_HELPER_FNS " in *" $a "*) ;; *) unset -f "$a" ;; esac
+    done
+    cd "$dir" || exit 1
+    case "$(type -t "${argv[0]}")" in
+      ''|file) ;;
+      *) printf 'hiveguard add: %s is not a program here (%s)\n' "${argv[0]}" "$(type -t "${argv[0]}")" >&2; exit 126 ;;
+    esac
+    # shellcheck disable=SC1090
+    if [ -n "$guard" ] && . "$guard" 2>/dev/null && declare -F npm >/dev/null 2>&1; then :
+    else say "${DIM}bumblebee guard not found — installing without it${NC}"
+    fi
+    "${argv[@]}"
+  ) || rc=$?
+  if [ "$rc" != 0 ]; then
+    say "${RED}✖ install failed (${cmd} exit ${rc})${NC}"
+    hg_exit 4
+  fi
+  hg_exit 0
+}
+
+# --- before anything is loaded: the snapshot, the read-only functions ------------
+readonly _HG_SNAP_EXPORTS="$(export -p | sed 's/^declare -x /export /')"
+readonly _HG_SNAP_NAMES=" $(compgen -e | tr '\n' ' ') "
+readonly _HG_SNAP_UMASK="$(umask)"
+readonly _HG_SNAP_IFS="$IFS"
+readonly _HG_OWN=" $(compgen -A function | tr '\n' ' ')"
+# shellcheck disable=SC2046
+readonly -f $(compgen -A function)
+
+_hg_check
+# Once more on every path to the install, whatever step set the commands last.
+_hg_argv_ok || { _hg_fail "internal: the install command does not start with $_HG_MGR"; _hg_no_install; }
+hg_decide "$_HG_STATE"
+case "$_HG_ACT" in
+  checked)   _hg_install checked ;;
+  unchecked) _hg_notes; _hg_install unchecked ;;
+  *)         hg_exit "$_HG_RC" ;;
+esac

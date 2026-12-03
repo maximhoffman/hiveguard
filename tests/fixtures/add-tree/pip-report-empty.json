@@ -1,0 +1,9 @@
+{
+  "version": "1",
+  "pip_version": "26.2.2",
+  "install": [],
+  "environment": {
+    "implementation_name": "cpython",
+    "python_full_version": "3.13.12"
+  }
+}

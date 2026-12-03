@@ -6,6 +6,98 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **`hiveguard add` checks the whole dependency tree for ten managers.** npm, pnpm, yarn,
+  bun, pip, uv, gem, cargo, go and Composer each resolve the tree with their own resolver,
+  without installing and without running code from the candidate packages, and OSV scans
+  all of it. Before, gem, cargo, go and Composer looked only at the package you named.
+- **A third outcome: "could not be checked".** Every run now ends as *checked and clean*,
+  *findings*, or `✖ NOT CHECKED — <reason>`; a check that could not run is never reported
+  as clean, and nothing is installed. `--allow-unchecked` installs anyway, deliberately
+  and with a visible warning; `--force` still overrides findings only and says it does not
+  apply to an unchecked run.
+- **Install pinned to what was checked.** A package typed without a version (npm, pnpm,
+  yarn, bun, cargo, go), or the whole tree (pip), is installed at exactly the version that
+  was scanned, and the output says so. `uv add` gets the checked versions as constraints.
+  Managers that resolve again at install (the uv tool form, gem, Composer) say that
+  instead.
+- **New exit codes.** `3` for "could not be checked" and `4` for "the check passed but the
+  install failed"; `1` stays for a malicious or critical finding.
+- **The report says where a vulnerable package comes from.** Where the origin is known, a
+  second line under the package name reads *direct dependency* or *via boto3 → botocore*,
+  read from the lockfile at scan time. Covers `uv.lock` and `package-lock.json` (lockfileVersion 2 and 3); other
+  lockfiles render exactly as before.
+- **Local packages are marked.** A package the lockfile installs from a local source (for
+  example a project's own `srp` package, which the scanner matched by name against the
+  unrelated PyPI `srp`) gets a *local* badge and a note that it is most likely a false
+  alarm if it is your own code. The finding still counts and can still be muted. Git packages
+  (and, in `uv.lock`, direct-URL ones) get a softer *not from the registry* note.
+
+### Changed
+- `hiveguard doctor` notes when the python the daily scan uses is older than 3.11, which
+  cannot read `uv.lock` for the new origin lines.
+- **`hiveguard add` now stops where it used to guess.** Arguments the check does not
+  understand (an unknown flag, a git, URL, file or alias spec, a local path), a project
+  setup it cannot copy safely, and a missing tool each end as "could not be checked"
+  instead of being passed through unread. Command forms are read strictly per manager;
+  see the README for what each accepts. `uv pip …` and `uv tool …` are refused, and
+  `uv` takes `hiveguard add uv <tool>` or `hiveguard add uv add <package>`.
+- **Installs run exactly the command that was checked.** pip installs use
+  `--only-binary=:all:` with every checked version pinned; uv installs add `--no-build`;
+  cargo installs add `--locked` when the crate's published lockfile was the one checked.
+  The install runs in your own environment from the folder you typed it in, through the
+  bumblebee guard where it is found.
+- hiveguard's own flags count only before the first package; after it, every word goes to
+  the manager (`hiveguard add npm left-pad --force` hands `--force` to npm).
+- The coverage table in the README no longer calls gem, cargo, go and Composer "coarse".
+- **`hiveguard add`, all managers:** the scanner runs with `--no-resolve`, so no deps.dev
+  call is needed. Any package in the tree that the scanner lists as a git source is
+  refused as not covered. "Nothing to check" ends the run with exit 0 and installs
+  nothing, under any flag. Notes print once per run, also under `--allow-unchecked`.
+- **npm, pnpm, yarn, bun:** git, URL and file specs stop the check for all four, before
+  the run (dependency kinds, overrides, resolutions, catalogs, `pnpm-workspace.yaml`) and
+  after it (the resulting lockfile is read entry by entry; archive URLs must match the
+  entry and come from a known registry host). Git is switched off during the check,
+  because real managers run a git dependency's scripts while resolving. Yarn 1, 3 and 4
+  are covered. A typed range gets a note that it resolves again at install. pnpm's lock
+  files stay in the run's temp folder. bun stops on a `bunfig.toml` or a project `.env`
+  that moves the install cache.
+- **pip:** "nothing to check" installs nothing; every named package must be in the
+  checked tree; the guard note prints on every path; `--allow-unchecked` after a plan
+  refusal carries pip's isolation flags. pip works again where deps.dev answers 403.
+- **gem, Composer:** named gems must be in the checked tree. Both print that the install
+  resolves again, and Composer's project mode says the install runs the project's
+  scripts and allowed plugins.
+- **uv:** `hiveguard add uv <tool>` no longer stops because of project settings in or
+  above the folder (uv does not read them for a tool install). `--with a,b` is split.
+- **go:** under `--allow-unchecked` in a project, an unchecked install of a module not in
+  `go.mod` uses the typed target at `@latest`. A resolve failure shows the last line of a
+  multi-line Go error.
+- **cargo:** cargo config files (cargo home and `.cargo/` upward) that set another default
+  registry or replace crates.io now stop the check. The "where" line says whether the
+  install uses `--locked`.
+- **pnpm workspaces are checked.** pnpm versions that resolve a workspace only by
+  installing it (9, 10, 11.23) download the packages into the check's temp copy, with
+  scripts off, and the run says so in a note line; before, such a run ended "could not be
+  checked". Opened after a listing on macOS 15.6.1 showed nothing left outside the run's
+  folder, as on Linux.
+- **go:** a `go` or `toolchain` line with a trailing `//` comment in a module's
+  `go.mod` (golang.org/x/tools writes one) is read correctly; before, such modules ended
+  "could not be checked".
+- **pip:** a pip older than 22.2 (no `--dry-run`; macOS's own Python 3.9 makes virtual
+  environments with pip 21.2.4) ends "could not be checked" with a reason that names the
+  pip version and a hint with the command that upgrades pip in that environment; before,
+  the run showed only pip's own "no such option" error. pip is never upgraded by the
+  check.
+
+### Known limits
+- A clean answer does not cover everything an install does. Some managers resolve the
+  dependencies again at install, scripts and build code run at install, and OSV knows only
+  known issues. The README section "What a clean answer does not cover" lists the limits
+  per manager; a few setups (for example Composer with a global plugin) stop with "could
+  not be checked" rather than guess. pip is checked and installed from an empty folder, so
+  a project's own files cannot load in place of pip's code on any Python version.
+
 ## [1.9.1] - 2026-10-22
 
 ### Fixed

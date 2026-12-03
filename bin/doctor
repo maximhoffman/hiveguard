@@ -385,6 +385,18 @@ req jq          "brew install jq"
 req osv-scanner "brew install osv-scanner"
 opt gh                "brew install gh   (brew-changelog uses it)"
 opt terminal-notifier "brew install terminal-notifier   (desktop alerts on findings)"
+# the python the daily scan will run: osv-daily prepends these folders to PATH
+scan_py=$(PATH="${HIVEGUARD_TOOL_PATH:+$HIVEGUARD_TOOL_PATH:}/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+  command -v python3 2>/dev/null || true)
+if [ -n "$scan_py" ]; then
+  py_ver=$("$scan_py" -c 'import sys;print("%d.%d.%d" % sys.version_info[:3])' 2>/dev/null || echo "?")
+  if "$scan_py" -c 'import tomllib' >/dev/null 2>&1; then
+    ok "python3 $py_ver (dependency origin for uv.lock available)"
+  else
+    warn "python3 $py_ver is older than 3.11 — the report cannot show where uv.lock packages come from"
+    remedy "brew install python@3.14"
+  fi
+fi
 if [ -d "$HOME/bumblebee-src/threat_intel" ]; then
   ok "bumblebee threat catalog (~/bumblebee-src)"
 else

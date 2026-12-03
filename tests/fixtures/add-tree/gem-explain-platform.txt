@@ -1,0 +1,9 @@
+3.5.22
+Gems to install:
+  racc-1.7.3
+  nokogiri-1.19.7-aarch64-linux-gnu
+=== --platform ruby
+Gems to install:
+  racc-1.7.3
+  mini_portile2-2.8.9
+  nokogiri-1.19.7

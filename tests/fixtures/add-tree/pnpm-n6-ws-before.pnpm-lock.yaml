@@ -1,0 +1,42 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .:
+    dependencies:
+      ms:
+        specifier: 2.0.0
+        version: 2.0.0
+      scriptdep:
+        specifier: file:./scriptdep
+        version: file:scriptdep
+
+  packages/a:
+    dependencies:
+      ms:
+        specifier: 2.0.0
+        version: 2.0.0
+
+  packages/b:
+    dependencies:
+      ms:
+        specifier: 2.0.0
+        version: 2.0.0
+
+packages:
+
+  ms@2.0.0:
+    resolution: {integrity: sha512-Tpp60P6IUJDTuOq/5Z8cdskzJujfwqfOTkrwIwj7IRISpnkJnT6SyJ4PCPnGMoFjC9ddhal5KVIYtAt97ix05A==}
+
+  scriptdep@file:scriptdep:
+    resolution: {directory: scriptdep, type: directory}
+
+snapshots:
+
+  ms@2.0.0: {}
+
+  scriptdep@file:scriptdep: {}

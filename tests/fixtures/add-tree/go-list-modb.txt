@@ -1,0 +1,132 @@
+# go list -mod=readonly -deps -f '{{.ImportPath}} {{with .Module}}{{.Path}} {{.Version}} main={{.Main}}{{with .Replace}} replace={{.Path}} {{.Version}}{{end}}{{end}}' rsc.io/quote
+# run in a folder holding only go.mod + go.sum (module requires rsc.io/quote v1.5.2); exit 0; standard-library packages print an empty module
+internal/goarch 
+unsafe 
+internal/abi 
+internal/unsafeheader 
+internal/cpu 
+internal/bytealg 
+internal/byteorder 
+internal/chacha8rand 
+internal/coverage/rtcov 
+internal/godebugs 
+internal/goexperiment 
+internal/goos 
+internal/profilerecord 
+internal/runtime/atomic 
+internal/runtime/exithook 
+internal/runtime/gc 
+internal/runtime/sys 
+internal/runtime/gc/scan 
+internal/asan 
+internal/msan 
+internal/race 
+internal/runtime/math 
+math/bits 
+internal/runtime/maps 
+internal/runtime/pprof/label 
+internal/strconv 
+internal/stringslite 
+internal/trace/tracev2 
+runtime 
+internal/reflectlite 
+errors 
+sync/atomic 
+internal/sync 
+internal/synctest 
+sync 
+io 
+iter 
+unicode 
+unicode/utf8 
+bytes 
+cmp 
+math 
+strconv 
+reflect 
+slices 
+internal/fmtsort 
+internal/oserror 
+path 
+syscall 
+time 
+io/fs 
+internal/filepathlite 
+internal/syscall/unix 
+internal/poll 
+internal/syscall/execenv 
+internal/testlog 
+os 
+fmt 
+sort 
+golang.org/x/text/internal/tag golang.org/x/text v0.0.0-20170915032832-14c0d48ead0c main=false
+strings 
+golang.org/x/text/language golang.org/x/text v0.0.0-20170915032832-14c0d48ead0c main=false
+rsc.io/sampler rsc.io/sampler v1.3.0 main=false
+rsc.io/quote rsc.io/quote v1.5.2 main=false
+# --- same template, original project with a local replace and a version replace (exit 0):
+internal/goarch 
+unsafe 
+internal/abi 
+internal/unsafeheader 
+internal/cpu 
+internal/bytealg 
+internal/byteorder 
+internal/chacha8rand 
+internal/coverage/rtcov 
+internal/godebugs 
+internal/goexperiment 
+internal/goos 
+internal/profilerecord 
+internal/runtime/atomic 
+internal/runtime/exithook 
+internal/runtime/gc 
+internal/runtime/sys 
+internal/runtime/gc/scan 
+internal/asan 
+internal/msan 
+internal/race 
+internal/runtime/math 
+math/bits 
+internal/runtime/maps 
+internal/runtime/pprof/label 
+internal/strconv 
+internal/stringslite 
+internal/trace/tracev2 
+runtime 
+internal/reflectlite 
+errors 
+sync/atomic 
+internal/sync 
+internal/synctest 
+sync 
+io 
+iter 
+unicode 
+unicode/utf8 
+bytes 
+cmp 
+math 
+strconv 
+reflect 
+slices 
+internal/fmtsort 
+internal/oserror 
+path 
+syscall 
+time 
+io/fs 
+internal/filepathlite 
+internal/syscall/unix 
+internal/poll 
+internal/syscall/execenv 
+internal/testlog 
+os 
+fmt 
+sort 
+golang.org/x/text/internal/tag golang.org/x/text v0.0.0-20170915032832-14c0d48ead0c main=false
+strings 
+golang.org/x/text/language golang.org/x/text v0.0.0-20170915032832-14c0d48ead0c main=false
+rsc.io/sampler rsc.io/sampler v1.3.0 main=false replace=rsc.io/sampler v1.3.1
+rsc.io/quote rsc.io/quote v1.5.2 main=false
+example.invalid/localdep example.invalid/localdep v0.0.0 main=false replace=../localdep 

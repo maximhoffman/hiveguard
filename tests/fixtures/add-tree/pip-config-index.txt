@@ -1,0 +1,3 @@
+global.index-url='https://host.example/simple'
+global.only-binary=':all:'
+:env:.config-file='/x/pip.conf'

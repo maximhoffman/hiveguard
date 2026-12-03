@@ -1,0 +1,39 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "fixture-root",
+      "dependencies": {
+        "left-pad": "^1.3.0",
+        "ms": "2.0.0",
+        "scriptdep": "file:./scriptdep",
+      },
+    },
+    "packages/a": {
+      "name": "member-a",
+      "version": "1.0.0",
+      "dependencies": {
+        "ms": "2.0.0",
+      },
+    },
+    "packages/b": {
+      "name": "member-b",
+      "version": "1.0.0",
+      "dependencies": {
+        "ms": "2.0.0",
+      },
+    },
+  },
+  "packages": {
+    "left-pad": ["left-pad@1.3.0", "", {}, "sha512-XI5MPzVNApjAyhQzphX8BkmKsKUxD4LdyK24iZeQGinBN9yTQT3bFlCBy/aVx2HrNcqQGsdot8ghrjyrvMCoEA=="],
+
+    "member-a": ["member-a@workspace:packages/a"],
+
+    "member-b": ["member-b@workspace:packages/b"],
+
+    "ms": ["ms@2.0.0", "", {}, "sha512-Tpp60P6IUJDTuOq/5Z8cdskzJujfwqfOTkrwIwj7IRISpnkJnT6SyJ4PCPnGMoFjC9ddhal5KVIYtAt97ix05A=="],
+
+    "scriptdep": ["scriptdep@file:scriptdep", { "hasInstallScript": true }],
+  }
+}
