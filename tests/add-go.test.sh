@@ -515,6 +515,16 @@ check "target not listed: reason" 'has "✖ NOT CHECKED — internal: go list di
 mk_go; osv_keep 0 "$SPEC_A3"; rm -f "$STUBS/go.getmod"; : > "$STUBS/go.getmod"
 run_add go rsc.io/quote@v1.5.2
 check "empty go.mod after get: exit 3" 3 "$ADD_RC"
+mk_go; osv_keep 0 "$SPEC_A3"
+awk '/^go / { print $0 " // => default GODEBUG has gotypesalias=0"; print "toolchain go1.27.3 // pinned"; next } { print }' \
+  "$HG_FIX/go-quote.mod.txt" > "$STUBS/go.getmod"
+run_add go rsc.io/quote@v1.5.2
+check "go.mod after get, go and toolchain lines with comments: exit 0" 0 "$ADD_RC"
+mk_go; osv_keep 0 "$SPEC_A3"
+sed 's|^go \(.*\)$|go \1 extra // c|' "$HG_FIX/go-quote.mod.txt" > "$STUBS/go.getmod"
+run_add go rsc.io/quote@v1.5.2
+check "go.mod after get, go line with two values: exit 3" 3 "$ADD_RC"
+check "go.mod after get, go line with two values: reason" 'has "✖ NOT CHECKED — the go.mod written by go get could not be read"'
 
 echo "--- 14. mode B transfer"
 mk_go; printf '%s\n' "$WORK/proj/go.mod" > "$STUBS/go.gomod"; cp "$SB/list-replace.txt" "$STUBS/go.list.out"
@@ -804,6 +814,22 @@ tc_a "A target two go lines" 'module rsc.io/quote\n\ngo 1.21\ngo 1.22\n' \
   "the Go version rsc.io/quote@v1.5.2 asks for (go line: ?) could not be compared with the local Go (1.27.3)"
 tc_a "A target go line not comparable" 'module rsc.io/quote\n\ngo 1.21 extra\n' \
   "the Go version rsc.io/quote@v1.5.2 asks for (go line: ?) could not be compared with the local Go (1.27.3)"
+# A trailing // comment is not part of the value (golang.org/x/tools writes
+# "go 1.22.0 // => default GODEBUG has gotypesalias=0").
+tc_a "A target go line with a comment, older" 'module rsc.io/quote\n\ngo 1.22.0 // => default GODEBUG has gotypesalias=0\n' ""
+tc_a "A target go line with a comment, newer" 'module rsc.io/quote\n\ngo 1.30 // => default GODEBUG has gotypesalias=0\n' \
+  "rsc.io/quote@v1.5.2 asks for Go 1.30 (go line); the local Go is 1.27.3; the install would switch toolchains, which the check does not cover" "$HINT_T"
+tc_a "A target go line, comment without a blank" 'module rsc.io/quote\n\ngo 1.30// note \t\n' \
+  "rsc.io/quote@v1.5.2 asks for Go 1.30 (go line); the local Go is 1.27.3; the install would switch toolchains, which the check does not cover" "$HINT_T"
+tc_a "A target toolchain line with a comment" 'module rsc.io/quote\n\ngo 1.21\n\ntoolchain go1.29.1 // pinned\n' \
+  "rsc.io/quote@v1.5.2 asks for Go 1.29.1 (toolchain line); the local Go is 1.27.3; the install would switch toolchains, which the check does not cover" "$HINT_T"
+tc_a "A target toolchain older with a comment" 'module rsc.io/quote\n\ngo 1.21\ntoolchain go1.22.0 // pinned\n' ""
+tc_a "A target go line holding only a comment" 'module rsc.io/quote\n\ngo // 1.22\n' \
+  "the Go version rsc.io/quote@v1.5.2 asks for (go line: ?) could not be compared with the local Go (1.27.3)"
+tc_a "A target go line, two values and a comment" 'module rsc.io/quote\n\ngo 1.21 extra // c\n' \
+  "the Go version rsc.io/quote@v1.5.2 asks for (go line: ?) could not be compared with the local Go (1.27.3)"
+tc_a "A target toolchain line holding only a comment" 'module rsc.io/quote\n\ngo 1.21\ntoolchain // go1.22.0\n' \
+  "the Go version rsc.io/quote@v1.5.2 asks for (toolchain line: ?) could not be compared with the local Go (1.27.3)"
 tc_a "A target go.mod not downloaded" NODL \
   "the go.mod of rsc.io/quote@v1.5.2 could not be read from the check's download"
 tc_a "C target go 1.30" 'module rsc.io/quote\n\ngo 1.30\n' \

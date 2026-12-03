@@ -41,6 +41,11 @@ _HGR_PIP_CRED_RE='([A-Za-z][A-Za-z0-9+.-]*://)[^/?#[:space:]]*@'
 _HGR_PIP_SHOWMAX=120
 _HGR_PIP_EMPTY_NOTE="note: pip runs from an empty folder, so no file in this folder can load in place of pip's own code; relative paths in the command were made absolute"
 _HGR_PIP_RELTAIL="pip runs from an empty folder, where a relative path would name another place; not covered"
+# `pip --version`: "pip <major>.<minor>[.<patch>…] from …". The check needs
+# 22.2 (--dry-run, --report); it never upgrades pip itself.
+_HGR_PIP_PIPVER_RE='^pip (([0-9]+)\.([0-9]+)[0-9A-Za-z.+-]*) '
+_HGR_PIP_OLD_HINT="upgrade pip in that environment, then repeat: "
+_HGR_PIP_PIPVER=""
 
 # _hgr_pip_show <text> — the text a reason may echo (N4): every
 # `scheme://user[:pass]@` becomes `scheme://***@` (up to the last @ before
@@ -782,6 +787,18 @@ hg_resolve_pip() {
     fi
     return 1
   fi
+  # --dry-run and --report came with pip 22.2 (macOS system Python 3.9 venvs
+  # bundle 21.2.4). An unreadable version line is left to the dry run's error.
+  _HGR_PIP_PIPVER=""
+  IFS= read -r line < "$d/version.out" || :
+  if [[ "$line" =~ $_HGR_PIP_PIPVER_RE ]]; then
+    _HGR_PIP_PIPVER="${BASH_REMATCH[1]}"
+    if [ "${BASH_REMATCH[2]}" -lt 22 ] || { [ "${BASH_REMATCH[2]}" -eq 22 ] && [ "${BASH_REMATCH[3]}" -lt 2 ]; }; then
+      UNCHECKED_REASON="the check needs pip 22.2 or newer; $py has pip $_HGR_PIP_PIPVER"
+      UNCHECKED_HINT="$_HGR_PIP_OLD_HINT$py -m pip install --upgrade pip"
+      return 1
+    fi
+  fi
 
   # 2. Where the install goes.
   run_bounded "$HG_TIMEOUT" "$d/prefix.out" "$d/prefix.err" \
@@ -819,6 +836,14 @@ hg_resolve_pip() {
       UNCHECKED_REASON="pip could not resolve the tree from prebuilt packages only (exit 1): $msg"
       UNCHECKED_HINT="a package that exists only as source cannot be checked without running its build code — or the name is misspelt"
       return 1
+    fi
+    if [ -z "$_HGR_PIP_PIPVER" ]; then
+      line="$(grep -o -E 'no such option: --(dry-run|report)' "$d/dry.all" 2>/dev/null | head -n 1)" || line=""
+      if [ -n "$line" ]; then
+        UNCHECKED_REASON="the check needs pip 22.2 or newer; the pip of $py has no ${line#no such option: } (exit $rc)"
+        UNCHECKED_HINT="$_HGR_PIP_OLD_HINT$py -m pip install --upgrade pip"
+        return 1
+      fi
     fi
     hg_resolve_failed pip "$rc" "$msg"
     return 1

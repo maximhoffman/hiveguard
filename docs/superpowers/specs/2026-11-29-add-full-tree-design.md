@@ -2450,7 +2450,8 @@ question 9.
   (amended 2026-12-03, see 15.4 N5 and 15.5 YB1) As shipped the pnpm workspace path
   is "could not be checked" on every system, on the pnpm versions that install there
   (9 and 10 in the live run); the macOS listing was not run (16.12). Yarn 5 and later
-  are not covered either.
+  are not covered either. (amended 2026-12-03, see 16.12) The macOS listing was run
+  and came back empty; the pnpm workspace path is open, with its note line.
 - (added 2026-12-03, see 15.4 N7–N9) A node project that depends on a package fetched
   from git, from a URL or from a local file — directly, through an override, a
   resolution or a catalog, or through a registry package that depends on one — is
@@ -2664,7 +2665,8 @@ say if you disagree:
   Subversion repositories is "could not be checked" with a hint.
 - **pnpm on a Mac inside a workspace** stays "could not be checked" until the listing
   of T3 shows nothing is written outside the temp folder (D9's own condition; N6
-  measured Linux).
+  measured Linux). (amended 2026-12-03, see 16.12) The macOS listing came back empty;
+  the workspace path is open on every system.
 - **A global Composer setting** outside a short harmless list stops the run, not only
   `repositories`.
 
@@ -4301,6 +4303,13 @@ need a yes or no rather than a discussion:
   nothing left outside the run's folder.** Condition D9 stands unchanged; a
   non-empty listing goes back to the owner with the paths. Until the run, the
   switch stays off.
+- **Opened 2026-12-03, after the macOS listing.** On macOS 15.6.1 with pnpm 11.23.0
+  (which installs into the copy) the listing of every file newer than a marker under
+  `/Users`, `/private`, `/tmp`, `/Library`, `/opt`, `/usr/local`, `/Applications` and
+  `/var` came back empty apart from directory timestamps of the temp folders; nothing
+  in `~/Library/pnpm` or `~/Library/Caches/pnpm`. The switch now ships on: a pnpm
+  workspace is checked, with the note line. pnpm 12.25.1 only writes the lockfile and
+  never reaches that path. Every other manager that installs into the copy still stops.
 
 ### 16.13 All live evidence is Linux arm64
 

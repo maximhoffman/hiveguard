@@ -13,10 +13,13 @@
 # Every shared helper below takes the manager as its first argument and holds
 # no npm- or pnpm-only assumption: T12 calls them for yarn and bun.
 
-# pnpm in a workspace installs into the copy (D9, probe N6). Until the macOS
-# listing of D§5.1 is recorded empty, that stays "could not be checked";
-# 1 = it becomes the note line.
-_HGR_NODE_PNPM_WS_OPEN=0
+# pnpm in a workspace installs into the copy (D9, probe N6). The macOS
+# listing of D§5.1 was recorded empty on 2026-12-03 (macOS 15.6.1, pnpm
+# 11.23.0: nothing left outside the run folder), so that install is allowed
+# and shown as the note line; 0 = it stays "could not be checked". pnpm 12
+# only writes the lockfile and never reaches this path. Every other manager
+# that installs into the copy still stops.
+_HGR_NODE_PNPM_WS_OPEN=1
 
 _HGR_NODE_NAME_RE='^[A-Za-z0-9][A-Za-z0-9._~-]*$'
 _HGR_NODE_RANGE_RE='^[A-Za-z0-9 .*^~<>=|_+-]+$'

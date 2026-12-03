@@ -351,7 +351,12 @@ _hgr_go_reqs() {
       if (line == "") next
       k = split(line, a, /[ \t]+/)
       if (a[1] == "module") { if (k != 2 || a[2] != mod) bad = 1; sawmod = 1; next }
-      if (a[1] == "go" || a[1] == "toolchain") { if (k != 2) bad = 1; next }
+      if (a[1] == "go" || a[1] == "toolchain") {
+        # A trailing // comment is not part of the value.
+        sub(/[ \t]*\/\/.*$/, "", line)
+        if (split(line, a, /[ \t]+/) != 2) bad = 1
+        next
+      }
       if (a[1] == "require") {
         if (k == 2 && a[2] == "(") { inb = 1; next }
         if (k != 3 || a[2] !~ rp || a[3] !~ rv) { bad = 1; next }
@@ -601,8 +606,9 @@ _hgr_go_modea() {
     f="$base/modcache/cache/download/$(_hgr_go_esc "$nm")/@v/$(_hgr_go_esc "$rv").mod"
     [ -f "$f" ] && [ ! -L "$f" ] || {
       UNCHECKED_REASON="the go.mod of $nm@$rv could not be read from the check's download"; return 1; }
+    # A trailing // comment is not part of the value ("go 1.22.0 // => ...").
     g="$(awk '
-      { sub(/\r$/, "") }
+      { sub(/\r$/, ""); sub(/\/\/.*$/, ""); $0 = $0 }
       $1 == "go" { ng++; if (NF == 2) gv = $2; else gv = "?" }
       $1 == "toolchain" { nt++; if (NF == 2) tv = $2; else tv = "?" }
       END { if (ng > 1) gv = "?"; if (nt > 1) tv = "?"; print gv "|" tv }

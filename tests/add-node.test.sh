@@ -490,16 +490,18 @@ run_add npm left-pad
 t "tripwire before the settle (no lockfile written either)" why "internal: npm installed packages into the copy instead of only resolving"
 clr; nstub pnpm 0 "$(cpto "$PNPL" pnpm-lock.yaml); mkdir -p node_modules/.pnpm"; osv "$SP_LP"
 run_add pnpm left-pad
-check "tripwire pnpm, switch closed: exit 3" 3 "$ADD_RC"
-t "tripwire pnpm, switch closed: reason" why "internal: pnpm installed packages into the copy instead of only resolving"
-cp "$R" "$SB/node.keep"
-sed 's/^_HGR_NODE_PNPM_WS_OPEN=0$/_HGR_NODE_PNPM_WS_OPEN=1/' "$SB/node.keep" > "$R"
-t "the switch constant exists and ships closed" eval '! cmp -s "$R" "$SB/node.keep"'
-clr; run_add pnpm left-pad
-check "tripwire pnpm, switch open: exit 0" 0 "$ADD_RC"
-t "tripwire pnpm, switch open: the note" outl "note: pnpm resolves a workspace only by installing it — the packages were downloaded into a temporary folder and deleted; no script was run"
+check "tripwire pnpm, switch open (shipped): exit 0" 0 "$ADD_RC"
+t "tripwire pnpm, switch open (shipped): the note" outl "note: pnpm resolves a workspace only by installing it — the packages were downloaded into a temporary folder and deleted; no script was run"
+t "tripwire pnpm, switch open (shipped): scanner run" eval '[ -e "$STUBS/L.1" ]'
 clr; run_add npm left-pad
 t "switch open: npm still stops" why "internal: npm installed packages into the copy instead of only resolving"
+cp "$R" "$SB/node.keep"
+sed 's/^_HGR_NODE_PNPM_WS_OPEN=1$/_HGR_NODE_PNPM_WS_OPEN=0/' "$SB/node.keep" > "$R"
+t "the switch constant exists and ships open" eval '! cmp -s "$R" "$SB/node.keep"'
+clr; run_add pnpm left-pad
+check "tripwire pnpm, switch closed: exit 3" 3 "$ADD_RC"
+t "tripwire pnpm, switch closed: reason" why "internal: pnpm installed packages into the copy instead of only resolving"
+t "tripwire pnpm, switch closed: no note" nouth "note: pnpm resolves a workspace"
 cp "$SB/node.keep" "$R"
 clr; nstub pnpm 0 "$(cpto "$PNPL" pnpm-lock.yaml)"; run_add pnpm left-pad
 t "no node_modules: no note" nouth "note: pnpm resolves a workspace"
@@ -632,15 +634,16 @@ clr; run_add pnpm left-pad; dirstop "config.yaml modulesDir" "~/Library/Preferen
 rm -f "$HOME/Library/Preferences/pnpm/config.yaml"
 clr; PNPM_CONFIG_MODULES_DIR=/m run_add pnpm left-pad; dirstop "env PNPM_CONFIG_MODULES_DIR" "PNPM_CONFIG_MODULES_DIR" "PNPM_CONFIG_MODULES_DIR"
 clr; npm_config_virtual_store_dir=/v run_add pnpm left-pad; dirstop "env npm_config_virtual_store_dir" "npm_config_virtual_store_dir" "npm_config_virtual_store_dir"
-# (7) -g with the hook stop; the environment cannot open the workspace switch
+# (7) -g with the hook stop; the environment cannot move the workspace switch
 cd "$G" || exit 1
 clr; nstub pnpm 0 "$(cpto "$PNPL" pnpm-lock.yaml)"; osv "$SP_LP"
 pnpm_config_pnpmfile=/x.cjs run_add pnpm -g left-pad; hook_stop "-g, env pnpm_config_pnpmfile" "pnpm_config_pnpmfile"
 cd "$P" || exit 1
 clr; nstub pnpm 0 "$(cpto "$PNPL" pnpm-lock.yaml); mkdir -p node_modules/.pnpm"
-_HGR_NODE_PNPM_WS_OPEN=1 run_add pnpm left-pad
-check "the switch from the environment: exit 3" 3 "$ADD_RC"
-t "the switch from the environment: still the tripwire" why "internal: pnpm installed packages into the copy instead of only resolving"
+osv "$SP_LP"
+_HGR_NODE_PNPM_WS_OPEN=0 run_add pnpm left-pad
+check "the switch from the environment: exit 0" 0 "$ADD_RC"
+t "the switch from the environment: still the note" outl "note: pnpm resolves a workspace only by installing it — the packages were downloaded into a temporary folder and deleted; no script was run"
 # (6) the version pin
 clr; nstub npm 0 "$(cpto "$NPML" package-lock.json)"; osv "$SP_LP"
 run_add npm left-pad@next

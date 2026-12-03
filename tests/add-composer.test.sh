@@ -16,6 +16,10 @@ set -uo pipefail          # deliberately not -e: a failed check must not abort
 . "$(cd "$(dirname "$0")" && pwd)/add-helpers.sh"
 command -v jq >/dev/null || { echo "FAIL jq not installed"; exit 1; }
 add_sandbox
+# Cases remove the composer and svn stubs on purpose; a real composer, php or
+# svn of the host (Homebrew's /opt/homebrew/bin, /usr/local/bin, /usr/bin)
+# must stay out of reach: safe-add's fallback folders become $SB/sysbin.
+add_seal_fallback paste
 mkdir -p "$SB/tmp" "$SB/fx"
 export TMPDIR="$SB/tmp"
 unset COMPOSER COMPOSER_HOME COMPOSER_NO_SECURITY_BLOCKING XDG_CONFIG_HOME HIVEGUARD_ADD_TIMEOUT
@@ -892,6 +896,40 @@ cz "" 0
 run_add composer --allow-unchecked --frobnicate monolog/monolog
 check "10 allow-unchecked after a plan refusal: installs" 0 "$ADD_RC"
 check "10 allow-unchecked: the user's words" "$(printf 'require\n--frobnicate\nmonolog/monolog\n')" "$(cat "$STUBS/composer.argv.1")"
+
+# ============================================================================
+# 11. a "real" composer, php and svn on the host are never reached
+# ============================================================================
+# A fake host folder stands where Homebrew's /opt/homebrew/bin stands in
+# safe-add's PATH line; its composer, php and svn only leave a marker.
+FH="$SB/fakehost"; mkdir -p "$FH"
+for _t in composer php svn; do
+  printf '#!/bin/sh\necho ran >> %s\nexit 0\n' "$(_add_sq "$FH/ran.$_t")" > "$FH/$_t"; chmod 755 "$FH/$_t"
+done
+cp "$SB/bin/safe-add" "$SB/safe-add.sealed"
+sed "s|/opt/homebrew/bin:|$FH:|" "$HG_REPO/bin/safe-add" > "$SB/bin/safe-add"
+check "11 control: the unsealed copy names the fake host folder" "grep -q -F -e '$FH:/usr/local/bin' \"\$SB/bin/safe-add\""
+stub_reset composer
+run_add composer monolog/monolog
+check "11 control: unsealed, the fake host composer is reached" "[ -s \"\$FH/ran.composer\" ]"
+rm -f "$FH"/ran.*
+_ADD_FALLBACK_KEEP="$_ADD_FALLBACK"
+add_seal_fallback paste
+check "11 sealed: no_real composer php svn" "no_real composer php svn"
+check "11 sealed: the PATH line names no host folder" "! grep -q -F -e '$FH' \"\$SB/bin/safe-add\""
+run_add composer monolog/monolog
+check "11 sealed, no stub: exit 3" 3 "$ADD_RC"
+check "11 sealed, no stub: composer is not installed" "has 'NOT CHECKED — composer is not installed' \"\$ADD_OUT\""
+cz "$HG_FIX/composer-bare-monolog.lock.json" 0
+stub_reset svn
+run_add composer monolog/monolog
+check "11 sealed, stub: exit 0" 0 "$ADD_RC"
+check "11 sealed, stub: the resolution's PATH has no fake host folder" "! grep '^PATH=' \"\$STUBS/composer.env.1\" | grep -q -F -e '$FH'"
+check "11 sealed, stub: no svn was found to hide" "! grep '^PATH=' \"\$STUBS/composer.env.1\" | grep -q nosvn"
+check "11 sealed: the fake host composer, php and svn never ran" "[ ! -e \"\$FH/ran.composer\" ] && [ ! -e \"\$FH/ran.php\" ] && [ ! -e \"\$FH/ran.svn\" ]"
+cp "$SB/safe-add.sealed" "$SB/bin/safe-add"; rm -f "$SB/safe-add.sealed"
+_ADD_FALLBACK="$_ADD_FALLBACK_KEEP"
+rm -rf "$FH"
 
 assert_tree_unchanged "$SB/work" "$SB/work.before"
 check "nothing left in TMPDIR at the end" "" "$(ls "$SB/tmp")"

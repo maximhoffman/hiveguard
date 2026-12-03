@@ -29,6 +29,7 @@ PY="$STUBS/python3"
 # ctl.pyver        the answer to the version question (default "3 13")
 # ctl.pyver.rc     exit of the version question (default 0)
 # ctl.version.rc   exit of `-m pip --version` (default 0)
+# ctl.pipver       its answer (default "pip 26.2.2 from … (python 3.13)")
 # ctl.prefix       the two lines of the -c answer (default /pfx/venv, True)
 # ctl.prefix.rc    exit of the -c call (default 0)
 # ctl.config       stdout of `-m pip config list`; ctl.config.rc its exit
@@ -52,7 +53,8 @@ if [ "$1" = "-c" ]; then
 fi
 if [ "$1 $2 $3" = "-m pip --version" ]; then
   rc=$(cat "$_d/ctl.version.rc" 2>/dev/null || echo 0)
-  if [ "$rc" = 0 ]; then echo "pip 26.2.2 from /x/site-packages/pip (python 3.13)"
+  if [ "$rc" = 0 ] && [ -f "$_d/ctl.pipver" ]; then cat "$_d/ctl.pipver"
+  elif [ "$rc" = 0 ]; then echo "pip 26.2.2 from /x/site-packages/pip (python 3.13)"
   else echo "$0: No module named pip" >&2; fi
   exit "$rc"
 fi
@@ -881,6 +883,43 @@ fresh; echo 2 > "$STUBS/ctl.dry.rc"; rm -f "$STUBS/ctl.report"
 printf 'no such option: --report\n[notice] A new release of pip is available\n' > "$STUBS/ctl.dry.err"
 run_add pip requests
 t_reason "pip exits 2" "pip could not resolve the tree (exit 2): no such option: --report"
+t_no "pip exits 2, pip 26.2.2 said: no upgrade hint" "-m pip install --upgrade pip"
+# pip older than 22.2 has no --dry-run and no --report (macOS system Python
+# 3.9 venvs bundle pip 21.2.4): read from `pip --version` before anything runs.
+UPG_HINT="  upgrade pip in that environment, then repeat: $PY -m pip install --upgrade pip"
+for pv in "21.2.4:pip 21.2.4 from /Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/site-packages/pip (python 3.9)" \
+          "22.1.2:pip 22.1.2 from /x/site-packages/pip (python 3.10)" \
+          "9.0.1:pip 9.0.1 from /x/site-packages/pip (python 3.6)"; do
+  fresh; printf '%s\n' "${pv#*:}" > "$STUBS/ctl.pipver"
+  run_add pip requests
+  t_rc "old pip ${pv%%:*}" 3
+  t_reason "old pip ${pv%%:*}" "the check needs pip 22.2 or newer; $PY has pip ${pv%%:*}"
+  t_line "old pip ${pv%%:*}: upgrade hint" "$UPG_HINT"
+  check "old pip ${pv%%:*}: no dry run" no "$(dry_ran python3)"
+  check "old pip ${pv%%:*}: no install call" no "$(installed python3)"
+  check "old pip ${pv%%:*}: pip never upgraded" no "$(grep -q -e '--upgrade' "$STUBS"/python3.argv.* 2>/dev/null && echo yes || echo no)"
+done
+for pv in "pip 22.2 from /x/site-packages/pip (python 3.10)" "pip 23.0.1 from /x/site-packages/pip (python 3.11)" "pip 100.0 from /x (python 3.13)"; do
+  fresh; printf '%s\n' "$pv" > "$STUBS/ctl.pipver"
+  run_add pip requests
+  t_rc "new enough: $pv" 0
+  t_no "new enough: $pv: no upgrade hint" "upgrade pip"
+done
+# The version line unreadable: the dry run's own error decides.
+fresh; printf 'pip from somewhere\n' > "$STUBS/ctl.pipver"
+echo 2 > "$STUBS/ctl.dry.rc"; rm -f "$STUBS/ctl.report"
+printf '\nUsage:   \n  python -m pip install [options] <requirement specifier> ...\n\nno such option: --dry-run\n' > "$STUBS/ctl.dry.err"
+run_add pip requests
+t_rc "unread version, no such option: --dry-run" 3
+t_reason "unread version, no such option: --dry-run" "the check needs pip 22.2 or newer; the pip of $PY has no --dry-run (exit 2)"
+t_line "unread version, no such option: --dry-run: upgrade hint" "$UPG_HINT"
+check "unread version, no such option: --dry-run: no install call" no "$(installed python3)"
+fresh; printf 'pip from somewhere\n' > "$STUBS/ctl.pipver"
+echo 2 > "$STUBS/ctl.dry.rc"; rm -f "$STUBS/ctl.report"
+printf 'no such option: --report\n' > "$STUBS/ctl.dry.err"
+run_add pip requests
+t_reason "unread version, no such option: --report" "the check needs pip 22.2 or newer; the pip of $PY has no --report (exit 2)"
+t_line "unread version, no such option: --report: upgrade hint" "$UPG_HINT"
 # Return codes: exit 3 is a failure, not "nothing to check".
 fresh; echo 3 > "$STUBS/ctl.dry.rc"; rm -f "$STUBS/ctl.report"
 run_add pip requests

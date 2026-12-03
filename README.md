@@ -405,8 +405,8 @@ The flags each manager's check understands are listed in
 Homebrew install), the manager you are adding with, and `shasum` (part of macOS). Some
 managers need a little more: `cargo` also needs `curl` and `tar` (to read the lockfile a
 crate was published with), `pip` needs a Python 3.7 or newer (the one that will install;
-`VIRTUAL_ENV` is honoured), and Composer needs `jq`. A missing tool is a "could not be
-checked" with the reason `<tool> is not installed`.
+`VIRTUAL_ENV` is honoured) with pip 22.2 or newer in it, and Composer needs `jq`. A
+missing tool is a "could not be checked" with the reason `<tool> is not installed`.
 
 ### `hiveguard scan` — scan on demand
 
@@ -994,10 +994,14 @@ manager to open it.
   line if you want the range back.
 - **Flags the check understands.** `-D --save-dev -P --save-prod -O --save-optional
   --save-peer -E --save-exact -w --workspace-root`, `-g` / `--global`.
-- **Usual reasons for "could not be checked".** A `pnpmfile` or hook file; **a pnpm
-  workspace** — pnpm resolves a workspace only by installing it, so the run
-  stops rather than guess; `modulesDir` or `virtualStoreDir` settings; git, URL or file
-  specs, also in catalogs and `pnpm-workspace.yaml`; `npm:` alias keys in the lock.
+- **Workspaces.** A pnpm workspace is checked. Some pnpm versions (9, 10, 11.23) resolve
+  a workspace only by installing it: they download the packages into the check's temp
+  copy, with scripts off, and the run says so in a note line; the copy is deleted
+  afterwards and nothing is left outside the run's folder (listed on Linux and on
+  macOS). pnpm 12 only writes the lockfile.
+- **Usual reasons for "could not be checked".** A `pnpmfile` or hook file;
+  `modulesDir` or `virtualStoreDir` settings; git, URL or file specs, also in catalogs
+  and `pnpm-workspace.yaml`; `npm:` alias keys in the lock.
 - **What a clean answer leaves open.** As npm. Corepack may download the project's
   pinned pnpm release during the check without saying so.
 
@@ -1066,7 +1070,10 @@ manager to open it.
   `--extra-index-url`, `--trusted-host`, `--only-binary :all:`, `-t` / `--target`,
   `--prefix`, `--upgrade-strategy`.
 - **Usual reasons for "could not be checked".** A source-only package; a local path,
-  archive, URL, `-e` or `@` reference; Python older than 3.7; a relative path in pip's
+  archive, URL, `-e` or `@` reference; Python older than 3.7; pip older than 22.2 (it
+  has no `--dry-run`; a virtual environment made by macOS's own Python 3.9 starts with
+  pip 21.2.4 — the run names the command that upgrades it, and never upgrades pip
+  itself); a relative path in pip's
   configuration or in `PYTHONPATH`, `PYTHONHOME`, `PYTHONUSERBASE` or
   `PYTHONPYCACHEPREFIX` (it would name another place from the empty folder; give it as an
   absolute path); a uv-managed environment; a named package missing from pip's own

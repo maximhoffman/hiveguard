@@ -42,6 +42,10 @@ OK_COUNT=0
 _ADD_REAL_PATH="$PATH"
 _ADD_JQ="$(type -P jq 2>/dev/null || true)"
 _ADD_TOOLS="jq shasum cat sleep rm mkdir mktemp sed grep head tail tr cut basename dirname awk wc sort uniq env pkill pgrep ps chmod cp mv ln ls find touch date readlink od cmp diff sh bash"
+# The folders safe-add appends to PATH after the caller's (bin/safe-add, the
+# `export PATH=` line); no_real looks there. add_seal_fallback replaces them in
+# the sandbox copy and here.
+_ADD_FALLBACK="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 check() {  # label expected actual  |  label 'condition'
   local label="$1"
@@ -126,6 +130,35 @@ stub_calls() {
   if [ -f "$STUBS/$1.calls" ]; then wc -l < "$STUBS/$1.calls" | tr -d ' '; else echo 0; fi
 }
 
+# add_seal_fallback [tool…] — for a suite that removes a manager's stub on
+# purpose (the manager "is not installed"): the sandbox copy of safe-add gets
+# $SB/sysbin in place of whatever folders its PATH line appends after the
+# caller's PATH, so a real manager in /opt/homebrew/bin, /usr/local/bin,
+# /usr/bin or any other folder is out of reach of every run. The named extra
+# tools are linked into $SB/sysbin from the host (never a manager). Exits the
+# suite when the copy cannot be sealed.
+_ADD_PATH_LINE_HEAD='export PATH="${HIVEGUARD_TOOL_PATH:+$HIVEGUARD_TOOL_PATH:}${_HG_ABS_USER_PATH:+$_HG_ABS_USER_PATH:}'
+add_seal_fallback() {
+  local f="$SB/bin/safe-add" t p rc=0
+  awk -v head="$_ADD_PATH_LINE_HEAD" -v new="$SB/sysbin" '
+    index($0, head) == 1 && substr($0, length($0)) == "\"" { print head new "\""; n++; next }
+    index($0, "export PATH=\"${HIVEGUARD_TOOL_PATH") > 0 { bad = 1 }
+    { print }
+    END { if (n != 1 || bad) exit 3 }
+  ' "$f" > "$f.sealed" || rc=$?
+  if [ "$rc" != 0 ] || ! chmod 755 "$f.sealed" || ! mv "$f.sealed" "$f"; then
+    echo "FAIL add_seal_fallback: the PATH line of the sandbox safe-add could not be sealed"; exit 1
+  fi
+  if ! grep -q -x -F -e "$_ADD_PATH_LINE_HEAD$SB/sysbin\"" "$f"; then
+    echo "FAIL add_seal_fallback: the sandbox safe-add still reaches folders outside the sandbox"; exit 1
+  fi
+  for t in "$@"; do
+    p="$(PATH="$_ADD_REAL_PATH" type -P "$t" 2>/dev/null)" || continue
+    [ -n "$p" ] && [ ! -e "$SB/sysbin/$t" ] && ln -s "$p" "$SB/sysbin/$t"
+  done
+  _ADD_FALLBACK="$SB/sysbin"
+}
+
 # no_real [-p PATH] tool… — guard before a run: fails the case loudly (FAIL
 # line, FAILED=1, return 1) when a named tool would resolve OUTSIDE the
 # sandbox on the PATH safe-add will use: HIVEGUARD_TOOL_PATH, then the absolute
@@ -139,7 +172,7 @@ no_real() {
   local -a parts=()
   IFS=: read -r -a parts <<<"$p" || :
   for e in ${parts[@]+"${parts[@]}"}; do case "$e" in /*) use="$use${use:+:}$e" ;; esac; done
-  use="${HIVEGUARD_TOOL_PATH:+$HIVEGUARD_TOOL_PATH:}${use:+$use:}/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  use="${HIVEGUARD_TOOL_PATH:+$HIVEGUARD_TOOL_PATH:}${use:+$use:}$_ADD_FALLBACK"
   for t in "$@"; do
     r="$(PATH="$use" command -v "$t" 2>/dev/null)" || r=""
     case "$r" in

@@ -263,3 +263,53 @@ on a globally installed plugin; pnpm's line names the exact version it saves.
 9. **macOS live run:** not done yet. tart was stopped at the owner's word; the
    owner's Parallels macOS machine has no disk files on this Mac (missing since
    2026-03-13) and is being copied over from the old Mac.
+
+## macOS live run of 2026-12-03 (Parallels, fresh macOS 15.6.1 arm64)
+
+Item 9 above is closed. The run used a fresh macOS in the owner's Parallels (the
+old machine was not copied), system Python 3.9.6 and Ruby 2.6.10, everything
+else from Homebrew; every manager call and install ran inside the machine.
+
+What held: all ten managers check and install; no hiveguard folder was left in
+the temp folders after any run (only the managers' own caches); the critical
+stop and one "could not be checked" case per manager; pip from a folder with
+`json.py`, `ssl.py`, `sitecustomize.py` and `pip.py` ran none of them; Yarn
+4.19.0 through Corepack. For npm, pnpm, Yarn 1 and bun (65 packages) and
+Composer (10) the installed versions equal an independent fresh resolve; for
+cargo the 33 crates downloaded for the build equal the published lockfile.
+
+Fixed after the run:
+
+1. **go: a `go` or `toolchain` line with a trailing comment** was read as
+   unreadable, so `golang.org/x/tools@v0.25.0` and `@v0.30.0` ended "could not
+   be checked". The comment is now dropped before the value is read.
+2. **pnpm workspaces are open** (16.12): the listing after a workspace check
+   with pnpm 11.23.0 was empty outside the run folder. pnpm 12 only writes the
+   lockfile and never installs into the copy.
+3. **pip older than 22.2** (the pip a macOS system Python 3.9 venv bundles is
+   21.2.4) has no `--dry-run`: the run now names the version and the upgrade
+   command instead of pip's raw error. hiveguard never upgrades pip.
+4. **The Composer suite reached a real `composer` and `php`** on a machine that
+   has them: `safe-add` appends the system folders to `PATH`, and cases that
+   remove the stub fell through to the real binary. The suite now seals that
+   tail in its sandbox copy; the tool is unchanged.
+
+Open after the run:
+
+1. **uv: the constraints of `uv add` often do not apply.** A project that
+   allows a wide Python range gets two versions of one package in `uv.lock`
+   (one per Python range; seen with `requests` and `urllib3`), and the run then
+   says the install is not held to the checked versions. Constraints with
+   Python-version markers would close it; the owner decides.
+2. **gem on the system Ruby:** `gem install` fails with a permission error
+   (exit 4) unless the user types `--user-install`; the tool passes the command
+   as typed and gives no hint.
+3. **cargo: the count of the published tree** includes dev-dependencies and
+   crates for other platforms that cargo does not build here (68 counted, 33
+   built for hexyl 0.17.0). The check is wider than the install.
+4. **The comparison of installed and checked versions** was made against a
+   second fresh resolve, because the check's own tree is removed with its temp
+   folder; the comparison after the install (16.11 b) is what closes this.
+5. **Not run live on macOS:** `uv add` with constraints compared per
+   dependency; gem and go per dependency; case-variant file names.
+6. **Suite summary line:** `failed=1` is a flag, not a count of failed checks.

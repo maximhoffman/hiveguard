@@ -76,6 +76,19 @@ adhere to [Semantic Versioning](https://semver.org/).
 - **cargo:** cargo config files (cargo home and `.cargo/` upward) that set another default
   registry or replace crates.io now stop the check. The "where" line says whether the
   install uses `--locked`.
+- **pnpm workspaces are checked.** pnpm versions that resolve a workspace only by
+  installing it (9, 10, 11.23) download the packages into the check's temp copy, with
+  scripts off, and the run says so in a note line; before, such a run ended "could not be
+  checked". Opened after a listing on macOS 15.6.1 showed nothing left outside the run's
+  folder, as on Linux.
+- **go:** a `go` or `toolchain` line with a trailing `//` comment in a module's
+  `go.mod` (golang.org/x/tools writes one) is read correctly; before, such modules ended
+  "could not be checked".
+- **pip:** a pip older than 22.2 (no `--dry-run`; macOS's own Python 3.9 makes virtual
+  environments with pip 21.2.4) ends "could not be checked" with a reason that names the
+  pip version and a hint with the command that upgrades pip in that environment; before,
+  the run showed only pip's own "no such option" error. pip is never upgraded by the
+  check.
 
 ### Known limits
 - A clean answer does not cover everything an install does. Some managers resolve the
