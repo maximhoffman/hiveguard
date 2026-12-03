@@ -727,14 +727,46 @@ unset COMPOSER_HOME
 rm -rf "$HOME/.composer" "$HOME/.config" "$SB/ch" "$SB/xdg"
 
 # global packages and plugins in the Composer home (the check runs without plugins)
-GPLUG="may install global Composer plugins, which the check runs without; not covered"
+GNOLIST="requires global packages, but the list of installed ones (vendor/composer/installed.json) is missing; the check cannot tell whether one is a Composer plugin, which the check runs without; not covered"
+gcase2() {  # label home composer.json installed.json expect(stop|run) [needle]
+  rm -rf "$HOME/.composer" "$HOME/.config" "$SB/ch" "$SB/xdg"
+  mkdir -p "$2/vendor/composer"
+  printf '%s\n' "$3" > "$2/composer.json"
+  printf '%s\n' "$4" > "$2/vendor/composer/installed.json"
+  cz "$HG_FIX/composer-bare-monolog.lock.json" 0
+  stub_osv 0 "$SB/spec-monolog"
+  run_add composer monolog/monolog
+  if [ "$5" = stop ]; then
+    check "8 $1: exit 3" 3 "$ADD_RC"
+    _gn="$6"
+    check "8 $1: reason" "has \"\$_gn\" \"\$ADD_OUT\""
+    check "8 $1: stub not run" 0 "$(stub_calls composer)"
+  else
+    check "8 $1: the check runs" "[ \"\$ADD_RC\" = 0 ] && has 'checked and clean' \"\$ADD_OUT\""
+  fi
+}
 GREQ='{"require":{"acme/tool":"^1.0"}}'
 IPLUG='{"packages":[{"name":"acme/lib","type":"library"},{"name":"acme/plug","type":"composer-plugin"}],"dev":true,"dev-package-names":[]}'
 ILIB='{"packages":[{"name":"acme/lib","type":"library"},{"name":"acme/meta","type":"metapackage"}],"dev":true}'
-gcase "~/.composer composer.json require" "$HOME/.composer/composer.json" "$GREQ" stop "~/.composer/composer.json $GPLUG"
-gcase "~/.config/composer composer.json allow-plugins" "$HOME/.config/composer/composer.json" '{"require":{},"config":{"allow-plugins":{"acme/plug":true}}}' stop "~/.config/composer/composer.json $GPLUG"
-gcase "~/.composer composer.json allow-plugins false" "$HOME/.composer/composer.json" '{"config":{"allow-plugins":false}}' stop "~/.composer/composer.json $GPLUG"
-gcase "~/.composer composer.json require-dev" "$HOME/.composer/composer.json" '{"require-dev":{"acme/tool":"^1.0"}}' stop "~/.composer/composer.json $GPLUG"
+# D§16.3 (b): a required global package stops only when the list of installed
+# ones names a plugin, or when that list is missing or may lie elsewhere.
+gcase "~/.composer composer.json require, no installed list" "$HOME/.composer/composer.json" "$GREQ" stop "~/.composer/composer.json $GNOLIST"
+gcase "~/.config/composer composer.json allow-plugins, nothing required" "$HOME/.config/composer/composer.json" '{"require":{},"config":{"allow-plugins":{"acme/plug":true}}}' run
+gcase "~/.composer composer.json allow-plugins false" "$HOME/.composer/composer.json" '{"config":{"allow-plugins":false}}' run
+gcase "~/.composer composer.json require-dev, no installed list" "$HOME/.composer/composer.json" '{"require-dev":{"acme/tool":"^1.0"}}' stop "~/.composer/composer.json $GNOLIST"
+gcase "~/.composer composer.json config not an object" "$HOME/.composer/composer.json" '{"require":{"acme/tool":"^1.0"},"config":[1]}' stop "your global Composer configuration (~/.composer/composer.json) could not be read"
+gcase2 "~/.composer require + libraries installed" "$HOME/.composer" "$GREQ" "$ILIB" run
+gcase2 "~/.composer require-dev + libraries installed" "$HOME/.composer" '{"require-dev":{"acme/tool":"^1.0"}}' "$ILIB" run
+gcase2 "~/.config/composer require + allow-plugins + libraries installed" "$HOME/.config/composer" '{"require":{"acme/tool":"^1.0"},"config":{"allow-plugins":{"acme/plug":true}}}' "$ILIB" run
+gcase2 "~/.composer require + a plugin installed" "$HOME/.composer" "$GREQ" "$IPLUG" stop "~/.composer/vendor/composer/installed.json installs the global Composer plugin 'acme/plug', which the check runs without; not covered"
+gcase2 "~/.composer require + plugin type in capitals" "$HOME/.composer" "$GREQ" '{"packages":[{"name":"acme/plug","type":"Composer-Plugin"}]}' stop "installs the global Composer plugin 'acme/plug'"
+gcase2 "~/.composer require + installed list unreadable" "$HOME/.composer" "$GREQ" '{not json' stop "your global Composer configuration (~/.composer/vendor/composer/installed.json) could not be read"
+gcase2 "~/.composer require + installed entry not an object" "$HOME/.composer" "$GREQ" '{"packages":["acme/plug"]}' stop "your global Composer configuration (~/.composer/vendor/composer/installed.json) could not be read"
+gcase2 "~/.composer require + own vendor-dir" "$HOME/.composer" '{"require":{"acme/tool":"^1.0"},"config":{"vendor-dir":"lib"}}' "$ILIB" stop "~/.composer/composer.json requires global packages and sets its own vendor-dir; the check reads which of them are Composer plugins only from vendor/composer/installed.json; not covered"
+export COMPOSER_VENDOR_DIR="$SB/elsewhere"
+gcase2 "~/.composer require + COMPOSER_VENDOR_DIR" "$HOME/.composer" "$GREQ" "$ILIB" stop "~/.composer/composer.json requires global packages and COMPOSER_VENDOR_DIR is set; the check reads which of them are Composer plugins only from vendor/composer/installed.json; not covered"
+gcase "COMPOSER_VENDOR_DIR, nothing required" "$HOME/.composer/composer.json" '{"require":{}}' run
+unset COMPOSER_VENDOR_DIR
 gcase "~/.composer composer.json empty require" "$HOME/.composer/composer.json" '{"require":{},"config":{"sort-packages":true}}' run
 gcase "~/.composer composer.json empty object" "$HOME/.composer/composer.json" '{}' run
 gcase "~/.composer composer.json not JSON" "$HOME/.composer/composer.json" '{not json' stop "your global Composer configuration (~/.composer/composer.json) could not be read"
@@ -747,11 +779,14 @@ gcase "~/.composer installed empty" "$HOME/.composer/vendor/composer/installed.j
 gcase "~/.composer installed not JSON" "$HOME/.composer/vendor/composer/installed.json" '{not json' stop "your global Composer configuration (~/.composer/vendor/composer/installed.json) could not be read"
 gcase "~/.composer installed packages not a list" "$HOME/.composer/vendor/composer/installed.json" '{"packages":"x"}' stop "your global Composer configuration (~/.composer/vendor/composer/installed.json) could not be read"
 export XDG_CONFIG_HOME="$SB/xdg"
-gcase "XDG composer.json require" "$SB/xdg/composer/composer.json" "$GREQ" stop "$SB/xdg/composer/composer.json $GPLUG"
+gcase "XDG composer.json require, no installed list" "$SB/xdg/composer/composer.json" "$GREQ" stop "$SB/xdg/composer/composer.json $GNOLIST"
+gcase2 "XDG require + libraries installed" "$SB/xdg/composer" "$GREQ" "$ILIB" run
 gcase "XDG installed plugin" "$SB/xdg/composer/vendor/composer/installed.json" "$IPLUG" stop "$SB/xdg/composer/vendor/composer/installed.json installs the global Composer plugin 'acme/plug'"
 unset XDG_CONFIG_HOME
 export COMPOSER_HOME="$SB/ch"
-gcase "COMPOSER_HOME composer.json require" "$SB/ch/composer.json" "$GREQ" stop "$SB/ch/composer.json $GPLUG"
+gcase "COMPOSER_HOME composer.json require, no installed list" "$SB/ch/composer.json" "$GREQ" stop "$SB/ch/composer.json $GNOLIST"
+gcase2 "COMPOSER_HOME require + libraries installed" "$SB/ch" "$GREQ" "$ILIB" run
+gcase2 "COMPOSER_HOME require + a plugin installed" "$SB/ch" "$GREQ" "$IPLUG" stop "$SB/ch/vendor/composer/installed.json installs the global Composer plugin 'acme/plug'"
 gcase "COMPOSER_HOME installed plugin" "$SB/ch/vendor/composer/installed.json" "$IPLUG" stop "$SB/ch/vendor/composer/installed.json installs the global Composer plugin 'acme/plug'"
 gcase "COMPOSER_HOME composer.json empty require" "$SB/ch/composer.json" '{"require":{}}' run
 # a folder where the file should be: could not be read

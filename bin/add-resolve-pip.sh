@@ -39,6 +39,8 @@ _HGR_PIP_CFG_OK=" index-url extra-index-url trusted-host timeout default-timeout
 _HGR_PIP_DEFAULT_HOST="files.pythonhosted.org"
 _HGR_PIP_CRED_RE='([A-Za-z][A-Za-z0-9+.-]*://)[^/?#[:space:]]*@'
 _HGR_PIP_SHOWMAX=120
+_HGR_PIP_EMPTY_NOTE="note: pip runs from an empty folder, so no file in this folder can load in place of pip's own code; relative paths in the command were made absolute"
+_HGR_PIP_RELTAIL="pip runs from an empty folder, where a relative path would name another place; not covered"
 
 # _hgr_pip_show <text> — the text a reason may echo (N4): every
 # `scheme://user[:pass]@` becomes `scheme://***@` (up to the last @ before
@@ -69,6 +71,8 @@ _HGR_PIP_NREQ=0
 _HGR_PIP_HASHES=0      # the reader saw --hash or --require-hashes
 _HGR_PIP_PLACE=""      # --user, --target or --prefix, when one is given
 _HGR_PIP_SAFE=()       # (-P) on Python 3.11+: the current folder off sys.path
+_HGR_PIP_ARGS=()       # USER_ARGS with every relative path made absolute (reader)
+_HGR_PIP_CWD=""        # the empty folder every pip call of the check runs in
 
 # --- helpers --------------------------------------------------------------------
 
@@ -180,11 +184,16 @@ _hgr_pip_is_req() {
 
 # _hgr_pip_opt <word> <next> <has-next> <cli|file> — classifies one option.
 # Sets _HGR_PIP_KIND (ok, local, build, nu, req, con), _HGR_PIP_EAT (words
-# used: 1 or 2), _HGR_PIP_SHOW (the words as given, for a reason) and
-# _HGR_PIP_FILE (the file named by -r/-c). Pure; always returns 0.
+# used: 1 or 2), _HGR_PIP_SHOW (the words as given, for a reason),
+# _HGR_PIP_FILE (the file named by -r/-c), _HGR_PIP_VAL (the option's value,
+# from the next word, after = or after the letter) and _HGR_PIP_ISPATH (1 when
+# that value is a path pip reads against its current folder: -r, -c, -t,
+# --target, --prefix; pip expands a leading ~ for none of them). Pure;
+# always returns 0.
 _hgr_pip_opt() {
   local w="$1" nx="$2" hn="$3" ctx="$4" v="" form=""
   _HGR_PIP_KIND=nu; _HGR_PIP_EAT=1; _HGR_PIP_SHOW="$w"; _HGR_PIP_FILE=""
+  _HGR_PIP_VAL=""; _HGR_PIP_ISPATH=0
   case "$w" in
     -e|--editable)
       _HGR_PIP_KIND=local
@@ -224,9 +233,10 @@ _hgr_pip_opt() {
   case "$v" in
     ''|*[[:cntrl:]]*) _HGR_PIP_SHOW="${_HGR_PIP_SHOW//[[:cntrl:]]/?}"; return 0 ;;
   esac
+  _HGR_PIP_VAL="$v"
   case "$form" in
-    req-*) _HGR_PIP_KIND=req; _HGR_PIP_FILE="$v" ;;
-    con-*) _HGR_PIP_KIND=con; _HGR_PIP_FILE="$v" ;;
+    req-*) _HGR_PIP_KIND=req; _HGR_PIP_FILE="$v"; _HGR_PIP_ISPATH=1 ;;
+    con-*) _HGR_PIP_KIND=con; _HGR_PIP_FILE="$v"; _HGR_PIP_ISPATH=1 ;;
     *)
       # Only ':all:' keeps the "prebuilt only" rule intact.
       case "$w" in
@@ -235,8 +245,37 @@ _hgr_pip_opt() {
         -i|--index-url|--index-url=*|--extra-index-url|--extra-index-url=*)
           _hgr_pip_is_url "$v" || { _HGR_PIP_KIND=local; return 0; } ;;
       esac
+      case "$w" in
+        -t|--target|--target=*|--prefix|--prefix=*) _HGR_PIP_ISPATH=1 ;;
+      esac
       _HGR_PIP_KIND=ok ;;
   esac
+  return 0
+}
+
+# _hgr_pip_keep <word> <next> — appends to _HGR_PIP_ARGS the words of the
+# option _hgr_pip_opt has just classified: as given, or, when its value is a
+# path pip reads against its current folder and that path is relative, with
+# the path made absolute against the user's folder (pip runs from an empty
+# folder). The form is kept: `-r x`, `-rx`, `--requirement=x`. A relative
+# path is joined, not normalised: `$HG_CWD/../x` names the same file as
+# `../x` from $HG_CWD, symlinks included. A requirement or constraint file
+# named inside such a file stays as written: pip reads it against the folder
+# of the file that names it (as _hgr_pip_file does), which an absolute outer
+# path keeps.
+_hgr_pip_keep() {
+  local w="$1" nx="$2" v="$_HGR_PIP_VAL" a
+  if [ "$_HGR_PIP_ISPATH" != 1 ]; then
+    _HGR_PIP_ARGS+=("$w")
+    [ "$_HGR_PIP_EAT" = 2 ] && _HGR_PIP_ARGS+=("$nx")
+    return 0
+  fi
+  case "$v" in /*) a="$v" ;; *) a="$HG_CWD/$v" ;; esac
+  if [ "$_HGR_PIP_EAT" = 2 ]; then
+    _HGR_PIP_ARGS+=("$w" "$a")
+  else
+    _HGR_PIP_ARGS+=("${w%"$v"}$a")
+  fi
   return 0
 }
 
@@ -375,6 +414,7 @@ _hgr_pip_read_args() {
   local n i w nx hn kind eat show label="" before
   n="${#USER_ARGS[@]}"
   i=0
+  _HGR_PIP_ARGS=()
   while [ "$i" -lt "$n" ]; do
     w="${USER_ARGS[$i]}"
     if [ $((i + 1)) -lt "$n" ]; then nx="${USER_ARGS[$((i + 1))]}"; hn=1; else nx=""; hn=0; fi
@@ -385,6 +425,7 @@ _hgr_pip_read_args() {
         _hgr_pip_opt "$w" "$nx" "$hn" cli
         # Kept before a file is read: reading it classifies its own options.
         kind="$_HGR_PIP_KIND"; eat="$_HGR_PIP_EAT"; show="$_HGR_PIP_SHOW"
+        case "$kind" in ok|req|con) _hgr_pip_keep "$w" "$nx" ;; esac
         case "$kind" in
           ok)
             # Where the install goes, for the where line (L4).
@@ -417,6 +458,7 @@ _hgr_pip_read_args() {
         fi
         _HGR_PIP_NREQ=$((_HGR_PIP_NREQ + 1))
         label="$label${label:+, }$w"
+        _HGR_PIP_ARGS+=("$w")
         i=$((i + 1)) ;;
     esac
   done
@@ -428,19 +470,24 @@ _hgr_pip_read_args() {
   return 0
 }
 
-# _hgr_pip_safe <dir> — the version question and the flags for this Python in
-# _HGR_PIP_SAFE. 0; 1 with UNCHECKED_REASON when this Python or this folder is
-# not covered (then no install command at all, not even an unchecked one); 4
-# with UNCHECKED_REASON when the question itself failed or timed out.
+# _hgr_pip_safe <dir> <run-dir> — the version question and the flags for this
+# Python in _HGR_PIP_SAFE; pip will run from <run-dir>. 0; 1 with
+# UNCHECKED_REASON when this Python or, below 3.11, <run-dir> is not covered
+# (then no install command at all, not even an unchecked one); 4 with
+# UNCHECKED_REASON when the question itself failed or timed out.
+# <run-dir> is the check's empty folder (16.2 b) on every path where the
+# reader has made the paths absolute; only the unchecked install after a
+# refused argument (_hgr_pip_plan_unch) still runs from the user's folder,
+# and only there is the folder looked at.
 _hgr_pip_safe() {
-  local d="$1" py="$_HGR_PIP_PY" rc=0 line extra maj min pyv v name bad
+  local d="$1" here="$2" py="$_HGR_PIP_PY" rc=0 line extra maj min pyv v name bad
   _HGR_PIP_SAFE=()
   # Which Python (H1). `python -m pip` puts the current folder first on
   # sys.path, so a pip.py or pip/ there would run at the first pip call.
   # `-c` puts '' on sys.path too, but this code imports only sys, which is
   # built in and already loaded: nothing is read from the folder.
   run_bounded "$HG_TIMEOUT" "$d/pyver.out" "$d/pyver.err" \
-    _hgr_pip_in "$HG_CWD" "$py" -c 'import sys; print("%d %d" % sys.version_info[:2])' || rc=$?
+    _hgr_pip_in "$here" "$py" -c 'import sys; print("%d %d" % sys.version_info[:2])' || rc=$?
   if [ "$rc" = 124 ]; then hg_resolve_failed pip "$rc" ""; return 4; fi
   line=""; extra=""
   if [ "$rc" = 0 ]; then
@@ -459,8 +506,12 @@ _hgr_pip_safe() {
     return 1
   fi
   if [ "$maj" -gt 3 ] || [ "$min" -ge 11 ]; then
-    # 3.11+: -P keeps the folder off sys.path, in the check and the install.
+    # 3.11+: -P keeps the folder off sys.path, in the check and the install
+    # (kept beside the empty folder as a second protection).
     _HGR_PIP_SAFE=(-P -X utf8)
+  elif [ "$here" != "$HG_CWD" ]; then
+    # Older, from the empty folder: nothing there can be imported.
+    _HGR_PIP_SAFE=(-X utf8)
   else
     _HGR_PIP_SAFE=(-X utf8)
     # Older: no -P. Anything Python would import as pip (pip/, pip.py,
@@ -499,6 +550,10 @@ _hgr_pip_safe() {
 hg_plan_pip() {
   local py="" rc=0
   _HGR_PIP_PY=""; _HGR_PIP_NFILES=0; _HGR_PIP_NREQ=0; _HGR_PIP_HASHES=0; _HGR_PIP_PLACE=""; _HGR_PIP_SAFE=()
+  _HGR_PIP_ARGS=(); _HGR_PIP_CWD=""; INSTALL_CWD=""
+  # The Python is always an absolute path (a relative VIRTUAL_ENV or PATH
+  # entry is joined to the user's folder here), so the empty folder pip runs
+  # from does not change which Python runs.
   if [ -n "${VIRTUAL_ENV:-}" ]; then
     case "$VIRTUAL_ENV" in
       *[[:cntrl:]]*) UNCHECKED_REASON="VIRTUAL_ENV is set to a path the check cannot use"; return 1 ;;
@@ -529,7 +584,11 @@ hg_plan_pip() {
   TREE_NOTES=("$_HGR_PIP_GUARD_UNCH")
   _hgr_pip_read_args || rc=$?
   case "$rc" in
-    0) return 0 ;;
+    0) # From here on every command carries the rewritten paths.
+       INSTALL_ARGV=("$py" -m pip install "${_HGR_PIP_ARGS[@]}" --only-binary=:all:)
+       INSTALL_ARGV_UNCHECKED=("$py" -m pip install "${_HGR_PIP_ARGS[@]}")
+       TREE_NOTES=("$_HGR_PIP_EMPTY_NOTE" "$_HGR_PIP_GUARD_UNCH")
+       return 0 ;;
     2) return 2 ;;
   esac
   [ -n "$UNCHECKED_REASON" ] || UNCHECKED_REASON="internal: the pip argument reader failed"
@@ -542,12 +601,15 @@ hg_plan_pip() {
 # that the unchecked command carries the same flags (-P, -X utf8) as on every
 # other path. A Python or a folder that is not covered leaves no install
 # command; a question that fails or times out leaves the plain command. The
-# plan's own reason and hint stay.
+# plan's own reason and hint stay. The reader did not understand every
+# argument here, so it could not make their paths absolute: this install
+# runs from the user's folder with the words as typed (INSTALL_CWD stays
+# empty), and below Python 3.11 that folder is looked at as before 16.2.
 _hgr_pip_plan_unch() {
   local reason="$UNCHECKED_REASON" hint="$UNCHECKED_HINT" rc=0
   { [ "${_HG_ALLOW:-0}" = 1 ] && [ "${_HG_CHECK_ONLY:-0}" != 1 ]; } || return 0
   { [ -n "${TMP:-}" ] && mkdir "$TMP/pip-plan" 2>/dev/null; } || return 0
-  _hgr_pip_safe "$TMP/pip-plan" || rc=$?
+  _hgr_pip_safe "$TMP/pip-plan" "$HG_CWD" || rc=$?
   UNCHECKED_REASON="$reason"; UNCHECKED_HINT="$hint"
   case "$rc" in
     0) INSTALL_ARGV=("$_HGR_PIP_PY" "${_HGR_PIP_SAFE[@]}" -m pip install "${USER_ARGS[@]}" --only-binary=:all:)
@@ -563,11 +625,28 @@ _hgr_pip_plan_unch() {
 # the allowlist (M1), the index rule (M2) and the place rule (L4). <source>
 # is the text in parentheses of a reason. 0, or 1 with UNCHECKED_REASON.
 _hgr_pip_cfg_one() {
-  local k="$1" val="$2" src="$3" lv
+  local k="$1" val="$2" src="$3" lv bad
   case "$_HGR_PIP_CFG_OK" in
     *" $k "*) ;;
     *) UNCHECKED_REASON="your pip configuration sets '$k' ($src), which the check cannot follow"; return 1 ;;
   esac
+  # Paths pip reads against its current folder (16.2 b: the empty folder).
+  # cache-dir, cert and client-cert are pip "path" options: pip expands a
+  # leading ~ or ~/ itself. target, prefix and config-file are taken as
+  # written (a ~ there is a folder named ~). Anything else is refused, never
+  # rewritten: the same value reaches the install through the environment or
+  # the file it came from.
+  bad=0
+  case "$k" in
+    cache-dir|cert|client-cert) case "$val" in /*|"~"|"~/"*) ;; *) bad=1 ;; esac ;;
+    target|prefix|config-file) case "$val" in /*) ;; *) bad=1 ;; esac ;;
+  esac
+  if [ "$bad" = 1 ]; then
+    _hgr_pip_show "${val//[[:cntrl:]]/?}"
+    UNCHECKED_REASON="your pip configuration sets '$k' ($src) to '$_HGR_PIP_SHOWN', which is not an absolute path; $_HGR_PIP_RELTAIL"
+    UNCHECKED_HINT="give it as an absolute path"
+    return 1
+  fi
   case "$k" in
     only-binary)
       [ "$val" = ":all:" ] || {
@@ -597,7 +676,7 @@ _hgr_pip_config() {
     _hgr_pip_cfg_one "$k" "${!v}" "environment variable $v" || return 1
   done
   run_bounded "$HG_TIMEOUT" "$d/config.out" "$d/config.err" \
-    _hgr_pip_in "$HG_CWD" "$_HGR_PIP_PY" ${_HGR_PIP_SAFE[@]+"${_HGR_PIP_SAFE[@]}"} -m pip config list || rc=$?
+    _hgr_pip_in "$_HGR_PIP_CWD" "$_HGR_PIP_PY" ${_HGR_PIP_SAFE[@]+"${_HGR_PIP_SAFE[@]}"} -m pip config list || rc=$?
   if [ "$rc" = 124 ]; then hg_resolve_failed pip "$rc" ""; return 1; fi
   if [ "$rc" != 0 ]; then
     msg="$(hg_first_line "$d/config.err" '^ERROR:')"
@@ -629,25 +708,71 @@ _hgr_pip_config() {
   return 0
 }
 
+# _hgr_pip_pyenv — the Python variables that name folders: from the empty
+# folder a relative entry would name another place than in the user's folder
+# (and an empty PYTHONPATH entry is the current folder itself). Read by
+# Python, not by pip, so the check cannot rewrite them; such a value stops
+# the check. An empty variable is ignored by Python and passes. 0, or 1 with
+# UNCHECKED_REASON.
+_hgr_pip_pyenv() {
+  local v val e p
+  local -a parts=()
+  for v in PYTHONPATH PYTHONHOME PYTHONUSERBASE PYTHONPYCACHEPREFIX; do
+    [ -n "${!v+x}" ] || continue
+    val="${!v}"
+    [ -n "$val" ] || continue
+    e=""
+    # PYTHONPATH is a list; PYTHONHOME may be prefix:exec_prefix. Every part
+    # must be absolute.
+    case "$val" in
+      *[[:cntrl:]]*) e="$val" ;;
+      :*|*:|*::*) e="(an empty entry)" ;;
+      *)
+        IFS=: read -r -a parts <<< "$val" || :
+        for p in ${parts[@]+"${parts[@]}"}; do
+          case "$p" in /*) ;; *) e="$p"; break ;; esac
+        done ;;
+    esac
+    [ -n "$e" ] || continue
+    _hgr_pip_show "${e//[[:cntrl:]]/?}"
+    UNCHECKED_REASON="$v holds a relative path ('$_HGR_PIP_SHOWN'); $_HGR_PIP_RELTAIL"
+    UNCHECKED_HINT="make it absolute, or unset it for this command"
+    return 1
+  done
+  return 0
+}
+
 hg_resolve_pip() {
   local d="$TMP/pip" py="$_HGR_PIP_PY" rc=0 msg root prefix isvenv extra n bad name where real v line place hosts
   local -a notes=() pins=() names=()
   # Fail closed: until the version question has set the flags (-P, -X utf8)
   # there is no install command, not even an unchecked one.
-  INSTALL_ARGV=(); INSTALL_ARGV_UNCHECKED=()
+  INSTALL_ARGV=(); INSTALL_ARGV_UNCHECKED=(); INSTALL_CWD=""
   [ -n "$py" ] || { UNCHECKED_REASON="internal: no Python was chosen"; return 1; }
   hg_need jq || return 1
   mkdir "$d" || { UNCHECKED_REASON="internal: the temporary folder could not be made"; return 1; }
 
-  # 0. Which Python, and its flags.
-  _hgr_pip_safe "$d" || return 1
-  INSTALL_ARGV=("$py" "${_HGR_PIP_SAFE[@]}" -m pip install "${USER_ARGS[@]}" --only-binary=:all:)
-  INSTALL_ARGV_UNCHECKED=("$py" "${_HGR_PIP_SAFE[@]}" -m pip install "${USER_ARGS[@]}")
+  # 0. The empty folder (16.2 b). Every Python call of the check and the
+  # install run from it, with the reader's rewritten arguments: Python puts
+  # the current folder on sys.path ahead of pip's own modules (below 3.11
+  # with no way to turn that off), and an empty folder inside the run's
+  # private temp folder holds nothing to import. safe-add removes the rest of
+  # the temp folder before the install, checks that this one is still empty,
+  # and removes it with the temp folder at the end.
+  _hgr_pip_pyenv || return 1
+  _HGR_PIP_CWD="$TMP/pip-cwd"
+  mkdir "$_HGR_PIP_CWD" || { _HGR_PIP_CWD=""; UNCHECKED_REASON="internal: the temporary folder could not be made"; return 1; }
+
+  # Which Python, and its flags.
+  _hgr_pip_safe "$d" "$_HGR_PIP_CWD" || return 1
+  INSTALL_ARGV=("$py" "${_HGR_PIP_SAFE[@]}" -m pip install "${_HGR_PIP_ARGS[@]}" --only-binary=:all:)
+  INSTALL_ARGV_UNCHECKED=("$py" "${_HGR_PIP_SAFE[@]}" -m pip install "${_HGR_PIP_ARGS[@]}")
+  INSTALL_CWD="$_HGR_PIP_CWD"
 
   # 1. pip itself.
   rc=0
   run_bounded "$HG_TIMEOUT" "$d/version.out" "$d/version.err" \
-    _hgr_pip_in "$HG_CWD" "$py" ${_HGR_PIP_SAFE[@]+"${_HGR_PIP_SAFE[@]}"} -m pip --version || rc=$?
+    _hgr_pip_in "$_HGR_PIP_CWD" "$py" ${_HGR_PIP_SAFE[@]+"${_HGR_PIP_SAFE[@]}"} -m pip --version || rc=$?
   if [ "$rc" = 124 ]; then hg_resolve_failed pip "$rc" ""; return 1; fi
   if [ "$rc" != 0 ]; then
     UNCHECKED_REASON="$py has no pip"
@@ -660,7 +785,7 @@ hg_resolve_pip() {
 
   # 2. Where the install goes.
   run_bounded "$HG_TIMEOUT" "$d/prefix.out" "$d/prefix.err" \
-    _hgr_pip_in "$HG_CWD" "$py" ${_HGR_PIP_SAFE[@]+"${_HGR_PIP_SAFE[@]}"} -c 'import sys; print(sys.prefix); print(sys.prefix != sys.base_prefix)' || rc=$?
+    _hgr_pip_in "$_HGR_PIP_CWD" "$py" ${_HGR_PIP_SAFE[@]+"${_HGR_PIP_SAFE[@]}"} -c 'import sys; print(sys.prefix); print(sys.prefix != sys.base_prefix)' || rc=$?
   if [ "$rc" = 124 ]; then hg_resolve_failed pip "$rc" ""; return 1; fi
   prefix=""; isvenv=""; extra=""
   if [ "$rc" = 0 ]; then
@@ -684,7 +809,7 @@ hg_resolve_pip() {
   # 4. The dry run: prebuilt packages only.
   rc=0
   run_bounded "$HG_TIMEOUT" "$d/dry.out" "$d/dry.err" \
-    _hgr_pip_in "$HG_CWD" "$py" ${_HGR_PIP_SAFE[@]+"${_HGR_PIP_SAFE[@]}"} -m pip install "${USER_ARGS[@]}" \
+    _hgr_pip_in "$_HGR_PIP_CWD" "$py" ${_HGR_PIP_SAFE[@]+"${_HGR_PIP_SAFE[@]}"} -m pip install "${_HGR_PIP_ARGS[@]}" \
     --only-binary=:all: --dry-run --quiet --report "$d/report.json" || rc=$?
   if [ "$rc" != 0 ]; then
     cat "$d/dry.out" "$d/dry.err" > "$d/dry.all" 2>/dev/null || :
@@ -778,6 +903,7 @@ hg_resolve_pip() {
     notes+=("note: this project is managed by ${v%%:*}; pip installs into the environment without updating ${v#*:}")
   done
   [ -z "$hosts" ] || notes+=("note: some packages come from $(_hg_clean_line "${hosts//[[:cntrl:]]/?}"); advisories are looked up by name on PyPI")
+  notes+=("$_HGR_PIP_EMPTY_NOTE")
   # The bumblebee guard wraps the name pip, not `python -m pip` (H2).
   notes+=("$_HGR_PIP_GUARD")
 

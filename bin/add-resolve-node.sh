@@ -607,9 +607,9 @@ _hgr_node_pin() {  # manager lockfile
             UNCHECKED_REASON="the version $mgr chose for $nm could not be read from $PROJ_LOCK_NAME with certainty; installing it as typed could pick a different one"
             return 1
           fi
-          if [ "$mgr" = yarn ]; then
-            # (E) yarn saves the exact version typed to package.json.
-            notes+=("checked $nm@${rg:-latest} = $_HGR_NODE_RV; installing exactly that; yarn saves exactly $_HGR_NODE_RV to package.json (not a range)")
+          if [ "$mgr" = yarn ] || [ "$mgr" = pnpm ]; then
+            # (E, D§16.10) yarn and pnpm save the exact version typed to package.json.
+            notes+=("checked $nm@${rg:-latest} = $_HGR_NODE_RV; installing exactly that; $mgr saves exactly $_HGR_NODE_RV to package.json (not a range)")
           else
             notes+=("checked $nm@${rg:-latest} = $_HGR_NODE_RV; installing exactly that")
           fi

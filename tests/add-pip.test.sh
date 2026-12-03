@@ -16,7 +16,7 @@ set -uo pipefail          # deliberately not -e: a failed check must not abort
 command -v jq >/dev/null || { echo "FAIL jq not installed"; exit 1; }
 add_sandbox
 for _v in $(compgen -e); do
-  case "$_v" in PIP_*|VIRTUAL_ENV|HIVEGUARD_ADD_TIMEOUT) unset "$_v" ;; esac
+  case "$_v" in PIP_*|PYTHONPATH|PYTHONHOME|PYTHONUSERBASE|PYTHONPYCACHEPREFIX|VIRTUAL_ENV|HIVEGUARD_ADD_TIMEOUT) unset "$_v" ;; esac
 done
 W="$SB/work"
 cd "$W" || exit 1
@@ -34,8 +34,12 @@ PY="$STUBS/python3"
 # ctl.config       stdout of `-m pip config list`; ctl.config.rc its exit
 # ctl.report       path of the report fixture the dry run writes (absent: none)
 # ctl.dry.rc / ctl.dry.err / ctl.sleep   the dry run's exit, stderr, delay
+# Recorded by the stub: ctl.cwds (the folder of every call, one per line);
+# at the install ctl.tmp.list (what the run folder holds) and ctl.cwd.list
+# (what the install's folder holds).
 py_body() {
   cat <<'EOF'
+pwd >> "$_d/ctl.cwds"
 while :; do
   case "$1" in -P) shift ;; -X) shift 2 ;; *) break ;; esac
 done
@@ -75,6 +79,9 @@ if [ "$dry" = 1 ]; then
 fi
 t=$(cat "$_d/ctl.tmpdir" 2>/dev/null)
 if [ -n "$t" ] && [ -d "$t" ]; then echo yes; else echo no; fi > "$_d/ctl.tmp.at.install"
+# What the run folder and the install's own folder hold at the install.
+[ -n "$t" ] && ls -A "$t" > "$_d/ctl.tmp.list" 2>/dev/null
+ls -A . > "$_d/ctl.cwd.list" 2>/dev/null
 exit 0
 EOF
 }
@@ -93,7 +100,8 @@ fresh() {
   rm -rf "$SB/venv" "$SB/userbin" "$SB/novenv"
   unset VIRTUAL_ENV HIVEGUARD_ADD_TIMEOUT PIP_CONSTRAINT PIP_find_links PIP_INDEX_URL \
     PIP_EXTRA_INDEX_URL PIP_ONLY_BINARY PIP_PYTHON PIP_TARGET PIP_DISABLE_PIP_VERSION_CHECK \
-    PIP_REQUIREMENT PIP_REQUIRE_HASHES
+    PIP_REQUIREMENT PIP_REQUIRE_HASHES PIP_CACHE_DIR PIP_CONFIG_FILE PIP_CERT PIP_CLIENT_CERT \
+    PIP_PREFIX PYTHONPATH PYTHONHOME PYTHONUSERBASE PYTHONPYCACHEPREFIX
   py_body | stub_script python3
   printf '%s\n' "$HG_FIX/pip-report-requests.json" > "$STUBS/ctl.report"
   osv_tree
@@ -110,7 +118,28 @@ run_add_path() {  # PATH-for-the-run args… (run_add with another caller PATH)
   ADD_ERR="$(_add_strip < "$SB/add.err")"
 }
 
+in_dir() {  # dir args… — run_add from another folder; ADD_OUT/ADD_RC kept
+  local dir="$1"; shift
+  ( cd "$dir" && run_add "$@"; printf '%s' "$ADD_OUT" > "$SB/in.out"; echo "$ADD_RC" > "$SB/in.rc" )
+  ADD_OUT="$(cat "$SB/in.out")"; ADD_RC="$(cat "$SB/in.rc")"
+}
+
 has() { case "$1" in *"$2"*) echo yes ;; *) echo no ;; esac; }
+cfg_refused() {  # label listing-line expected-reason
+  fresh; printf '%s\n' "$2" > "$STUBS/ctl.config"
+  run_add pip requests
+  t_rc "[config] $1" 3
+  t_reason "[config] $1" "$3"
+  check "[config] $1: no dry run" no "$(dry_ran python3)"
+}
+env_refused() {  # label VAR value expected-reason
+  fresh; export "$2=$3"
+  run_add pip requests
+  t_rc "[env] $1" 3
+  t_reason "[env] $1" "$4"
+  check "[env] $1: no dry run" no "$(dry_ran python3)"
+  unset "$2"
+}
 t_out() { check "$1" yes "$(has "$ADD_OUT" "$2")"; }
 t_no() { check "$1" no "$(has "$ADD_OUT" "$2")"; }
 t_rc() { check "$1 → exit $2" "$2" "$ADD_RC"; }
@@ -163,6 +192,8 @@ installed() {  # stub — yes when some call carried `install` without --dry-run
 PINS="requests==2.34.2 charset-normalizer==3.5.3 idna==3.20 urllib3==2.8.0 certifi==2026.11.20"
 NOTE_PINS="note: installing exactly the checked versions"
 NOTE_GUARD="note: bumblebee guard does not cover 'python -m pip'; this install is checked by hiveguard only"
+NOTE_EMPTY="note: pip runs from an empty folder, so no file in this folder can load in place of pip's own code; relative paths in the command were made absolute"
+RELTAIL="pip runs from an empty folder, where a relative path would name another place; not covered"
 BYTES_TAIL="has bytes or an encoding line the check cannot read the way pip does; not covered"
 
 LOCAL_TAIL="is a local path, archive or URL: pip runs its build code before anything can be checked"
@@ -233,7 +264,7 @@ printf -- '-r https://u:p@h/r.txt\n' > "$W/cred-r.txt"
 snapshot_tree "$W" "$SB/work.listing"
 
 want() {  # section — ADD_PIP_SECTIONS="3 4" runs only those (mutation runs)
-  case " ${ADD_PIP_SECTIONS:-1 2 3 4 5 6} " in *" $1 "*) return 0 ;; esac
+  case " ${ADD_PIP_SECTIONS:-1 2 3 4 5 6 7} " in *" $1 "*) return 0 ;; esac
   return 1
 }
 
@@ -270,11 +301,18 @@ check "scanner got one file only (no baseline)" 1 "$(grep -c . "$STUBS/osv.L")"
 # Install environment (plan §6, rules 2 and 8).
 T="$(cat "$STUBS/ctl.tmpdir")"
 check "temp folder came from the run" yes "$(has "$T" hiveguard-add.)"
-check "install: temp folder already removed" no "$(cat "$STUBS/ctl.tmp.at.install")"
-check "install: no variable points into the temp folder" no "$(grep -q -F -e "$T" "$STUBS/python3.env" && echo yes || echo no)"
+# 16.2 b: the install runs in the check's empty folder; the rest of the run
+# folder (report, config listing) is gone by then; all of it after the run.
+check "install: the run folder holds only the empty folder" "pip-cwd" "$(cat "$STUBS/ctl.tmp.list")"
+check "install: the empty folder is still empty" "" "$(cat "$STUBS/ctl.cwd.list")"
+check "install: no variable but PWD points into the temp folder" no \
+  "$(grep -v -E '^(OLD)?PWD=' "$STUBS/python3.env" | grep -q -F -e "$T" && echo yes || echo no)"
 check "install: PATH has no temp folder" no "$(grep '^PATH=' "$STUBS/python3.env" | grep -q -F -e "$T" && echo yes || echo no)"
 check "install: no argv word under the temp folder" no "$(grep -q -F -e "$T" "$STUBS/python3.argv" && echo yes || echo no)"
-check "install: cwd is the current folder" "$W" "$(cat "$STUBS/python3.cwd")"
+check "install: cwd is the empty folder inside the run folder" "$T/pip-cwd" "$(cat "$STUBS/python3.cwd")"
+check "every Python call ran in the empty folder" "$T/pip-cwd" "$(sort -u "$STUBS/ctl.cwds")"
+check "after the run: the run folder is gone" no "$([ -e "$T" ] && echo yes || echo no)"
+t_line "note: the empty folder" "$NOTE_EMPTY"
 assert_tree_unchanged "$W" "$SB/work.listing"
 
 # Several packages → all in the argv and the label.
@@ -411,11 +449,6 @@ check "uv environment: no dry run" no "$(dry_ran venvpy)"
 # H1: `python -m pip` puts the current folder first on sys.path. Python 3.11+
 # → -P on every pip call and on both install commands; older → stop when the
 # folder holds something Python would import as pip.
-in_dir() {  # dir args… — run_add from another folder; ADD_OUT/ADD_RC kept
-  local dir="$1"; shift
-  ( cd "$dir" && run_add "$@"; printf '%s' "$ADD_OUT" > "$SB/in.out"; echo "$ADD_RC" > "$SB/in.rc" )
-  ADD_OUT="$(cat "$SB/in.out")"; ADD_RC="$(cat "$SB/in.rc")"
-}
 PIPHINT="  run hiveguard add from another folder"
 PIPREASON="this folder holds a file named pip that Python would run instead of pip; not covered"
 fresh; echo "3 10" > "$STUBS/ctl.pyver"
@@ -427,17 +460,28 @@ check "Python 3.10: dry run carries -X utf8, not -P" "-X utf8 -m pip install req
 fresh; echo "3 11" > "$STUBS/ctl.pyver"
 run_add pip requests
 check "Python 3.11: every pip call carries -P" "4 4 4" "$(pip_calls python3)"
+# 16.2 b: the check and the install run from an empty folder inside the run
+# folder, so a planted pip no longer stops the check on any Python.
 for planted in pip.py pip pip.pyc pip.cpython-310-darwin.so; do
   rm -rf "$SB/pipdir"; mkdir -p "$SB/pipdir"
   case "$planted" in pip) mkdir "$SB/pipdir/pip"; : > "$SB/pipdir/pip/__init__.py" ;; *) : > "$SB/pipdir/$planted" ;; esac
   fresh; echo "3 10" > "$STUBS/ctl.pyver"
-  in_dir "$SB/pipdir" pip --allow-unchecked requests
-  t_rc "Python 3.10 + $planted in the folder, --allow-unchecked" 3
-  t_reason "Python 3.10 + $planted" "$PIPREASON"
-  t_line "Python 3.10 + $planted: hint" "$PIPHINT"
-  check "Python 3.10 + $planted: pip never started" "0 0 0" "$(pip_calls python3)"
-  t_out "Python 3.10 + $planted: no install command" "--allow-unchecked does not apply"
+  in_dir "$SB/pipdir" pip requests
+  t_rc "Python 3.10 + $planted in the folder: checked from the empty folder" 0
+  t_no "Python 3.10 + $planted: no stop" "$PIPREASON"
+  check "Python 3.10 + $planted: every pip call with -X utf8, none with -P" "4 0 4" "$(pip_calls python3)"
+  check "Python 3.10 + $planted: no Python call ran in the folder" "pip-cwd" "$(sort -u "$STUBS/ctl.cwds" | sed 's|.*/||')"
+  check "Python 3.10 + $planted: the install ran" yes "$(installed python3)"
 done
+# The unchecked install after a refused argument still runs from the user's
+# folder with the words as typed: there the planted pip still stops it.
+rm -rf "$SB/pipdir"; mkdir -p "$SB/pipdir"; : > "$SB/pipdir/pip.py"
+fresh; echo "3 10" > "$STUBS/ctl.pyver"
+in_dir "$SB/pipdir" pip --allow-unchecked ./mylib
+t_rc "Python 3.10 + pip.py, refused argument, --allow-unchecked" 3
+t_reason "Python 3.10 + pip.py, refused argument" "'./mylib' $LOCAL_TAIL"
+t_out "… no install command" "--allow-unchecked does not apply"
+check "… only the version question ran" "0 0 0" "$(pip_calls python3)"
 rm -rf "$SB/pipdir"; mkdir -p "$SB/pipdir"; : > "$SB/pipdir/pip.py"
 fresh
 in_dir "$SB/pipdir" pip requests
@@ -468,19 +512,24 @@ run_add pip requests
 t_rc "Python 3.7" 0
 check "Python 3.7: -X utf8 on every pip call, no -P" "4 0 4" "$(pip_calls python3)"
 check "the prefix question carries the flags too" "-X utf8" "$(prefix_head python3)"
-# N3: below 3.11 any importable top-level entry stops the check, fail closed.
+# N3 / 16.2 b: below 3.11 an importable top-level entry no longer stops the
+# check: no Python call runs in that folder.
 IMPHINT="  run it from another folder, or use Python 3.11 or newer"
 for planted in json.py .hidden.py typing.pyc x.so y.pyd emailpkg; do
   rm -rf "$SB/impdir"; mkdir -p "$SB/impdir/plain-dir"; : > "$SB/impdir/README.md"
   case "$planted" in emailpkg) mkdir "$SB/impdir/$planted"; : > "$SB/impdir/$planted/__init__.py" ;; *) : > "$SB/impdir/$planted" ;; esac
   fresh; echo "3 10" > "$STUBS/ctl.pyver"
-  in_dir "$SB/impdir" pip --allow-unchecked requests
-  t_rc "Python 3.10 + $planted, --allow-unchecked" 3
-  t_reason "Python 3.10 + $planted" "Python 3.10 puts this folder first on its module path and the folder holds importable files ($planted); the check cannot rule out that one of them runs instead of pip's own code; not covered"
-  t_line "Python 3.10 + $planted: hint" "$IMPHINT"
-  check "Python 3.10 + $planted: pip never started" "0 0 0" "$(pip_calls python3)"
-  t_out "Python 3.10 + $planted: no install command" "--allow-unchecked does not apply"
+  in_dir "$SB/impdir" pip requests
+  t_rc "Python 3.10 + $planted: checked from the empty folder" 0
+  t_no "Python 3.10 + $planted: no stop" "puts this folder first on its module path"
+  check "Python 3.10 + $planted: no Python call ran in the folder" "pip-cwd" "$(sort -u "$STUBS/ctl.cwds" | sed 's|.*/||')"
+  check "Python 3.10 + $planted: the install ran" yes "$(installed python3)"
 done
+# The refused-argument path below 3.11 keeps the folder rule.
+fresh; echo "3 10" > "$STUBS/ctl.pyver"
+in_dir "$SB/impdir" pip --allow-unchecked ./mylib
+t_rc "Python 3.10 + emailpkg, refused argument, --allow-unchecked" 3
+t_out "… no install command" "--allow-unchecked does not apply"
 rm -rf "$SB/impdir"; mkdir -p "$SB/impdir/plain-dir"; : > "$SB/impdir/README.md"; : > "$SB/impdir/setup.cfg"
 fresh; echo "3 10" > "$STUBS/ctl.pyver"
 in_dir "$SB/impdir" pip requests
@@ -684,8 +733,9 @@ for f in hash rhash; do
   fresh
   run_add pip -r "$f.txt"
   t_rc "hash mode ($f.txt)" 0
-  t_line "hash mode ($f.txt): install without pins" "→ installing: $PY -P -X utf8 -m pip install -r $f.txt --only-binary=:all:"
-  check "hash mode ($f.txt): install argv without pins" "-P -X utf8 -m pip install -r $f.txt --only-binary=:all: " "$(last_argv python3)"
+  # 16.2 b: the file is named by its absolute path (pip runs from the empty folder).
+  t_line "hash mode ($f.txt): install without pins" "→ installing: $PY -P -X utf8 -m pip install -r $W/$f.txt --only-binary=:all:"
+  check "hash mode ($f.txt): install argv without pins" "-P -X utf8 -m pip install -r $W/$f.txt --only-binary=:all: " "$(last_argv python3)"
   t_out "hash mode ($f.txt): note" "note: hash-checking mode: the install keeps your pinned hashes; no versions are added"
   t_no "hash mode ($f.txt): no pins note" "$NOTE_PINS"
 done
@@ -773,13 +823,6 @@ fresh; export PIP_INDEX_URL=https://host.example/simple
 run_add pip requests
 t_rc "PIP_INDEX_URL passes" 0
 # M1: an allowlist — keys outside it are refused by name.
-cfg_refused() {  # label listing-line expected-reason
-  fresh; printf '%s\n' "$2" > "$STUBS/ctl.config"
-  run_add pip requests
-  t_rc "[config] $1" 3
-  t_reason "[config] $1" "$3"
-  check "[config] $1: no dry run" no "$(dry_ran python3)"
-}
 CFGTAIL="which the check cannot follow"
 for k in isolated python src no-deps root exists-action; do
   cfg_refused "$k" "global.$k='x'" "your pip configuration sets '$k' (global section of a pip configuration file), $CFGTAIL"
@@ -792,14 +835,6 @@ cfg_refused "extra-index-url, second value a path" "global.extra-index-url='http
 fresh; printf '%s\n' "global.extra-index-url='https://a.example/simple\\nhttps://b.example/simple'" "install.timeout='30'" "global.Cache_Dir='/c'" > "$STUBS/ctl.config"
 run_add pip requests
 t_rc "[config] two https extra indexes, timeout, cache-dir pass" 0
-env_refused() {  # label VAR value expected-reason
-  fresh; export "$2=$3"
-  run_add pip requests
-  t_rc "[env] $1" 3
-  t_reason "[env] $1" "$4"
-  check "[env] $1: no dry run" no "$(dry_ran python3)"
-  unset "$2"
-}
 env_refused "PIP_PYTHON" PIP_PYTHON /x/py "your pip configuration sets 'python' (environment variable PIP_PYTHON), $CFGTAIL"
 env_refused "PIP_REQUIREMENT" PIP_REQUIREMENT /x/r.txt "your pip configuration sets 'requirement' (environment variable PIP_REQUIREMENT), $CFGTAIL"
 env_refused "PIP_CONSTRAINT" PIP_CONSTRAINT /x/c.txt "your pip configuration sets 'constraint' (environment variable PIP_CONSTRAINT), $CFGTAIL"
@@ -981,6 +1016,201 @@ check "no assignment to PATH, IFS, TMP, MGR, USER_ARGS, _HG_*, HG_*, GATE_*, PRO
 check "no unquoted or starred USER_ARGS" "" \
   "$(grep -n -E '\$\{USER_ARGS\[\*\]\}|[^"]\$\{USER_ARGS\[@\]\}|\$USER_ARGS' "$code" | grep -v -E '"\$\{USER_ARGS\[@\]\}"')"
 check "no return \"\$rc\"" "" "$(grep -n -E 'return "?\$rc' "$code")"
+
+fi
+
+# ===================================================================================
+# 7. Design 16.2 (b): the check and the install run from an empty folder
+# ===================================================================================
+if want 7; then
+# argv of a call as one word per line, from the first word after `install`
+# up to (not including) --only-binary=:all:.
+user_part() {  # argv-file
+  awk 'f && $0 == "--only-binary=:all:" { exit } f { print } $0 == "install" { f = 1 }' "$1"
+}
+dry_file() {  # stub — the argv file of the dry run
+  grep -l -x -e '--dry-run' "$STUBS/$1".argv.* 2>/dev/null | head -n 1
+}
+run_folder() { cat "$STUBS/ctl.tmpdir" 2>/dev/null; }
+
+# The owner's case: Python 3.9, a project folder with app.py and json.py.
+P39="$SB/p39"; rm -rf "$P39"; mkdir -p "$P39"
+printf 'print(1)\n' > "$P39/app.py"; printf 'raise SystemExit(9)\n' > "$P39/json.py"
+snapshot_tree "$P39" "$SB/p39.listing"
+fresh; echo "3 9" > "$STUBS/ctl.pyver"
+in_dir "$P39" pip requests
+T="$(run_folder)"
+t_rc "Python 3.9 + app.py and json.py: checked" 0
+t_out "… clean outcome" "✓ checked and clean"
+t_no "… no folder stop" "puts this folder first on its module path"
+check "… every Python call (version, pip, prefix, config, dry run, install) ran in the empty folder" \
+  "6 $T/pip-cwd" "$(wc -l < "$STUBS/ctl.cwds" | tr -d ' ') $(sort -u "$STUBS/ctl.cwds")"
+check "… the empty folder is inside the run folder" yes "$(has "$T" hiveguard-add.)"
+check "… -X utf8 on every pip call, no -P below 3.11" "4 0 4" "$(pip_calls python3)"
+t_line "… install line" "→ installing: $PY -X utf8 -m pip install requests --only-binary=:all: $PINS"
+t_line "… the note, once" "$NOTE_EMPTY"
+check "… the note is printed once" 1 "$(printf '%s\n' "$ADD_OUT" | grep -c -x -F -e "$NOTE_EMPTY")"
+check "… the install ran in the same folder" "$T/pip-cwd" "$(cat "$STUBS/python3.cwd")"
+check "… nothing left after the run" no "$([ -e "$T" ] && echo yes || echo no)"
+assert_tree_unchanged "$P39" "$SB/p39.listing"
+# --check-only: the same, no install, nothing left.
+fresh; echo "3 9" > "$STUBS/ctl.pyver"
+in_dir "$P39" pip --check-only requests
+T="$(run_folder)"
+t_rc "Python 3.9 + json.py, --check-only" 0
+check "… no install" no "$(installed python3)"
+check "… nothing left after the run" no "$([ -e "$T" ] && echo yes || echo no)"
+# Unchecked after the resolution stopped (the dry run fails): the install
+# still runs from the empty folder with the rewritten words.
+fresh; echo "3 9" > "$STUBS/ctl.pyver"; echo 1 > "$STUBS/ctl.dry.rc"; rm -f "$STUBS/ctl.report"
+in_dir "$P39" pip --allow-unchecked requests
+T="$(run_folder)"
+t_rc "Python 3.9 + json.py, dry run fails, --allow-unchecked" 0
+check "… the unchecked install ran in the empty folder" "$T/pip-cwd" "$(cat "$STUBS/python3.cwd")"
+check "… with the user's words, no pins" "-X utf8 -m pip install requests " "$(last_argv python3)"
+t_line "… the note before the unchecked install" "$NOTE_EMPTY"
+check "… nothing left after the run" no "$([ -e "$T" ] && echo yes || echo no)"
+rm -rf "$P39"
+
+# Relative paths in the arguments are made absolute against the user's
+# folder, in every form; the check and the install get the same words.
+R="$SB/relproj"; rm -rf "$R"; mkdir -p "$R/sub" "$R/inner/~"
+printf 'requests\n-r sub/n.txt\n' > "$R/r.txt"
+printf 'idna\n' > "$R/sub/n.txt"
+printf 'idna<4\n' > "$R/c.txt"
+printf 'certifi\n' > "$R/sp ace.txt"
+printf 'urllib3\n' > "$R/inner/-dash.txt"
+printf 'requests\n' > "$R/inner/~/q.txt"
+snapshot_tree "$R" "$SB/relproj.listing"
+rel_case() {  # label folder expected-user-words (one per line) args…
+  local label="$1" dir="$2" want="$3" df
+  shift 3
+  fresh
+  in_dir "$dir" pip "$@"
+  df="$(dry_file python3)"
+  t_rc "[relative] $label" 0
+  check "[relative] $label: the check's words" "$want" "$(user_part "$df")"
+  check "[relative] $label: the install's words are the check's" "$want" "$(user_part "$STUBS/python3.argv")"
+  check "[relative] $label: the install ran in the check's folder" "$(run_folder)/pip-cwd" "$(cat "$STUBS/python3.cwd")"
+}
+rel_case "-r, -c, -t, --requirement=, glued -r with a space" "$R" \
+  "$(printf '%s\n' -r "$R/r.txt" -c "$R/c.txt" -t "$R/vendor" "--requirement=$R/sub/n.txt" "-r$R/sp ace.txt" requests)" \
+  -r r.txt -c c.txt -t vendor --requirement=sub/n.txt '-rsp ace.txt' requests
+t_line "[relative] the install line shows the rewritten words" \
+  "→ installing: $PY -P -X utf8 -m pip install -r $R/r.txt -c $R/c.txt -t $R/vendor --requirement=$R/sub/n.txt -r$R/sp ace.txt requests --only-binary=:all: $PINS"
+t_out "[relative] the label keeps the words as typed" "checking -r r.txt, --requirement=sub/n.txt, -rsp ace.txt, requests (pip)"
+rel_case "../, --prefix, --target=, --constraint=, ./" "$R/inner" \
+  "$(printf '%s\n' -r "$R/inner/../r.txt" --prefix "$R/inner/../pfx" "--target=$R/inner/./t" "--constraint=$R/inner/../c.txt")" \
+  -r ../r.txt --prefix ../pfx --target=./t --constraint=../c.txt
+rel_case "a leading ~ that the shell left: pip reads it as a folder named ~" "$R/inner" \
+  "$(printf '%s\n' "-r$R/inner/~/q.txt" "--target=$R/inner/~/t" "--prefix=$R/inner/~x")" \
+  '-r~/q.txt' '--target=~/t' '--prefix=~x'
+rel_case "a value that looks like an option" "$R/inner" \
+  "$(printf '%s\n' -r "$R/inner/-dash.txt" --target "$R/inner/--user")" \
+  -r -dash.txt --target --user
+rel_case "absolute paths and values that are not paths stay as typed" "$R" \
+  "$(printf '%s\n' -r "$R/r.txt" --target /abs/t "--prefix=/abs/p" -i https://host.example/simple --upgrade-strategy eager --trusted-host=h.example -U requests)" \
+  -r "$R/r.txt" --target /abs/t --prefix=/abs/p -i https://host.example/simple --upgrade-strategy eager --trusted-host=h.example -U requests
+assert_tree_unchanged "$R" "$SB/relproj.listing"
+
+# The interpreter named by a relative path is made absolute first.
+fresh
+mkdir -p "$SB/venv/bin"; py_body | stub_script venvpy; mv "$STUBS/venvpy" "$SB/venv/bin/python"
+export VIRTUAL_ENV=venv
+in_dir "$SB" pip requests
+t_rc "relative VIRTUAL_ENV" 0
+t_line "… the install names the absolute python" "→ installing: $SB/venv/bin/python -P -X utf8 -m pip install requests --only-binary=:all: $PINS"
+check "… its python ran in the empty folder" "pip-cwd" "$(sort -u "$STUBS/ctl.cwds" | sed 's|.*/||')"
+unset VIRTUAL_ENV
+fresh
+mkdir -p "$SB/userbin"; py_body | stub_script userpy; mv "$STUBS/userpy" "$SB/userbin/python3"
+( cd "$SB" && run_add_path "userbin:$SB/sysbin" pip requests; printf '%s' "$ADD_OUT" > "$SB/in.out"; echo "$ADD_RC" > "$SB/in.rc" )
+ADD_OUT="$(cat "$SB/in.out")"; ADD_RC="$(cat "$SB/in.rc")"
+t_rc "python3 from a relative PATH entry" 0
+t_line "… the install names the absolute python" "→ installing: $SB/userbin/python3 -P -X utf8 -m pip install requests --only-binary=:all: $PINS"
+
+# pip settings that are paths pip reads against its current folder: an
+# absolute value passes, a relative one stops (never rewritten).
+for c in "PIP_TARGET|vendor|target" "PIP_PREFIX|../p|prefix" "PIP_CACHE_DIR|cache|cache-dir" \
+         "PIP_CERT|./ca.pem|cert" "PIP_CLIENT_CERT|c.pem|client-cert" "PIP_CONFIG_FILE|pip.conf|config-file" \
+         "PIP_TARGET|~/t|target" "PIP_CONFIG_FILE|~/pip.conf|config-file"; do
+  IFS='|' read -r var val key <<< "$c"
+  env_refused "$var=$val" "$var" "$val" \
+    "your pip configuration sets '$key' (environment variable $var) to '$val', which is not an absolute path; $RELTAIL"
+  t_line "[env] $var=$val: hint" "  give it as an absolute path"
+done
+for c in "PIP_TARGET|/abs/t" "PIP_CACHE_DIR|~/.cache/pip" "PIP_CACHE_DIR|~" "PIP_CERT|/etc/ca.pem" "PIP_CONFIG_FILE|/etc/pip.conf"; do
+  IFS='|' read -r var val <<< "$c"
+  fresh; export "$var=$val"
+  run_add pip --check-only requests
+  t_rc "[env] $var=$val passes" 0
+  unset "$var"
+done
+cfg_refused "target relative (file)" "global.target='vendor'" \
+  "your pip configuration sets 'target' (global section of a pip configuration file) to 'vendor', which is not an absolute path; $RELTAIL"
+cfg_refused "cache-dir relative (file)" "install.cache-dir='c'" \
+  "your pip configuration sets 'cache-dir' (install section of a pip configuration file) to 'c', which is not an absolute path; $RELTAIL"
+fresh; printf '%s\n' "global.cache-dir='~/.cache/pip'" "install.prefix='/opt/p'" > "$STUBS/ctl.config"
+run_add pip --check-only requests
+t_rc "[config] cache-dir ~/… and an absolute prefix pass" 0
+
+# Python's own folder variables: a relative part stops the check before any
+# Python call, and leaves no install command.
+py_env_refused() {  # label VAR value shown
+  fresh; export "$2=$3"
+  run_add pip --allow-unchecked requests
+  t_rc "[python env] $1" 3
+  t_reason "[python env] $1" "$2 holds a relative path ('$4'); $RELTAIL"
+  t_line "[python env] $1: hint" "  make it absolute, or unset it for this command"
+  check "[python env] $1: no Python started" no "$(ran python3)"
+  t_out "[python env] $1: no install command" "--allow-unchecked does not apply"
+  unset "$2"
+}
+py_env_refused "PYTHONPATH=src" PYTHONPATH src src
+py_env_refused "PYTHONPATH=/a:lib" PYTHONPATH /a:lib lib
+py_env_refused "PYTHONPATH=." PYTHONPATH . .
+py_env_refused "PYTHONPATH=/a::/b" PYTHONPATH /a::/b "(an empty entry)"
+py_env_refused "PYTHONPATH=/a:" PYTHONPATH /a: "(an empty entry)"
+py_env_refused "PYTHONPATH=:/a" PYTHONPATH :/a "(an empty entry)"
+py_env_refused "PYTHONPATH=~/lib" PYTHONPATH '~/lib' '~/lib'
+py_env_refused "PYTHONHOME=py" PYTHONHOME py py
+py_env_refused "PYTHONUSERBASE=ub" PYTHONUSERBASE ub ub
+py_env_refused "PYTHONPYCACHEPREFIX=pc" PYTHONPYCACHEPREFIX pc pc
+for c in "PYTHONPATH|/abs/a:/abs/b" "PYTHONPATH|" "PYTHONHOME|/usr" "PYTHONUSERBASE|/u"; do
+  IFS='|' read -r var val <<< "$c"
+  fresh; export "$var=$val"
+  run_add pip --check-only requests
+  t_rc "[python env] $var='$val' passes" 0
+  unset "$var"
+done
+
+# The install step refuses a folder it was not given by the check: driven on
+# safe-add's own helper.
+cwd_probe() {  # case — prints the helper's answer and what is left
+  ( set +e
+    t="$SB/cwdprobe"; rm -rf "$t"; mkdir -p "$t/pip-cwd" "$t/pip"; : > "$t/pip/report.json"; : > "$t/.npmrc"
+    eval "$(sed -n '/^_hg_install_cwd() {/,/^}/p' "$SB/bin/safe-add")"
+    TMP="$t"; _HG_RUN_TMP="$t"; INSTALL_CWD="$t/pip-cwd"
+    case "$1" in
+      ok) ;;
+      notempty) : > "$t/pip-cwd/json.py" ;;
+      outside) INSTALL_CWD="$SB/work" ;;
+      nested) mkdir -p "$t/pip-cwd/x"; INSTALL_CWD="$t/pip-cwd/x" ;;
+      dotdot) INSTALL_CWD="$t/.." ;;
+      link) rmdir "$t/pip-cwd"; ln -s "$SB/work" "$t/pip-cwd" ;;
+      othertmp) _HG_RUN_TMP="$SB/elsewhere" ;;
+    esac
+    if _hg_install_cwd; then r=0; else r=1; fi
+    echo "$r $(ls -A "$t" | tr '\n' ' ')" )
+}
+check "install folder: ok → the rest of the run folder removed" "0 pip-cwd " "$(cwd_probe ok)"
+check "install folder: not empty → refused" 1 "$(cwd_probe notempty | cut -d' ' -f1)"
+check "install folder: outside the run folder → refused, nothing removed" "1 .npmrc pip pip-cwd " "$(cwd_probe outside)"
+check "install folder: nested → refused" 1 "$(cwd_probe nested | cut -d' ' -f1)"
+check "install folder: .. → refused" 1 "$(cwd_probe dotdot | cut -d' ' -f1)"
+check "install folder: a symlink → refused" 1 "$(cwd_probe link | cut -d' ' -f1)"
+check "install folder: not the run's temp folder → refused" 1 "$(cwd_probe othertmp | cut -d' ' -f1)"
+rm -rf "$SB/cwdprobe"
 
 fi
 

@@ -164,7 +164,7 @@ t "pnpm clean: XDG_STATE_HOME passed" grep -q -x "XDG_STATE_HOME=$TMPR/pnpm/xdg/
 t "A6 pnpm clean: XDG_RUNTIME_DIR (store locks) under the temp folder" grep -q -x "XDG_RUNTIME_DIR=$TMPR/pnpm/xdg/run" "$STUBS/pnpm.env.res"
 t "pnpm clean: install argv, pinned" filel "$STUBS/pnpm.argv.2" "$(nl add left-pad@1.3.0)"
 t "pnpm clean: the guard word" outl "→ installing: pnpm add left-pad@1.3.0"
-t "pnpm clean: the pin note" outl "checked left-pad@latest = 1.3.0; installing exactly that"
+t "pnpm clean: the pin note (16.10: pnpm saves the exact version)" outl "checked left-pad@latest = 1.3.0; installing exactly that; pnpm saves exactly 1.3.0 to package.json (not a range)"
 t "pnpm install env: no XDG or temp path in the environment" eval '! grep -q "hiveguard-add\.\|^XDG_CACHE_HOME=\|^XDG_STATE_HOME=" "$STUBS/pnpm.env"'
 t "pnpm install env: temp folder gone" filel "$STUBS/pnpm.tmpstate" gone
 t "pnpm install env: cwd" filel "$STUBS/pnpm.cwd" "$P"
@@ -694,7 +694,8 @@ clr; nstub pnpm 0 "$(cpto "$HG_FIX/pnpm-pin-peer-scoped.pnpm-lock.yaml" pnpm-loc
 run_add pnpm left-pad @types/node@latest
 check "pin, pnpm peer suffix and scoped name: exit 0" 0 "$ADD_RC"
 t "pin, pnpm: the peer suffix left out, the scoped name read" filel "$STUBS/pnpm.argv.2" "$(nl add left-pad@1.3.0 @types/node@20.1.0)"
-t "pin, pnpm: the scoped note" outl "checked @types/node@latest = 20.1.0; installing exactly that"
+t "pin, pnpm: the scoped note" outl "checked @types/node@latest = 20.1.0; installing exactly that; pnpm saves exactly 20.1.0 to package.json (not a range)"
+t "pin, pnpm: the unscoped note" outl "checked left-pad@latest = 1.3.0; installing exactly that; pnpm saves exactly 1.3.0 to package.json (not a range)"
 clr; nstub pnpm 0 "$(cpto "$HG_FIX/pnpm-pin-conflict.pnpm-lock.yaml" pnpm-lock.yaml)"; osv "$(spec pc '1 left-pad 1.3.0' '1 left-pad 1.2.0')"
 run_add pnpm left-pad
 t "pin, pnpm: two versions listed → not certain" why "the version pnpm chose for left-pad could not be read from pnpm-lock.yaml with certainty; installing it as typed could pick a different one"

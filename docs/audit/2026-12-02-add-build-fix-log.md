@@ -228,3 +228,38 @@ affects a false "clean".
     pnpm 9/10 and bun exit 0 and drop an optional git dependency from the
     lock. The stand-in git that records calls is what stops these runs; do not
     remove it in favour of the environment switches.
+
+## Owner decisions of 2026-12-03 — built, and what they leave open
+
+Built the same day (design 16.1 b, 16.2 b, 16.3 global tools b, 16.10 a): pip runs
+the check and the install from an empty folder with relative paths made absolute;
+`uv add` installs with the checked versions as constraints; Composer stops only
+on a globally installed plugin; pnpm's line names the exact version it saves.
+
+1. **pip: an absolute `PYTHONPATH` that points into a project still shadows
+   modules, and `.pth` files in site-packages or the user site are not looked
+   at.** `-I` would close both but changes user-site and `PYTHON*` behaviour —
+   a design decision, not taken.
+2. **pip: the unchecked install after an argument the reader refused** still
+   runs in the user's folder with the words as typed; below Python 3.11 the
+   folder is looked at as before.
+3. **Over-stop: a relative path in pip's configuration or in `PYTHONPATH`,
+   `PYTHONHOME`, `PYTHONUSERBASE`, `PYTHONPYCACHEPREFIX`** stops the check; it is
+   never rewritten.
+4. **uv: whether `[tool.uv] constraint-dependencies` combine with command-line
+   constraints in `uv add`** was not confirmed in the uv documentation. The
+   check ran with them in place, so the pins fall inside them.
+5. **uv: a `uv.lock` with two versions of one package** gets no constraints and
+   the old "resolves again" note.
+6. **uv tool form:** the probe of what recorded constraints do to a later
+   `uv tool upgrade` is still to run (16.1).
+7. **Composer: a global setup that sets its own vendor folder** (config or
+   `COMPOSER_VENDOR_DIR`) and requires packages stops the check (fail closed).
+8. **Later tasks decided by the owner:** the bumblebee catalogue compared inside
+   hiveguard for pip (16.6 c); the comparison after the install (16.11 b);
+   cargo counting only the published tree with `--locked` (16.5 c); Composer
+   Flex pin (16.3); installing node managers from the checked lockfile (16.8 b,
+   its own stage).
+9. **macOS live run:** not done yet. tart was stopped at the owner's word; the
+   owner's Parallels macOS machine has no disk files on this Mac (missing since
+   2026-03-13) and is being copied over from the old Mac.

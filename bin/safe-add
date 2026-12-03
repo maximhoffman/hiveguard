@@ -277,7 +277,11 @@ unset TREE_LOCKS TREE_MIN TREE_BASE TREE_BASE_SUM TREE_NAMES TREE_FOLD TREE_SKIP
       PROJ_MODE PROJ_TOP PROJ_COPY PROJ_COPY_CWD PROJ_PKG PROJ_CANDS PROJ_ROOT \
       PROJ_NEW_LOCK PROJ_LOCK_NAME PROJ_BASE PROJ_BASE_SUM PROJ_SETTLED \
       PROJ_NOCHANGE PROJ_SUMS PROJ_MIGRATED_FROM GATE_JSON GATE_COUNT GATE_PREEXISTING GATE_STDLIB \
-      NOTHING_TEXT USAGE_MSG PKG_LABEL INSTALL_ARGV INSTALL_ARGV_UNCHECKED
+      NOTHING_TEXT USAGE_MSG PKG_LABEL INSTALL_ARGV INSTALL_ARGV_UNCHECKED INSTALL_CWD
+# INSTALL_CWD: empty → the install runs in the user's folder. Set by the pip
+# resolver to an empty folder directly inside the run's temp folder: the
+# install then runs there (see _hg_install_cwd).
+INSTALL_CWD=""
 UNCHECKED_REASON=""
 UNCHECKED_HINT=""
 INSTALL_ARGV=()
@@ -632,8 +636,34 @@ hg_decide() {
 # environment as it was before anything was loaded (exported variables, PATH,
 # umask, IFS, the folder; functions a resolver left are removed), and the
 # bumblebee guard is sourced there and nowhere earlier.
+#
+# _hg_install_cwd — the empty folder a resolver asked the install to run from
+# (INSTALL_CWD; pip, design 16.2 b): it must be a real folder directly inside
+# the run's private temp folder. Everything else in the temp folder is
+# removed first (it can hold settings copies with tokens), then the folder
+# must still be empty and the only thing left. It goes with the temp folder
+# at exit. 0, or 1 (the install does not start).
+_hg_install_cwd() {
+  local c="$INSTALL_CWD" t="${TMP:-}" e left
+  [ -n "$t" ] && [ "$t" = "$_HG_RUN_TMP" ] || return 1
+  case "${c#"$t/"}" in "$c"|''|*/*|.|..) return 1 ;; esac
+  [ -d "$c" ] && [ ! -L "$c" ] || return 1
+  for e in "$t"/* "$t"/.*; do
+    case "${e##*/}" in .|..) continue ;; esac
+    [ "$e" = "$c" ] && continue
+    if [ -e "$e" ] || [ -L "$e" ]; then
+      chmod -R u+w "$e" 2>/dev/null
+      rm -rf "$e" 2>/dev/null
+    fi
+  done
+  left="$(ls -A "$t" 2>/dev/null)" || return 1
+  [ "$left" = "${c##*/}" ] || return 1
+  left="$(ls -A "$c" 2>/dev/null)" || return 1
+  [ -z "$left" ] || return 1
+  return 0
+}
 _hg_install() {
-  local mode="$1" guard="" rc=0 cmd a keep=0
+  local mode="$1" guard="" rc=0 cmd a keep=0 dir="$_HG_CWD"
   local -a argv
   IFS="$_HG_SNAP_IFS"
   if [ "$mode" = unchecked ] && [ "${#INSTALL_ARGV_UNCHECKED[@]}" -gt 0 ]; then
@@ -650,7 +680,13 @@ _hg_install() {
   for a in "${argv[@]}"; do
     case "$a" in *"$TMP"*) [ -n "${TMP:-}" ] && keep=1 ;; esac
   done
-  [ "$keep" = 1 ] || _hg_cleanup || :
+  if [ -n "${INSTALL_CWD:-}" ]; then
+    # The install runs where the check ran: in the empty folder.
+    _hg_install_cwd || { say "${RED}✖ install failed (the empty folder for the install could not be prepared)${NC}"; hg_exit 4; }
+    dir="$INSTALL_CWD"
+  else
+    [ "$keep" = 1 ] || _hg_cleanup || :
+  fi
   if [ -f "$HG_BIN/bumblebee-guard.sh" ]; then guard="$HG_BIN/bumblebee-guard.sh"
   elif [ -f "$HOME/bin/bumblebee-guard.sh" ]; then guard="$HOME/bin/bumblebee-guard.sh"
   fi
@@ -673,7 +709,7 @@ _hg_install() {
     for a in $(compgen -A function); do
       case "$_HG_OWN $_HG_HELPER_FNS " in *" $a "*) ;; *) unset -f "$a" ;; esac
     done
-    cd "$_HG_CWD" || exit 1
+    cd "$dir" || exit 1
     case "$(type -t "${argv[0]}")" in
       ''|file) ;;
       *) printf 'hiveguard add: %s is not a program here (%s)\n' "${argv[0]}" "$(type -t "${argv[0]}")" >&2; exit 126 ;;

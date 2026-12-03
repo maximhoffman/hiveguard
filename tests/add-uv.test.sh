@@ -70,7 +70,7 @@ run_add() {
 uv_stub() {
   stub_reset uv
   rm -rf "$STUBS/uvs"
-  rm -f "$STUBS/uv.stdin" "$STUBS/uv.tmp" "$STUBS/uv.tmpexists" "$STUBS/uv.copylist" "$STUBS/uv.env.resolve"
+  rm -f "$STUBS/uv.stdin" "$STUBS/uv.tmp" "$STUBS/uv.tmpexists" "$STUBS/uv.copylist" "$STUBS/uv.env.resolve" "$STUBS/uv.constraints"
   mkdir -p "$STUBS/uvs"
   stub_script uv <<'EOF'
 c="$_d/uvs"
@@ -107,6 +107,8 @@ if [ "$1" = add ] && [ "$ns" = 1 ]; then
 fi
 t="$(cat "$_d/uv.tmp" 2>/dev/null)"
 if [ -n "$t" ] && [ -d "$t" ]; then echo yes; else echo no; fi > "$_d/uv.tmpexists"
+p=""
+for a in "$@"; do [ "$p" = --constraints ] && { cp "$a" "$_d/uv.constraints" 2>/dev/null || :; }; p="$a"; done
 exit 0
 EOF
 }
@@ -205,7 +207,7 @@ fn_uv() {
     HG_TIMEOUT=30
     USER_ARGS=("$@")
     unset TREE_LOCKS TREE_MIN TREE_BASE TREE_BASE_SUM TREE_NAMES TREE_SKIP TREE_FOLD TREE_WHERE \
-          TREE_NOLOCK TREE_NOTES PROJ_MODE PROJ_COPY_CWD PROJ_NEW_LOCK PROJ_BASE PKG_LABEL
+          TREE_NOLOCK TREE_NOTES PROJ_MODE PROJ_COPY_CWD PROJ_NEW_LOCK PROJ_BASE PKG_LABEL INSTALL_ARGV
     TREE_NOTES=()
     UNCHECKED_REASON=""; UNCHECKED_HINT=""
     . "$SB/bin/add-gate.sh"; . "$SB/bin/add-project.sh"; . "$SB/bin/add-resolve-uv.sh"
@@ -222,7 +224,7 @@ fn_uv() {
     {
       declare -p FN_PRC FN_RRC FN_BASECMP FN_CWD FN_TMP UNCHECKED_REASON UNCHECKED_HINT USAGE_MSG
       for v in TREE_LOCKS TREE_MIN TREE_BASE TREE_BASE_SUM TREE_NAMES TREE_SKIP TREE_FOLD TREE_WHERE \
-               TREE_NOLOCK TREE_NOTES PROJ_MODE PROJ_COPY_CWD PROJ_NEW_LOCK PROJ_BASE PKG_LABEL; do
+               TREE_NOLOCK TREE_NOTES PROJ_MODE PROJ_COPY_CWD PROJ_NEW_LOCK PROJ_BASE PKG_LABEL INSTALL_ARGV; do
         if declare -p "$v" >/dev/null 2>&1; then declare -p "$v"; else printf 'unset %s\n' "$v"; fi
       done
     } > "$SB/fn.vars"
@@ -237,6 +239,9 @@ fn_load() {  # turns `declare -a X=…` into global assignments (bash 3.2: no -g
 # REVIEW FIXES (T13 review, 2026-12-02)
 ########################################################################################
 NOTE_AGAIN="uv resolves again at install; a release published since the check would not have been checked"
+NOTE_HELD="uv installs with the checked versions as constraints: the install is held to the checked tree; pyproject.toml keeps what you typed"
+NOTE_UVC="your UV_CONSTRAINT files are passed on to the install as well, so they still apply"
+notheld() { printf "the install is not held to the checked versions: uv.lock holds more than one version of '%s'" "$1"; }
 nonreg() { printf "'%s' in uv.lock does not come from a registry (%s); the scanner checks registry names only; not covered" "$1" "$2"; }
 lockx() {  # base name source-line → $SB/fx/lockx.toml: the base lock plus one block
   { cat "$1"; printf '\n[[package]]\nname = "%s"\nversion = "1.0"\nsource = %s\n' "$2" "$3"; } > "$SB/fx/lockx.toml"
@@ -291,13 +296,15 @@ check "R2 env: the compile saw no VIRTUAL_ENV, CONDA_PREFIX, UV_SYSTEM_PYTHON" "
 check "R4 tool: UV_PYTHON_DOWNLOADS=never for the compile" "UV_PYTHON_DOWNLOADS=never" "$(grep '^UV_PYTHON_DOWNLOADS=' "$STUBS/uv.env.resolve")"
 check "R4 tool: the install has no UV_PYTHON_DOWNLOADS" "! grep -q '^UV_PYTHON_DOWNLOADS=' \"\$STUBS/uv.env\""
 check "R5 tool: the re-resolution note" "has \"\$NOTE_AGAIN\" \"\$ADD_OUT\""
+check "R5 tool: no held note" "! has \"\$NOTE_HELD\" \"\$ADD_OUT\""
 cd "$P1" || exit 1
 uv_stub; uvsf lock "$AFTER"; osv "$SB/fx/spec-after"
 run_add uv add requests
 check "R4 project: exit 0" 0 "$ADD_RC"
 check "R4 project: UV_PYTHON_DOWNLOADS=never for uv add" "UV_PYTHON_DOWNLOADS=never" "$(grep '^UV_PYTHON_DOWNLOADS=' "$STUBS/uv.env.resolve")"
 check "R4 project: the install has no UV_PYTHON_DOWNLOADS" "! grep -q '^UV_PYTHON_DOWNLOADS=' \"\$STUBS/uv.env\""
-check "R5 project: the re-resolution note" "has \"\$NOTE_AGAIN\" \"\$ADD_OUT\""
+check "R5 project (D§16.1 b): the held note" "has \"\$NOTE_HELD\" \"\$ADD_OUT\""
+check "R5 project (D§16.1 b): no re-resolution note" "! has \"\$NOTE_AGAIN\" \"\$ADD_OUT\""
 cd "$W" || exit 1
 
 # --- R2. a user or system uv.toml with a [pip] table: the compile reads it, the install does not ---
@@ -733,11 +740,16 @@ P1TMP="$(cat "$STUBS/uv.tmp" 2>/dev/null)"
 check "project clean: uv ran in the copy" "$P1TMP/uv/proj" "$(cat "$STUBS/uv.cwd.1" 2>/dev/null || grep '^PWD=' "$STUBS/uv.env.resolve" | sed 's/^PWD=//')"
 check "project clean: UV_PROJECT_ENVIRONMENT under \$TMP/uv/" "UV_PROJECT_ENVIRONMENT=$P1TMP/uv/env" "$(grep '^UV_PROJECT_ENVIRONMENT=' "$STUBS/uv.env.resolve")"
 check "project clean: the copy holds the uv row only" "./.python-version ./pyproject.toml ./uv.lock ./uv.toml " "$(cat "$STUBS/uv.copylist")"
-check "project clean: install argv" "add requests --no-build" "$(argv_of 2)"
+check "project clean: install argv, held by the checked tree (D§16.1 b)" "add requests --no-build --constraints $P1TMP/uv/constraints.txt" "$(argv_of 2)"
+check "project clean: the constraints file = every registry package of the checked tree, exact" \
+  "$(printf '%s\n' certifi==2026.11.20 charset-normalizer==3.5.3 idna==2.10 requests==2.34.2 urllib3==2.8.0)" "$(cat "$STUBS/uv.constraints" 2>/dev/null)"
+check "project clean: the project itself is not constrained" "! grep -q u1proj \"\$STUBS/uv.constraints\""
+check "project clean: → installing line names the constraints" "has \"→ installing: uv add requests --no-build --constraints \$P1TMP/uv/constraints.txt\" \"\$ADD_OUT\""
 check "project clean: install in the user's folder" "$P1" "$(cat "$STUBS/uv.cwd")"
 check "project install env: no UV_PROJECT_ENVIRONMENT" "! grep -q '^UV_PROJECT_ENVIRONMENT=' \"\$STUBS/uv.env\""
 check "project install env: PATH holds no temp folder" "! grep '^PATH=' \"\$STUBS/uv.env\" | grep -q 'hiveguard-add\.'"
-check "project install env: the temp folder is gone" no "$(cat "$STUBS/uv.tmpexists" 2>/dev/null)"
+check "project install env: the temp folder is kept while the install runs (it holds the constraints)" yes "$(cat "$STUBS/uv.tmpexists" 2>/dev/null)"
+check "project install env: the temp folder is gone after the run" "[ -n \"\$P1TMP\" ] && [ ! -e \"\$P1TMP\" ]"
 check "project clean: the scanner got the copy's lockfile and the baseline" "$P1TMP/uv/proj/uv.lock $P1TMP/uv/before/uv.lock" "$(tr '\n' ' ' < "$STUBS/osv.L" | sed 's/ $//')"
 assert_tree_unchanged "$P1" "$SB/p1.before"
 FN_ORIG="$P1/uv.lock"; export FN_ORIG
@@ -766,8 +778,8 @@ check "project flags: exit 0" 0 "$ADD_RC"
 check "project flags: uv argv = specs, flags, then the two switches" \
   "add Foo_Bar[extra,other]>=1 requests==2.34.2 --dev --group g --optional=o --package p --index https://pypi.example/simple --no-sync --no-build" "$(argv_of 1)"
 check "project flags: label" "has 'checking Foo_Bar[extra,other]>=1, requests==2.34.2 (uv)' \"\$ADD_OUT\""
-check "project flags: install argv as typed + --no-build" \
-  "add Foo_Bar[extra,other]>=1 requests==2.34.2 --dev --group g --optional=o --package p --index https://pypi.example/simple --no-build" "$(argv_of 2)"
+check "project flags: install argv as typed + --no-build + the constraints" \
+  "add Foo_Bar[extra,other]>=1 requests==2.34.2 --dev --group g --optional=o --package p --index https://pypi.example/simple --no-build --constraints $(cat "$STUBS/uv.tmp" 2>/dev/null)/uv/constraints.txt" "$(argv_of 2)"
 uv_stub; uvsf lock "$AFTER"
 fn_uv "$P1" add 'Foo_Bar[extra]>=1' Requests; fn_load; . "$SB/fn.vars.sh"
 check "project fn: required names folded, without extras and version" "foo-bar requests" "${TREE_NAMES[*]-}"
@@ -785,7 +797,7 @@ uv_stub; uvsf lock "$AFTER"
 run_add uv add 'a[b]' --index 'https://x.example/[ab]'
 check "project glob-like spec: exit 0" 0 "$ADD_RC"
 check "project glob-like spec: uv argv as typed" "$(printf 'add\na[b]\n--index\nhttps://x.example/[ab]\n--no-sync\n--no-build')" "$(cat "$STUBS/uv.argv.1")"
-check "project glob-like spec: install argv as typed" "$(printf 'add\na[b]\n--index\nhttps://x.example/[ab]\n--no-build')" "$(cat "$STUBS/uv.argv.2" 2>/dev/null)"
+check "project glob-like spec: install argv as typed" "$(printf 'add\na[b]\n--index\nhttps://x.example/[ab]\n--no-build\n--constraints\n%s/uv/constraints.txt' "$(cat "$STUBS/uv.tmp" 2>/dev/null)")" "$(cat "$STUBS/uv.argv.2" 2>/dev/null)"
 cd "$P1" || exit 1
 
 # the builder: every flag combination ends in --no-sync --no-build
@@ -805,7 +817,8 @@ done
 check "project builder: --no-sync --no-build end every resolution argv (32 combinations)" "" "$bad"
 
 # refusals: flags and specs
-for args in "add x --frozen" "add --script s.py x" "add -r reqs.txt" "add --editable x" "add x --no-sync" "add x --raw-sources"; do
+for args in "add x --frozen" "add --script s.py x" "add -r reqs.txt" "add --editable x" "add x --no-sync" "add x --raw-sources" \
+            "add x --constraints c.txt" "add x --constraint c.txt" "add x -c c.txt" "add x --constraints=c.txt"; do
   uv_stub
   # shellcheck disable=SC2086
   run_add uv $args
@@ -1005,6 +1018,67 @@ check "uv.toml above: uv's cwd = PROJ_COPY_CWD" "${PROJ_COPY_CWD-}" "${FN_CWD-}"
 check "uv.toml above: the copy is not at \$TMP/uv/proj" "[ \"\$PROJ_COPY_CWD\" != \"\$FN_TMP/uv/proj\" ]"
 check "uv.toml above: UV_PROJECT_ENVIRONMENT = \$TMP/uv/env" "UV_PROJECT_ENVIRONMENT=$FN_TMP/uv/env" "$(grep '^UV_PROJECT_ENVIRONMENT=' "$STUBS/uv.env.resolve")"
 cd "$W" || exit 1
+
+# --- P12. the install held to the checked versions (D§16.1 b, 2026-12-03) --------------------------
+cd "$P1" || exit 1
+uv_stub; uvsf lock "$WSLOCK"; uvs lockpath ../uv.lock
+fn_uv "$WS/member" add requests; fn_load; . "$SB/fn.vars.sh"
+check "P12 workspace: install argv ends with the constraints" "uv add requests --no-build --constraints $FN_TMP/uv/constraints.txt" "${INSTALL_ARGV[*]-}"
+check "P12 workspace: members and the root are not constrained, registry packages are" \
+  "$(printf '%s\n' certifi==2026.11.20 charset-normalizer==3.5.3 idna==2.10 requests==2.34.2 urllib3==2.8.0)" "$(cat "$FN_TMP/uv/constraints.txt" 2>/dev/null)"
+check "P12 workspace: the held note, not the re-resolution note" "$NOTE_HELD" "${TREE_NOTES[*]-}"
+uv_stub; lockx "$AFTER" 'Foo.Bar' '{ registry = "https://pypi.org/simple" }'; uvsf lock "$SB/fx/lockx.toml"
+fn_uv "$P1" add requests; fn_load; . "$SB/fn.vars.sh"
+check "P12 name folded in the constraints" "0 1" "$FN_RRC $(grep -c -x 'foo-bar==1.0' "$FN_TMP/uv/constraints.txt" 2>/dev/null)"
+# two versions of one package (a split by platform or Python): not held, the note stays
+uv_stub; lockx "$AFTER" idna '{ registry = "https://pypi.org/simple" }'; uvsf lock "$SB/fx/lockx.toml"
+fn_uv "$P1" add requests; fn_load; . "$SB/fn.vars.sh"
+check "P12 two versions: resolve 0" 0 "$FN_RRC"
+check "P12 two versions: install argv without constraints" "uv add requests --no-build" "${INSTALL_ARGV[*]-}"
+check "P12 two versions: no constraints file" "[ ! -e \"\$FN_TMP/uv/constraints.txt\" ]"
+uv_stub; uvsf lock "$SB/fx/lockx.toml"; { cat "$SB/fx/spec-after"; printf '%s\n' '1 idna 1.0'; } > "$SB/fx/spec-2idna"; osv "$SB/fx/spec-2idna"
+run_add uv add requests
+check "P12 two versions, full run: exit 0, plain install" "0 add requests --no-build" "$ADD_RC $(argv_of 2)"
+check "P12 two versions, full run: the not-held line" "has \"\$(notheld idna)\" \"\$ADD_OUT\""
+check "P12 two versions, full run: the re-resolution note" "has \"\$NOTE_AGAIN\" \"\$ADD_OUT\""
+check "P12 two versions, full run: no held note" "! has \"\$NOTE_HELD\" \"\$ADD_OUT\""
+# the same version twice (two indexes): one line, held
+uv_stub; { cat "$AFTER"; printf '\n[[package]]\nname = "idna"\nversion = "2.10"\nsource = { registry = "https://mirror.example/simple" }\n'; } > "$SB/fx/lockdup.toml"; uvsf lock "$SB/fx/lockdup.toml"
+fn_uv "$P1" add requests; fn_load; . "$SB/fn.vars.sh"
+check "P12 same version twice: held, one line" "0 1" "$FN_RRC $(grep -c -x 'idna==2.10' "$FN_TMP/uv/constraints.txt" 2>/dev/null)"
+# a registry block the writer cannot read: fail closed
+for v in 'version = "1 0"' 'version = "1.0" # c' 'version = 1' ''; do
+  uv_stub; { cat "$AFTER"; printf '\n[[package]]\nname = "odd"\n%s\nsource = { registry = "https://pypi.org/simple" }\n' "$v"; } > "$SB/fx/lockodd.toml"; uvsf lock "$SB/fx/lockodd.toml"
+  fn_uv "$P1" add requests; fn_load; . "$SB/fn.vars.sh"
+  check "P12 registry block with '$v': could not be read" "1 the uv.lock written by 'uv add' could not be read" "$FN_RRC $UNCHECKED_REASON"
+done
+# a version line inside a sub-table does not count as the block's version
+uv_stub; { cat "$AFTER"; printf '\n[[package]]\nname = "odd"\nsource = { registry = "https://pypi.org/simple" }\n\n[package.metadata]\nversion = "9.9"\n'; } > "$SB/fx/locksub.toml"; uvsf lock "$SB/fx/locksub.toml"
+fn_uv "$P1" add requests; fn_load; . "$SB/fn.vars.sh"
+check "P12 version only in a sub-table: could not be read" "1 the uv.lock written by 'uv add' could not be read" "$FN_RRC $UNCHECKED_REASON"
+# the user's UV_CONSTRAINT: a flag on the command line replaces the variable, so its files are passed on
+export UV_CONSTRAINT="/abs/u1.txt rel/u2.txt"
+uv_stub; uvsf lock "$AFTER"
+fn_uv "$P1" add requests; fn_load; . "$SB/fn.vars.sh"
+unset UV_CONSTRAINT
+check "P12 UV_CONSTRAINT: both apply" "uv add requests --no-build --constraints /abs/u1.txt --constraints rel/u2.txt --constraints $FN_TMP/uv/constraints.txt" "${INSTALL_ARGV[*]-}"
+check "P12 UV_CONSTRAINT: the notes" "$NOTE_HELD $NOTE_UVC" "${TREE_NOTES[*]-}"
+export UV_CONSTRAINT=" "
+uv_stub; uvsf lock "$AFTER"
+fn_uv "$P1" add requests; fn_load; . "$SB/fn.vars.sh"
+unset UV_CONSTRAINT
+check "P12 UV_CONSTRAINT blank: only ours" "uv add requests --no-build --constraints $FN_TMP/uv/constraints.txt" "${INSTALL_ARGV[*]-}"
+# no change: still held
+P12="$HOME/proj/p12"; mkdir -p "$P12/.git"; pyproj "$P12"; cp "$AFTER" "$P12/uv.lock"
+uv_stub
+fn_uv "$P12" add requests; fn_load; . "$SB/fn.vars.sh"
+check "P12 no change: held" "uv add requests --no-build --constraints $FN_TMP/uv/constraints.txt" "${INSTALL_ARGV[*]-}"
+# the tool form is not changed: no constraints, the re-resolution note
+cd "$W" || exit 1
+uv_stub; uvsf req "$SB/fx/req-httpie.txt"
+fn_uv "$W" httpie --with rich; fn_load; . "$SB/fn.vars.sh"
+check "P12 tool form: not held" "uv tool install httpie --with rich --no-build" "${INSTALL_ARGV[*]-}"
+check "P12 tool form: the re-resolution note" "$NOTE_AGAIN" "${TREE_NOTES[*]-}"
 
 # --- no real uv ran: a real uv would have written its cache under the sandbox HOME --------------
 check "no real uv: no uv cache or data under the sandbox HOME" \

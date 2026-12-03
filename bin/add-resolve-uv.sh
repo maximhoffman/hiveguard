@@ -18,8 +18,9 @@
 # without VIRTUAL_ENV, CONDA_PREFIX, UV_SYSTEM_PYTHON and is stopped by a
 # user or system uv.toml with a [pip] table (the install does not read it);
 # --index takes https only, without credentials; both check calls run with
-# UV_PYTHON_DOWNLOADS=never. Both forms note that uv resolves again at
-# install (the gap is known, not closed here).
+# UV_PYTHON_DOWNLOADS=never. The tool form notes that uv resolves again at
+# install; the project form installs with the checked tree as constraints
+# (D§16.1 (b), 2026-12-03: _hgr_uv_hold).
 # Round 2: uv.lock headers are known byte for byte only; the tool form stops
 # when the temporary folder, or any folder above it, holds uv.toml, a
 # pyproject.toml with [tool.uv] or .python-version(s) (the same files in or
@@ -36,6 +37,9 @@ _HGR_UV_BUILD_HINT="uv had to run this project's build to resolve it; the check 
 _HGR_UV_NOTUND="is not understood by the check (uv)"
 _HGR_UV_NOTREG="is not a registry package (git, URL, file and alias installs are not covered)"
 _HGR_UV_NOTE_AGAIN="uv resolves again at install; a release published since the check would not have been checked"
+_HGR_UV_NOTE_HELD="uv installs with the checked versions as constraints: the install is held to the checked tree; pyproject.toml keeps what you typed"
+_HGR_UV_NOTE_UVC="your UV_CONSTRAINT files are passed on to the install as well, so they still apply"
+_HGR_UV_NOTHELD="the install is not held to the checked versions: uv.lock holds more than one version of"
 _HGR_UV_IDX_REASON="'--index' with a local folder or credentials is not covered"
 _HGR_UV_CONF_UNREAD="could not be read; uv reads its settings from it; not covered"
 _HGR_UV_UP_NAMES="uv.toml pyproject.toml .python-version .python-versions"
@@ -352,6 +356,85 @@ _hgr_uv_count_lock() {
   ' "$1"
 }
 
+# _hgr_uv_pins <uv.lock> <out> — writes `name==version` (pep503 name) for every
+# registry block of the lock to <out>, in lock order, one line per name: the
+# constraints file of D§16.1 (b). The project itself and workspace members
+# (editable / virtual) are not written; any other kind was already stopped by
+# _hgr_uv_count_lock. No marker and no extra is written: a constraint pins a
+# version only, and installs nothing by itself. Prints `MULTI name` and writes
+# nothing when a name has two different versions (a split by platform or
+# Python, which exact pins without markers cannot express). 1 when a registry
+# block has no version, several, one in another spelling, or there is none.
+_hgr_uv_pins() {
+  LC_ALL=C awk -v out="$2" '
+    function fold(s) { s = tolower(s); gsub(/[-_.]+/, "-", s); return s }
+    function close_block(  n) {
+      if (!inb) return
+      inb = 0
+      if (kind != "registry") return
+      if (nver != 1 || ver == "" || name == "") { bad = 1; return }
+      n = fold(name)
+      if (n in seen) { if (seen[n] != ver && multi == "") multi = n; return }
+      seen[n] = ver; order[++cnt] = n
+    }
+    /^[ \t]*\[/ {
+      if ($0 == "[[package]]") { close_block(); inb = 1; sb = 0; name = ""; kind = ""; ver = ""; nver = 0 }
+      else if ($0 ~ /^\[package(\.[a-z][a-z0-9-]*)+\]$/ || $0 ~ /^\[\[package(\.[a-z][a-z0-9-]*)+\]\]$/) sb = 1
+      else close_block()
+      next
+    }
+    inb && !sb && /^name = "/ { name = $0; sub(/^name = "/, "", name); sub(/"[ \t]*$/, "", name); next }
+    inb && !sb && /^source = \{ / { kind = $0; sub(/^source = \{ /, "", kind); sub(/ = ".*$/, "", kind); next }
+    inb && !sb && /^version[ \t]*=/ {
+      nver++
+      if ($0 ~ /^version = "[A-Za-z0-9.+!_-]+"$/) { ver = $0; sub(/^version = "/, "", ver); sub(/"$/, "", ver) }
+      else bad = 1
+      next
+    }
+    END {
+      close_block()
+      if (bad) exit 1
+      if (multi != "") print "MULTI " multi
+      else if (cnt < 1) exit 1
+      else for (i = 1; i <= cnt; i++) print order[i] "==" seen[order[i]] > out
+    }
+  ' "$1"
+}
+
+# _hgr_uv_hold — D§16.1 (b), owner decision 2026-12-03: the project form's
+# install gets the checked tree as a constraints file in the run's temp folder
+# (safe-add keeps that folder while an install command names a path inside it).
+# uv takes the user's UV_CONSTRAINT only when no --constraints flag is given,
+# so its files are handed on as flags as well, split at blanks as uv splits
+# them: both apply. Sets INSTALL_ARGV and the note; with two versions of one
+# name, keeps the plain install and the re-resolution note.
+_hgr_uv_hold() {
+  local f="$TMP/uv/constraints.txt" r rest e nuc=0
+  local -a uc
+  uc=()
+  r="$(_hgr_uv_pins "$PROJ_NEW_LOCK" "$f")" || { rm -f "$f"; UNCHECKED_REASON="$_HGR_UV_UNREAD_LOCK"; UNCHECKED_HINT=""; return 1; }
+  case "$r" in
+    "MULTI "*)
+      rm -f "$f"
+      TREE_NOTES+=("$_HGR_UV_NOTHELD '${r#MULTI }'" "$_HGR_UV_NOTE_AGAIN")
+      return 0 ;;
+    '') ;;
+    *) rm -f "$f"; UNCHECKED_REASON="$_HGR_UV_UNREAD_LOCK"; UNCHECKED_HINT=""; return 1 ;;
+  esac
+  [ -f "$f" ] && [ -s "$f" ] || { UNCHECKED_REASON="$_HGR_UV_UNREAD_LOCK"; UNCHECKED_HINT=""; return 1; }
+  rest="${UV_CONSTRAINT:-}"
+  while [ -n "$rest" ]; do
+    e="${rest%% *}"
+    if [ "$e" = "$rest" ]; then rest=""; else rest="${rest#* }"; fi
+    [ -n "$e" ] || continue
+    uc+=(--constraints "$e"); nuc=$((nuc + 1))
+  done
+  INSTALL_ARGV=(uv "${USER_ARGS[@]}" --no-build ${uc[@]+"${uc[@]}"} --constraints "$f")
+  TREE_NOTES+=("$_HGR_UV_NOTE_HELD")
+  [ "$nuc" = 0 ] || TREE_NOTES+=("$_HGR_UV_NOTE_UVC")
+  return 0
+}
+
 # _hgr_uv_conf_one <file> [optional] — 1 with the reason when a uv settings
 # file has a [pip] table (the compile reads it, `uv tool install` does not) or
 # cannot be read; a missing optional file is fine.
@@ -557,12 +640,13 @@ _hgr_uv_project() {
   TREE_FOLD=pep503
   TREE_WHERE="resolved by uv in a throwaway copy of this project ($root) — your project was not touched"
   [ -n "$PROJ_BASE" ] || TREE_NOLOCK=uv.lock
-  TREE_NOTES=("$_HGR_UV_NOTE_AGAIN")
+  TREE_NOTES=()
   if [ "${PROJ_NOCHANGE:-}" = 1 ]; then
     names=""
     for a in "${_HGR_UV_NAMES[@]}"; do names="${names:+$names, }$a"; done
-    TREE_NOTES=("this add changes nothing: $names already in $PROJ_LOCK_NAME; checked as the lockfile has it" "$_HGR_UV_NOTE_AGAIN")
+    TREE_NOTES=("this add changes nothing: $names already in $PROJ_LOCK_NAME; checked as the lockfile has it")
   fi
+  _hgr_uv_hold || return 1
   return 0
 }
 

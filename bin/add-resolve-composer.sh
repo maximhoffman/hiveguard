@@ -142,10 +142,16 @@ hg_plan_composer() {
 
 # _hgr_composer_gpkgs <file> <M|I> — the global packages of a Composer home:
 # its composer.json (M) or vendor/composer/installed.json (I). Global plugins
-# run with the real install but not with the check, so any global package
-# that may be a plugin stops the run. A missing file passes.
+# run with the real install but not with the check, so an installed global
+# package of type composer-plugin stops the run (D§16.3 (b), 2026-12-03: a
+# global package that is not a plugin does not run in Composer and no longer
+# stops). M only reads the manifest and sets _HGR_COMPOSER_GREQ: "S" when it
+# requires packages, "V" when it also sets its own vendor folder, "" when it
+# requires none; _hgr_composer_globals decides from that whether the list of
+# installed packages must be there. A missing file passes.
 _hgr_composer_gpkgs() {
   local f="$1" shown out rc d="$TMP/composer"
+  [ "$2" != M ] || _HGR_COMPOSER_GREQ=""
   [ -e "$f" ] || [ -L "$f" ] || return 0
   shown="$f"
   case "$f" in "$HOME"/*) shown="~${f#"$HOME"}" ;; esac
@@ -154,8 +160,9 @@ _hgr_composer_gpkgs() {
     out="$(jq -r '
       def some($k): (.[$k] // {}) | if type == "object" then length > 0 else error("\($k) is not an object") end;
       if type != "object" then error("not a JSON object")
-      elif some("require") or some("require-dev") then "S"
-      elif (.config // {}) | if type == "object" then has("allow-plugins") else error("config is not an object") end then "S"
+      elif ((.config // {}) | type) != "object" then error("config is not an object")
+      elif some("require") or some("require-dev") then
+        (if (.config // {}) | has("vendor-dir") then "V" else "S" end)
       else "" end' "$f" 2> "$d/global.err")" || rc=$?
   else
     out="$(jq -r '
@@ -170,12 +177,14 @@ _hgr_composer_gpkgs() {
     UNCHECKED_REASON="your global Composer configuration ($shown) could not be read: $(hg_first_line "$d/global.err" '.')"
     return 1
   fi
-  [ -n "$out" ] || return 0
   if [ "$2" = M ]; then
-    UNCHECKED_REASON="$shown may install global Composer plugins, which the check runs without; not covered"
-  else
-    UNCHECKED_REASON="$shown installs the global Composer plugin '$out', which the check runs without; not covered"
+    case "$out" in
+      ''|S|V) _HGR_COMPOSER_GREQ="$out"; return 0 ;;
+      *) UNCHECKED_REASON="your global Composer configuration ($shown) could not be read"; return 1 ;;
+    esac
   fi
+  [ -n "$out" ] || return 0
+  UNCHECKED_REASON="$shown installs the global Composer plugin '$out', which the check runs without; not covered"
   return 1
 }
 
@@ -219,8 +228,29 @@ _hgr_composer_globals() {
 $out
 EOF
   done
+  # Global packages: the list of installed ones decides (D§16.3 (b)). When
+  # the global composer.json requires packages and that list is missing, or
+  # may lie elsewhere (its own vendor-dir, COMPOSER_VENDOR_DIR), whether one
+  # is a plugin cannot be told: the run stops (fail closed).
   for h in "${homes[@]}"; do
     _hgr_composer_gpkgs "$h/composer.json" M || return 1
+    if [ -n "$_HGR_COMPOSER_GREQ" ]; then
+      shown="$h/composer.json"
+      case "$shown" in "$HOME"/*) shown="~${shown#"$HOME"}" ;; esac
+      if [ "$_HGR_COMPOSER_GREQ" = V ]; then
+        UNCHECKED_REASON="$shown requires global packages and sets its own vendor-dir; the check reads which of them are Composer plugins only from vendor/composer/installed.json; not covered"
+        return 1
+      fi
+      if [ -n "${COMPOSER_VENDOR_DIR:-}" ]; then
+        UNCHECKED_REASON="$shown requires global packages and COMPOSER_VENDOR_DIR is set; the check reads which of them are Composer plugins only from vendor/composer/installed.json; not covered"
+        return 1
+      fi
+      f="$h/vendor/composer/installed.json"
+      if [ ! -e "$f" ] && [ ! -L "$f" ]; then
+        UNCHECKED_REASON="$shown requires global packages, but the list of installed ones (vendor/composer/installed.json) is missing; the check cannot tell whether one is a Composer plugin, which the check runs without; not covered"
+        return 1
+      fi
+    fi
     _hgr_composer_gpkgs "$h/vendor/composer/installed.json" I || return 1
   done
   return 0

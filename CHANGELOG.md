@@ -18,8 +18,9 @@ adhere to [Semantic Versioning](https://semver.org/).
   apply to an unchecked run.
 - **Install pinned to what was checked.** A package typed without a version (npm, pnpm,
   yarn, bun, cargo, go), or the whole tree (pip), is installed at exactly the version that
-  was scanned, and the output says so. Managers that resolve again at install (uv, gem,
-  Composer) say that instead.
+  was scanned, and the output says so. `uv add` gets the checked versions as constraints.
+  Managers that resolve again at install (the uv tool form, gem, Composer) say that
+  instead.
 - **New exit codes.** `3` for "could not be checked" and `4` for "the check passed but the
   install failed"; `1` stays for a malicious or critical finding.
 - **The report says where a vulnerable package comes from.** Where the origin is known, a
@@ -80,8 +81,9 @@ adhere to [Semantic Versioning](https://semver.org/).
 - A clean answer does not cover everything an install does. Some managers resolve the
   dependencies again at install, scripts and build code run at install, and OSV knows only
   known issues. The README section "What a clean answer does not cover" lists the limits
-  per manager; a few setups (for example pip below Python 3.11 in a folder with importable
-  files) stop with "could not be checked" rather than guess.
+  per manager; a few setups (for example Composer with a global plugin) stop with "could
+  not be checked" rather than guess. pip is checked and installed from an empty folder, so
+  a project's own files cannot load in place of pip's code on any Python version.
 
 ## [1.9.1] - 2026-10-22
 
