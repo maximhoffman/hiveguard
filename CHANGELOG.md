@@ -7,6 +7,36 @@ adhere to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **`hiveguard add` compares what was installed with what was checked.** After an install
+  with npm, pnpm, Yarn, bun, Composer or `uv add`, the lockfile the manager wrote in the
+  project is compared with the checked tree. Equal trees get one confirming line. Packages
+  that only the install brought are listed and scanned at once: a malicious or critical
+  finding ends the run with 1 (0 with `--force`), a scan that cannot run with 3. Entries
+  that do not come from a registry (git, archive URL, local folder) and were not in the
+  checked tree cannot be scanned: they are listed and the run ends with 3 (0 with
+  `--allow-unchecked`). In all these cases the install has already happened, and the
+  output says so. Packages are matched by name and version only; pnpm lockfiles before
+  version 6 and a project with only `bun.lockb` are not compared, which is said in the
+  output.
+
+### Changed
+- **`hiveguard add composer` checks Symfony projects that pin their Symfony version.**
+  A project with `extra.symfony.require` (such as `8.1.*`) used to stop as "could not be
+  checked". The check now keeps the Symfony packages the Flex plugin limits inside that
+  pin itself, reading Flex's version index from GitHub as data and still running no plugin
+  code; a live comparison matched a Flex install package for package. Pins in other forms,
+  a differing `SYMFONY_REQUIRE`, another Flex index, a Flex version other than 2.12, or an
+  index that cannot be downloaded still stop with a reason.
+
+### Fixed
+- **`hiveguard add gem install` explains a failed install on a system Ruby.** When the
+  check passed and the install fails because Ruby's gem folder is not writable (macOS
+  system Ruby), the output now says so and suggests `--user-install` or a Ruby of your
+  own. The command itself is never changed.
+
+## [1.10.0] - 2026-12-04
+
+### Added
 - **`hiveguard add` checks the whole dependency tree for ten managers.** npm, pnpm, yarn,
   bun, pip, uv, gem, cargo, go and Composer each resolve the tree with their own resolver,
   without installing and without running code from the candidate packages, and OSV scans
