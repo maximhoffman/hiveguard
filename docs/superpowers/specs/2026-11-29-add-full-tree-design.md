@@ -4181,6 +4181,22 @@ stage.
 - **Decided by the owner, 2026-12-03: (c), as its own task after the merge.**
   First step: look at whether the guard's catalogue holds Python packages; if it
   does not, nothing is built and the note stays.
+- **Built, 2026-12-04.** The catalogue held 11 Python entries (`pypi`; also 123
+  rubygems, 4 packagist, 2 go, 719 npm), so (c) was built. After pip's report is
+  read, every checked `name==version` is compared with the guard's catalogue: the
+  folder `BB_CATALOG` names (empty or unset: `~/bumblebee-src/threat_intel`, as in
+  the guard), every `*.json`, the entries of ecosystem `pypi`; names in PyPI's
+  normal form on both sides, versions as written. A hit is a malicious finding:
+  `✖ <name>@<version> is in the bumblebee guard's catalogue of compromised packages
+  (<file>)`, nothing installed, exit 1, `--force` overrides it as for `MAL-`; if
+  the scan could not run as well, `--force` alone does not apply and
+  `--allow-unchecked` is needed too. A clean comparison replaces the note with
+  `… hiveguard compared the checked versions with its catalogue instead (N entries
+  for Python in <folder>)`. A missing or unreadable folder, a folder without
+  `*.json`, or a file that is not valid JSON (or not in the catalogue's form)
+  never stops the run and is never called consulted: the note says why; a hit in
+  the files that could be read still counts. The unchecked install after a
+  refused argument compares nothing and keeps its note.
 
 ### 16.7 Three entries in your Go module cache
 
