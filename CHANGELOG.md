@@ -6,6 +6,8 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-04
+
 ### Added
 - **`hiveguard add` checks the whole dependency tree for ten managers.** npm, pnpm, yarn,
   bun, pip, uv, gem, cargo, go and Composer each resolve the tree with their own resolver,
