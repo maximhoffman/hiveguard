@@ -23,6 +23,7 @@ add_seal_fallback paste
 mkdir -p "$SB/tmp" "$SB/fx"
 export TMPDIR="$SB/tmp"
 unset COMPOSER COMPOSER_HOME COMPOSER_NO_SECURITY_BLOCKING XDG_CONFIG_HOME HIVEGUARD_ADD_TIMEOUT
+unset SYMFONY_REQUIRE SYMFONY_ENDPOINT COMPOSER_PREFER_DEV_OVER_PRERELEASE
 cd "$SB/work" || exit 1
 
 RESOLVER="$HG_REPO/bin/add-resolve-composer.sh"
@@ -47,7 +48,7 @@ has() { case "$2" in *"$1"*) return 0 ;; *) return 1 ;; esac; }
 #   $STUBS/cz.binary  print binary noise as the "lockfile"
 cz() {
   stub_reset composer
-  rm -f "$STUBS"/cz.* "$STUBS"/composer.env.* "$STUBS"/composer.cwd.*
+  rm -f "$STUBS"/cz.* "$STUBS"/composer.env.* "$STUBS"/composer.cwd.* "$STUBS"/composer.json.*
   [ -n "${1:-}" ] && cp "$1" "$STUBS/cz.lock"
   printf '%s\n' "$2" > "$STUBS/cz.rc"
   [ -n "${3:-}" ] && cp "$3" "$STUBS/cz.out"
@@ -58,6 +59,7 @@ pwd -P > "$_d/composer.cwd.$HG_STUB_CALL"
 _res=0
 for _a in "$@"; do [ "$_a" = "--no-install" ] && _res=1; done
 if [ "$_res" = 1 ]; then
+  [ -f composer.json ] && cp composer.json "$_d/composer.json.$HG_STUB_CALL"
   [ -f "$_d/cz.sleep" ] && sleep "$(cat "$_d/cz.sleep")"
   if [ -f "$_d/cz.svn" ]; then
     case "$(cat "$_d/cz.svn")" in
@@ -632,8 +634,9 @@ pcase() {  # label composer.json expect(stop|run) [needle]
     check "7 $1: the check runs" "[ \"\$ADD_RC\" = 0 ] && has 'checked and clean' \"\$ADD_OUT\""
   fi
 }
-FLEX="this project pins Symfony versions through the Flex plugin (extra.symfony.require); the check runs without plugins and would resolve another tree; not covered"
+FLEX="this project pins Symfony versions through the Flex plugin (extra.symfony.require), but the check cannot tell that Flex runs at install (it must be allowed in allow-plugins and locked in composer.lock); not covered"
 pcase "extra.symfony.require" '{"require":{"psr/log":"^1.1"},"extra":{"symfony":{"require":"6.4.*"}}}' stop "$FLEX"
+# allowed, but this project has no composer.lock with symfony/flex (section 12 has the rest)
 pcase "flex allowed with extra.symfony.require" '{"config":{"allow-plugins":{"symfony/flex":true}},"extra":{"symfony":{"require":"6.4.*","allow-contrib":false}}}' stop "$FLEX"
 pcase "extra.symfony without require" '{"config":{"allow-plugins":{"symfony/flex":true}},"extra":{"symfony":{"allow-contrib":false}}}' run
 pcase "extra.merge-plugin" '{"extra":{"merge-plugin":{"include":["modules/*/composer.json"]}}}' stop "this project merges other composer.json files through the merge plugin (extra.merge-plugin); the check runs without plugins and would resolve another tree; not covered"
@@ -930,6 +933,167 @@ check "11 sealed: the fake host composer, php and svn never ran" "[ ! -e \"\$FH/
 cp "$SB/safe-add.sealed" "$SB/bin/safe-add"; rm -f "$SB/safe-add.sealed"
 _ADD_FALLBACK="$_ADD_FALLBACK_KEEP"
 rm -rf "$FH"
+
+# ============================================================================
+# 12. the Symfony Flex pin (D§16.3 (b), probe of 2026-12-04): the check puts
+#     the pin into the copy's composer.json as conflict rules
+# ============================================================================
+FLEX_MAIN_URL="https://raw.githubusercontent.com/symfony/recipes/flex/main/index.json"
+FLEX_CONTRIB_URL="https://raw.githubusercontent.com/symfony/recipes-contrib/flex/main/index.json"
+# The index: console has 8.1 and others (restricted), only81 has 8.1 alone and
+# old has no 8.1 (both left alone by Flex), the bridge keeps its pre-6.4 versions.
+printf '%s\n' '{"recipes":{},"versions":{"lts":"7.4","next":"8.3","splits":{"symfony/console":["7.4","8.0","8.1","8.2"],"symfony/only81":["8.1"],"symfony/old":["5.4","6.4"],"symfony/psr-http-message-bridge":["6.4","7.4","8.1","8.2"],"symfony/http-client":["8.0","8.1"]}}}' > "$SB/fx/flex-main.json"
+printf '%s\n' '{"recipes":{},"versions":[]}' > "$SB/fx/flex-contrib.json"
+# curl stub: serves the two index files by URL; $STUBS/curl.mode = fail | nosplits | oddline | notjson
+stub_curl() {
+  stub_reset curl
+  rm -f "$STUBS/curl.mode"
+  [ -n "${1:-}" ] && printf '%s\n' "$1" > "$STUBS/curl.mode"
+  stub_script curl <<EOF
+_o=""; _u=""; _prev=""
+for _a in "\$@"; do [ "\$_prev" = "-o" ] && _o="\$_a"; _u="\$_a"; _prev="\$_a"; done
+_m="\$(cat "\$_d/curl.mode" 2>/dev/null)"
+[ "\$_m" = fail ] && { echo "curl: (6) Could not resolve host: raw.githubusercontent.com" >&2; exit 6; }
+case "\$_u" in
+  $FLEX_MAIN_URL) _f=$(_add_sq "$SB/fx/flex-main.json") ;;
+  $FLEX_CONTRIB_URL) _f=$(_add_sq "$SB/fx/flex-contrib.json") ;;
+  *) echo "curl: (22) unexpected URL" >&2; exit 22 ;;
+esac
+case "\$_m" in
+  nosplits) printf '{"versions":{"lts":"7.4"}}\n' > "\$_o" ;;
+  oddline) printf '{"versions":{"splits":{"symfony/console":["8.1","8.x"]}}}\n' > "\$_o" ;;
+  notjson) printf '<html>\n' > "\$_o" ;;
+  *) cp "\$_f" "\$_o" ;;
+esac
+exit 0
+EOF
+}
+# The project's lockfile: psr/log, symfony/flex 2.12.0 and symfony/console 8.1.3.
+jq '.packages += [{"name":"symfony/flex","version":"v2.12.0","type":"composer-plugin","dist":{"type":"zip","url":"https://api.github.com/repos/symfony/flex/zipball/x"}},
+                  {"name":"symfony/console","version":"v8.1.3","type":"library","dist":{"type":"zip","url":"https://api.github.com/repos/symfony/console/zipball/x"}}]' \
+  "$HG_FIX/composer-project-before.lock.json" > "$SB/fx/flex-before.lock.json"
+jq --slurpfile b "$SB/fx/flex-before.lock.json" '.packages = ($b[0].packages + [.packages[] | select(.name == "monolog/monolog")])' \
+  "$HG_FIX/composer-project-after.lock.json" > "$SB/fx/flex-after.lock.json"
+spec "$SB/spec-flex" <<'EOF'
+1 monolog/monolog 2.11.1
+1 psr/log 1.1.4
+1 symfony/flex v2.12.0
+1 symfony/console v8.1.3
+2 psr/log 1.1.4
+2 symfony/flex v2.12.0
+2 symfony/console v8.1.3
+EOF
+FLEX_JSON='{"require":{"psr/log":"^1.1","symfony/flex":"^2","symfony/console":"8.1.*"},"conflict":{"symfony/symfony":"*"},"config":{"allow-plugins":{"symfony/flex":true,"symfony/runtime":true}},"extra":{"symfony":{"allow-contrib":false,"require":"8.1.*"}}}'
+flexproj() {  # [jq filter on composer.json] [jq filter on composer.lock]
+  cd "$SB/work" && rm -rf "$P" && mkdir -p "$P"
+  printf '%s\n' "$FLEX_JSON" | jq "${1:-.}" > "$P/composer.json"
+  jq "${2:-.}" "$SB/fx/flex-before.lock.json" > "$P/composer.lock"
+  cd "$P" || exit 1
+  cz "$SB/fx/flex-after.lock.json" 0
+  stub_osv 0 "$SB/spec-flex"
+  stub_curl "${FLEX_CURL:-}"
+}
+PIN_NOTE='Symfony packages limited to 8.1.*, as the Flex plugin does at install (extra.symfony.require)'
+PIN_HINT='the check limited Symfony packages to 8.1.*, as Flex does; a constraint in composer.json outside that pin is not covered'
+
+flexproj
+snapshot_tree "$P" "$SB/flexproj.before"
+run_add composer monolog/monolog
+check "12 pin: exit 0, checked and clean" "[ \"\$ADD_RC\" = 0 ] && has 'checked and clean' \"\$ADD_OUT\""
+check "12 pin: the note names the pin" "has \"\$PIN_NOTE\" \"\$ADD_OUT\""
+check "12 pin: curl fetched the two index files" 2 "$(stub_calls curl)"
+check "12 pin: first the recipes index" "grep -q -x -F '$FLEX_MAIN_URL' \"\$STUBS/curl.argv.1\""
+check "12 pin: then the contrib index" "grep -q -x -F '$FLEX_CONTRIB_URL' \"\$STUBS/curl.argv.2\""
+check "12 pin: curl ignores ~/.curlrc and takes https only" "grep -q -x -F -e '-q' \"\$STUBS/curl.argv.1\" && grep -q -x -F -e '=https' \"\$STUBS/curl.argv.1\""
+J="$STUBS/composer.json.1"
+check "12 pin: console restricted" '<8.1 || >=8.2' "$(jq -r '.conflict["symfony/console"]' "$J" 2>/dev/null)"
+check "12 pin: http-client restricted" '<8.1 || >=8.2' "$(jq -r '.conflict["symfony/http-client"]' "$J" 2>/dev/null)"
+check "12 pin: the bridge keeps its versions below 6.4" '>=6.4, <8.1 || >=8.2' "$(jq -r '.conflict["symfony/psr-http-message-bridge"]' "$J" 2>/dev/null)"
+check "12 pin: a split with 8.1 only is left alone" "null" "$(jq -r '.conflict["symfony/only81"]' "$J" 2>/dev/null)"
+check "12 pin: a split without 8.1 is left alone" "null" "$(jq -r '.conflict["symfony/old"]' "$J" 2>/dev/null)"
+check "12 pin: the project's own conflict kept" '*' "$(jq -r '.conflict["symfony/symfony"]' "$J" 2>/dev/null)"
+check "12 pin: the rest of composer.json unchanged" "$(printf '%s\n' "$FLEX_JSON" | jq -S 'del(.conflict)')" "$(jq -S 'del(.conflict)' "$J" 2>/dev/null)"
+check "12 pin: the resolution prefers dev over prerelease, as Flex sets it" "grep -q -x 'COMPOSER_PREFER_DEV_OVER_PRERELEASE=1' \"\$STUBS/composer.env.1\""
+check "12 pin: the resolution still runs without plugins" "grep -q -x -e '--no-plugins' \"\$STUBS/composer.argv.1\""
+check "12 pin: install argv is the user's words" "$(printf 'require\nmonolog/monolog\n')" "$(cat "$STUBS/composer.argv")"
+check "12 pin: install env gets no added variable" "! grep -q '^COMPOSER_PREFER_DEV_OVER_PRERELEASE=' \"\$STUBS/composer.env\""
+assert_tree_unchanged "$P" "$SB/flexproj.before"
+
+# the pin from SYMFONY_REQUIRE as well, equal → runs
+flexproj
+SYMFONY_REQUIRE='8.1.*' run_add composer monolog/monolog
+check "12 SYMFONY_REQUIRE equal to the pin: runs" "[ \"\$ADD_RC\" = 0 ] && has \"\$PIN_NOTE\" \"\$ADD_OUT\""
+
+# a resolution failure with the pin applied carries the pin hint
+flexproj
+printf 'Your requirements could not be resolved.\n  Problem 1\n    - Root composer.json requires symfony/clock ^8.0 -> satisfiable by symfony/clock[v8.2.0].\n' > "$SB/fx/pin-fail.err"
+cz "" 2 "" "$SB/fx/pin-fail.err"
+run_add composer 'symfony/clock:^8.0'
+check "12 pin, resolution fails: exit 3" 3 "$ADD_RC"
+check "12 pin, resolution fails: the pin hint" "has \"\$PIN_HINT\" \"\$ADD_OUT\""
+
+# stops: each before Composer runs
+fcase() {  # label expect-needle [composer.json filter] [lock filter] [env assignment] [args…]
+  local _l="$1" _n="$2" _jf="${3:-.}" _lf="${4:-.}" _e="${5:-}"
+  shift 5
+  flexproj "$_jf" "$_lf"
+  if [ -n "$_e" ]; then
+    env "$_e" PATH="$HG_TEST_PATH" bash "$SB/bin/safe-add" composer "$@" > "$SB/add.out" 2> "$SB/add.err"; ADD_RC=$?
+    ADD_OUT="$(_add_strip < "$SB/add.out")"
+  else
+    run_add composer "$@"
+  fi
+  check "12 $_l: exit 3" 3 "$ADD_RC"
+  _fx="NOT CHECKED — $_n"
+  check "12 $_l: reason" "has \"\$_fx\" \"\$ADD_OUT\""
+  check "12 $_l: resolution not run" 0 "$(stub_calls composer)"
+}
+fcase "SYMFONY_REQUIRE differs" "SYMFONY_REQUIRE ('8.2.*') differs from this project's extra.symfony.require ('8.1.*'); the check cannot tell which pin Flex applies; not covered" . . 'SYMFONY_REQUIRE=8.2.*' monolog/monolog
+fcase "SYMFONY_REQUIRE without extra.symfony.require" "SYMFONY_REQUIRE is set and this project uses the Flex plugin; the check applies a Symfony pin only from extra.symfony.require in composer.json; not covered" 'del(.extra.symfony.require)' . 'SYMFONY_REQUIRE=8.1.*' monolog/monolog
+fcase "pin ^8.1" "this project pins Symfony versions through Flex as '^8.1'; the check applies only the form X.Y.* (such as 8.1.*); not covered" '.extra.symfony.require = "^8.1"' . '' monolog/monolog
+fcase "pin 8.1" "this project pins Symfony versions through Flex as '8.1'; the check applies only the form X.Y.*" '.extra.symfony.require = "8.1"' . '' monolog/monolog
+fcase "pin 10.1.*" "this project pins Symfony versions through Flex as '10.1.*'; the check applies only the form X.Y.*" '.extra.symfony.require = "10.1.*"' . '' monolog/monolog
+fcase "pin not a string" "this project pins Symfony versions through Flex as '(not a string)'" '.extra.symfony.require = 8.1' . '' monolog/monolog
+fcase "flex not allowed" "$FLEX" 'del(.config["allow-plugins"]["symfony/flex"])' . '' monolog/monolog
+fcase "flex allowed false" "$FLEX" '.config["allow-plugins"]["symfony/flex"] = false' . '' monolog/monolog
+fcase "flex not locked" "$FLEX" . 'del(.packages[] | select(.name == "symfony/flex"))' '' monolog/monolog
+fcase "flex 2.11" "this project locks Symfony Flex v2.11.0; the check reproduces the Symfony pin of Flex 2.12 only; not covered" . '(.packages[] | select(.name == "symfony/flex") | .version) = "v2.11.0"' '' monolog/monolog
+fcase "endpoint in extra" "this project or SYMFONY_ENDPOINT points Flex at another index; the check reads only the default Symfony Flex index; not covered" '.extra.symfony.endpoint = ["https://example.invalid/index.json","flex://defaults"]' . '' monolog/monolog
+fcase "SYMFONY_ENDPOINT" "this project or SYMFONY_ENDPOINT points Flex at another index" . . 'SYMFONY_ENDPOINT=https://example.invalid/index.json' monolog/monolog
+fcase "minimum-stability dev" "this project sets minimum-stability 'dev'; the check applies the Flex pin only with stable packages; not covered" '.["minimum-stability"] = "dev"' . '' monolog/monolog
+fcase "symfony/symfony required" "this project requires symfony/symfony, which Flex treats apart from its pin; not covered" '.require["symfony/symfony"] = "8.1.*" | del(.conflict)' . '' monolog/monolog
+fcase "--prefer-lowest" "--prefer-lowest with a Flex pin is not covered by the check" . . '' monolog/monolog --prefer-lowest
+fcase "own conflict on a restricted split" "this project's composer.json already declares a conflict for symfony/console; the check cannot add the Flex pin to it; not covered" '.conflict["symfony/console"] = "<8.1.2"' . '' monolog/monolog
+fcase "locked outside the pin" "composer.lock holds symfony/console v8.0.5, outside this project's Symfony pin 8.1.*; Flex keeps it and the check cannot; not covered" . '(.packages[] | select(.name == "symfony/console") | .version) = "v8.0.5"' '' monolog/monolog
+FLEX_CURL=fail fcase "index not fetched" "the Symfony Flex index could not be fetched (curl: (6) Could not resolve host: raw.githubusercontent.com); the check needs it to apply this project's Symfony pin" . . '' monolog/monolog
+FLEX_CURL=nosplits fcase "index without splits" "the Symfony Flex index could not be read: the index has no splits" . . '' monolog/monolog
+FLEX_CURL=oddline fcase "index with an odd line" "the Symfony Flex index could not be read: the index lists symfony/console with versions the check does not understand" . . '' monolog/monolog
+FLEX_CURL=notjson fcase "index not JSON" "the Symfony Flex index could not be read" . . '' monolog/monolog
+
+# the bridge locked below 6.4 is kept by Flex and by the check
+flexproj . '.packages += [{"name":"symfony/psr-http-message-bridge","version":"v2.3.1","type":"symfony-bridge","dist":{"type":"zip","url":"https://api.github.com/repos/symfony/psr-http-message-bridge/zipball/x"}}]'
+run_add composer monolog/monolog
+check "12 bridge locked at 2.3.1: runs" "[ \"\$ADD_RC\" = 0 ] && has \"\$PIN_NOTE\" \"\$ADD_OUT\""
+
+# SYMFONY_REQUIRE in a project without Flex anywhere: nothing to apply
+cd "$SB/work" && newproj "$P" "$HG_FIX/composer-project-before.lock.json" && cd "$P"
+cz "$HG_FIX/composer-project-after.lock.json" 0
+stub_osv 0 "$SB/spec-after-1"
+stub_curl
+SYMFONY_REQUIRE='8.1.*' run_add composer monolog/monolog
+check "12 SYMFONY_REQUIRE, no Flex in the project: runs, no pin" "[ \"\$ADD_RC\" = 0 ] && ! has 'Symfony packages limited' \"\$ADD_OUT\""
+check "12 SYMFONY_REQUIRE, no Flex in the project: no index fetched" 0 "$(stub_calls curl)"
+check "12 SYMFONY_REQUIRE, no Flex: no conflict added" "null" "$(jq -r '.conflict' "$STUBS/composer.json.1" 2>/dev/null)"
+
+# curl missing
+flexproj
+stub_reset curl
+if no_real curl; then
+  run_add composer monolog/monolog
+  check "12 curl missing: exit 3, curl is not installed" "[ \"\$ADD_RC\" = 3 ] && has 'NOT CHECKED — curl is not installed' \"\$ADD_OUT\""
+fi
+cd "$SB/work" || exit 1
+rm -rf "$P"
 
 assert_tree_unchanged "$SB/work" "$SB/work.before"
 check "nothing left in TMPDIR at the end" "" "$(ls "$SB/tmp")"
