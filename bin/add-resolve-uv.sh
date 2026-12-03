@@ -39,7 +39,9 @@ _HGR_UV_NOTREG="is not a registry package (git, URL, file and alias installs are
 _HGR_UV_NOTE_AGAIN="uv resolves again at install; a release published since the check would not have been checked"
 _HGR_UV_NOTE_HELD="uv installs with the checked versions as constraints: the install is held to the checked tree; pyproject.toml keeps what you typed"
 _HGR_UV_NOTE_UVC="your UV_CONSTRAINT files are passed on to the install as well, so they still apply"
+_HGR_UV_NOTE_HELD_FORK="uv installs with the checked versions as constraints, each with the Python or platform range uv.lock gives it: the install is held to the checked tree; pyproject.toml keeps what you typed"
 _HGR_UV_NOTHELD="the install is not held to the checked versions: uv.lock holds more than one version of"
+_HGR_UV_NOTHELD_WHY=", and the range of each could not be read"
 _HGR_UV_IDX_REASON="'--index' with a local folder or credentials is not covered"
 _HGR_UV_CONF_UNREAD="could not be read; uv reads its settings from it; not covered"
 _HGR_UV_UP_NAMES="uv.toml pyproject.toml .python-version .python-versions"
@@ -360,29 +362,54 @@ _hgr_uv_count_lock() {
 # registry block of the lock to <out>, in lock order, one line per name: the
 # constraints file of D§16.1 (b). The project itself and workspace members
 # (editable / virtual) are not written; any other kind was already stopped by
-# _hgr_uv_count_lock. No marker and no extra is written: a constraint pins a
-# version only, and installs nothing by itself. Prints `MULTI name` and writes
-# nothing when a name has two different versions (a split by platform or
-# Python, which exact pins without markers cannot express). 1 when a registry
-# block has no version, several, one in another spelling, or there is none.
+# _hgr_uv_count_lock. No extra is written: a constraint pins a version only,
+# and installs nothing by itself. Prints nothing when every name has one
+# version. A forked lock (a wide requires-python, or a split by platform)
+# holds several versions of a name, each block with its `resolution-markers`:
+# then every block of such a name is written as `name==version ; <marker>`
+# (several markers joined as `(m1) or (m2)`), the rest stay plain, in block
+# order, and `FORKED` is printed (owner decision 2026-12-03; uv 0.9.30 and 0.13.12 were seen
+# to hold each range to its pin). Fail closed — prints `MULTI name` and writes
+# nothing when a block of a forked name has no marker, the same version twice,
+# its markers in any form other than one `    "<marker>",` per line, or a
+# marker outside letters, digits, blank and _ . ' ( ) < > = ! ~ - (no quote,
+# backslash, # ; $ or backtick), empty, or with a `--` or ` -` (nothing from
+# the lock can add a line or an option to the file). 1 when a registry block
+# has no version, several, one in another spelling, or there is none.
 _hgr_uv_pins() {
-  LC_ALL=C awk -v out="$2" '
+  LC_ALL=C awk -v out="$2" -v q='\047' '
     function fold(s) { s = tolower(s); gsub(/[-_.]+/, "-", s); return s }
     function close_block(  n) {
       if (!inb) return
-      inb = 0
+      if (inrm) rmbad = 1
+      inb = 0; inrm = 0
       if (kind != "registry") return
       if (nver != 1 || ver == "" || name == "") { bad = 1; return }
       n = fold(name)
-      if (n in seen) { if (seen[n] != ver && multi == "") multi = n; return }
+      if ((n SUBSEP ver) in ent) dup[n] = 1
+      ent[n SUBSEP ver] = 1
+      ne++; en[ne] = n; ev[ne] = ver; em[ne] = (rmbad || nrm < 1) ? "" : rm
+      if (n in seen) { if (seen[n] != ver) { if (!(n in multi)) mord[++nm] = n; multi[n] = 1 }; return }
       seen[n] = ver; order[++cnt] = n
     }
+    function okm(s) { return s ~ ("^[A-Za-z0-9 _.()<>=!~" q "-]+$") && s !~ /--/ && s !~ / -/ && s !~ /^-/ }
     /^[ \t]*\[/ {
-      if ($0 == "[[package]]") { close_block(); inb = 1; sb = 0; name = ""; kind = ""; ver = ""; nver = 0 }
-      else if ($0 ~ /^\[package(\.[a-z][a-z0-9-]*)+\]$/ || $0 ~ /^\[\[package(\.[a-z][a-z0-9-]*)+\]\]$/) sb = 1
+      if ($0 == "[[package]]") { close_block(); inb = 1; sb = 0; name = ""; kind = ""; ver = ""; nver = 0; inrm = 0; rm = ""; nrm = 0; rmbad = 0; hadrm = 0 }
+      else if ($0 ~ /^\[package(\.[a-z][a-z0-9-]*)+\]$/ || $0 ~ /^\[\[package(\.[a-z][a-z0-9-]*)+\]\]$/) { sb = 1; inrm = 0 }
       else close_block()
       next
     }
+    inrm {
+      if ($0 == "]") { inrm = 0; if (nrm > 1) rm = rm ")"; next }
+      if ($0 ~ /^    "[^"]*",$/) {
+        m = $0; sub(/^    "/, "", m); sub(/",$/, "", m)
+        if (!okm(m)) rmbad = 1
+        else if (nrm++ == 0) rm = m
+        else { if (nrm == 2) rm = "(" rm; rm = rm ") or (" m }
+      } else rmbad = 1
+      next
+    }
+    inb && !sb && /^resolution-markers[ \t]*=/ { if ($0 == "resolution-markers = [" && !hadrm) inrm = 1; else rmbad = 1; hadrm = 1; next }
     inb && !sb && /^name = "/ { name = $0; sub(/^name = "/, "", name); sub(/"[ \t]*$/, "", name); next }
     inb && !sb && /^source = \{ / { kind = $0; sub(/^source = \{ /, "", kind); sub(/ = ".*$/, "", kind); next }
     inb && !sb && /^version[ \t]*=/ {
@@ -391,12 +418,20 @@ _hgr_uv_pins() {
       else bad = 1
       next
     }
+    function forked(  i, j) {
+      for (j = 1; j <= nm; j++) if (dup[mord[j]]) { print "MULTI " mord[j]; return }
+      for (i = 1; i <= ne; i++) if ((en[i] in multi) && em[i] == "") { print "MULTI " en[i]; return }
+      for (i = 1; i <= ne; i++) {
+        if (en[i] in multi) print en[i] "==" ev[i] " ; " em[i] > out
+        else if (!(en[i] in done)) { done[en[i]] = 1; print en[i] "==" seen[en[i]] > out }
+      }
+      print "FORKED"
+    }
     END {
       close_block()
-      if (bad) exit 1
-      if (multi != "") print "MULTI " multi
-      else if (cnt < 1) exit 1
-      else for (i = 1; i <= cnt; i++) print order[i] "==" seen[order[i]] > out
+      if (bad || cnt < 1) exit 1
+      if (nm < 1) for (i = 1; i <= cnt; i++) print order[i] "==" seen[order[i]] > out
+      else forked()
     }
   ' "$1"
 }
@@ -406,19 +441,21 @@ _hgr_uv_pins() {
 # (safe-add keeps that folder while an install command names a path inside it).
 # uv takes the user's UV_CONSTRAINT only when no --constraints flag is given,
 # so its files are handed on as flags as well, split at blanks as uv splits
-# them: both apply. Sets INSTALL_ARGV and the note; with two versions of one
-# name, keeps the plain install and the re-resolution note.
+# them: both apply. Sets INSTALL_ARGV and the note (the per-range note for a
+# forked lock); when _hgr_uv_pins cannot pass on the range of a name with two
+# versions, keeps the plain install and the re-resolution note.
 _hgr_uv_hold() {
-  local f="$TMP/uv/constraints.txt" r rest e nuc=0
+  local f="$TMP/uv/constraints.txt" r rest e held nuc=0
   local -a uc
   uc=()
   r="$(_hgr_uv_pins "$PROJ_NEW_LOCK" "$f")" || { rm -f "$f"; UNCHECKED_REASON="$_HGR_UV_UNREAD_LOCK"; UNCHECKED_HINT=""; return 1; }
   case "$r" in
     "MULTI "*)
       rm -f "$f"
-      TREE_NOTES+=("$_HGR_UV_NOTHELD '${r#MULTI }'" "$_HGR_UV_NOTE_AGAIN")
+      TREE_NOTES+=("$_HGR_UV_NOTHELD '${r#MULTI }'$_HGR_UV_NOTHELD_WHY" "$_HGR_UV_NOTE_AGAIN")
       return 0 ;;
-    '') ;;
+    '') held="$_HGR_UV_NOTE_HELD" ;;
+    FORKED) held="$_HGR_UV_NOTE_HELD_FORK" ;;
     *) rm -f "$f"; UNCHECKED_REASON="$_HGR_UV_UNREAD_LOCK"; UNCHECKED_HINT=""; return 1 ;;
   esac
   [ -f "$f" ] && [ -s "$f" ] || { UNCHECKED_REASON="$_HGR_UV_UNREAD_LOCK"; UNCHECKED_HINT=""; return 1; }
@@ -430,7 +467,7 @@ _hgr_uv_hold() {
     uc+=(--constraints "$e"); nuc=$((nuc + 1))
   done
   INSTALL_ARGV=(uv "${USER_ARGS[@]}" --no-build ${uc[@]+"${uc[@]}"} --constraints "$f")
-  TREE_NOTES+=("$_HGR_UV_NOTE_HELD")
+  TREE_NOTES+=("$held")
   [ "$nuc" = 0 ] || TREE_NOTES+=("$_HGR_UV_NOTE_UVC")
   return 0
 }
