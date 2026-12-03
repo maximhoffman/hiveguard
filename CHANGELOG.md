@@ -6,6 +6,14 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **pip: the checked versions are compared with the bumblebee guard's catalogue.** Before
+  a pip install, `hiveguard add` compares every package and version of the checked tree
+  with the guard's catalogue of known-compromised packages (`BB_CATALOG`, default
+  `~/bumblebee-src/threat_intel`). A listed package is treated as malicious: nothing is
+  installed, and the line names package@version and its catalogue file. A missing,
+  unreadable or broken catalogue does not stop the run and is reported as not consulted.
+
 ### Changed
 - **`hiveguard add composer` checks Symfony projects that pin their Symfony version.**
   A project with `extra.symfony.require` (such as `8.1.*`) used to stop as "could not be
