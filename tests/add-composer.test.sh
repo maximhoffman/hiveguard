@@ -1149,6 +1149,12 @@ FLEX_CURL=notjson fcase "index not JSON" "the Symfony Flex index could not be re
 
 # the bridge locked below 6.4 is kept by Flex and by the check
 flexproj . '.packages += [{"name":"symfony/psr-http-message-bridge","version":"v2.3.1","type":"symfony-bridge","dist":{"type":"zip","url":"https://api.github.com/repos/symfony/psr-http-message-bridge/zipball/x"}}]'
+# the checked tree keeps the bridge too, so the comparison after the install is equal
+jq --slurpfile b "$P/composer.lock" '.packages += [$b[0].packages[] | select(.name == "symfony/psr-http-message-bridge")]' \
+  "$SB/fx/flex-after.lock.json" > "$SB/fx/flex-after-bridge.lock.json"
+cz "$SB/fx/flex-after-bridge.lock.json" 0
+{ cat "$SB/spec-flex"; printf '1 symfony/psr-http-message-bridge v2.3.1\n2 symfony/psr-http-message-bridge v2.3.1\n'; } > "$SB/spec-flex-bridge"
+stub_osv 0 "$SB/spec-flex-bridge"
 run_add composer monolog/monolog
 check "12 bridge locked at 2.3.1: runs" "[ \"\$ADD_RC\" = 0 ] && has \"\$PIN_NOTE\" \"\$ADD_OUT\""
 
