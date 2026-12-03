@@ -27,7 +27,8 @@ _HGR_COMPOSER_DEV_ERE='(^|[ ,|:=@^~<>!])dev-|-dev($|[ ,|@])|@dev($|[ ,|])'
 # Plugins that only place or register files (F1). The check runs without
 # plugins; a project allowing any other plugin is not covered. Additions need
 # evidence that the plugin cannot change what is resolved. symfony/flex is
-# inert only without extra.symfony.require (that case stops on its own);
+# inert only without a Symfony pin (with extra.symfony.require the check
+# applies the pin itself, _hgr_composer_flexpin, or stops);
 # bamarni/composer-bin-plugin only without extra.bamarni-bin (with it, the
 # plugin can forward the command to other folders).
 _HGR_COMPOSER_INERT=" composer/installers phpstan/extension-installer dealerdirect/phpcodesniffer-composer-installer composer/package-versions-deprecated ergebnis/composer-normalize bamarni/composer-bin-plugin pestphp/pest-plugin infection/extension-installer symfony/runtime symfony/flex "
@@ -40,6 +41,29 @@ _HGR_COMPOSER_HARMLESS=" process-timeout cache-dir cache-files-dir cache-repo-di
 _HGR_COMPOSER_NOTE_AGAIN="composer resolves again at install; a release published since the check would not have been checked"
 _HGR_COMPOSER_RUNS="the install runs this project's scripts and allowed plugins, which the check ran without"
 _HGR_COMPOSER_SVN_HINT="the check hid svn from Composer so that it would not write into ~/.subversion; run svn once yourself, then repeat"
+# The Symfony Flex pin (D§16.3 (b); probe of 2026-12-04 with Composer 2.11.3
+# and Flex 2.12.0). Flex reads its versions index from these two files (its
+# default endpoints, merged in this order, the first one winning per key).
+_HGR_COMPOSER_FLEX_URLS="https://raw.githubusercontent.com/symfony/recipes/flex/main/index.json https://raw.githubusercontent.com/symfony/recipes-contrib/flex/main/index.json"
+_HGR_COMPOSER_FLEX_NORUN="this project pins Symfony versions through the Flex plugin (extra.symfony.require), but the check cannot tell that Flex runs at install (it must be allowed in allow-plugins and locked in composer.lock); not covered"
+# The packages Flex restricts: the splits of its index whose lines include
+# the pin's X.Y and at least one other line (Flex drops the rest from its
+# list). Input: the two index files as $main and $contrib, the pin's line as
+# $line. Lines must be "X.Y"; anything else is not understood.
+_HGR_COMPOSER_FLEX_SET='
+  def clean: tostring | gsub("[[:cntrl:]]"; "?");
+  def flexset:
+    ($main[0] | if type == "object" then .versions else error("the index is not a JSON object") end
+     | if type == "object" then . else error("the index has no versions") end) as $mv
+    | ($contrib[0] | if type == "object" then (.versions // {}) else error("the contrib index is not a JSON object") end
+       | if type == "object" then . elif . == [] then {} else error("the contrib index has odd versions") end) as $cv
+    | (($cv + $mv).splits | if type == "object" then . else error("the index has no splits") end)
+    | [ to_entries[]
+        | if (.value | type) == "array" and all(.value[]; type == "string" and test("^[0-9]+\\.[0-9]+$")) then .
+          else error("the index lists \(.key | clean) with versions the check does not understand") end
+        | select(any(.value[]; . == $line) and any(.value[]; . != $line))
+        | .key ];
+'
 
 # The one place the manager is started in a folder (plan §2.2 rule 2): runs
 # in run_bounded's background child, never in hiveguard's shell.
@@ -359,12 +383,15 @@ _hgr_composer_refused() {
 # _hgr_composer_content <composer.json> — the stops on the project's own
 # manifest (F1 plugins, F2 repositories), run after the copy and before
 # Composer. Sets _HGR_COMPOSER_HOSTS to the hosts of the composer-type
-# repositories it declares; returns 1 with the reason on a stop.
-# Output of the jq program, one line each, stops first in this order:
+# repositories it declares and _HGR_COMPOSER_FLEX to 1 when the project pins
+# Symfony through Flex (applied by _hgr_composer_flexpin after these stops);
+# returns 1 with the reason on a stop. Output of the jq program, one line
+# each, in this order:
 #   F | M | R<TAB>type | P<TAB>plugin | H<TAB>host
 _hgr_composer_content() {
   local f="$1" d="$TMP/composer" out rc kind val line tab=$'\t'
   _HGR_COMPOSER_HOSTS=" "
+  _HGR_COMPOSER_FLEX=0
   rc=0
   out="$(jq -r --arg inert "$_HGR_COMPOSER_INERT" '
     def clean: tostring | gsub("[[:cntrl:]]"; "?");
@@ -388,7 +415,7 @@ _hgr_composer_content() {
          elif $ap == true then "P\t*"
          elif ($ap | type) == "object" then
            ($ap | to_entries[] | select(.value != false)
-            | select((.key as $k | $ok | any(. == $k) | not) or (.key == "symfony/flex" and $flex)
+            | select((.key as $k | $ok | any(. == $k) | not)
                      or (.key == "bamarni/composer-bin-plugin" and $bin))
             | "P\t\(.key | clean)")
          else "P\t*" end),
@@ -405,7 +432,7 @@ _hgr_composer_content() {
     [ -n "$line" ] || continue
     kind="${line%%"$tab"*}"; val="${line#*"$tab"}"
     case "$kind" in
-      F) UNCHECKED_REASON="this project pins Symfony versions through the Flex plugin (extra.symfony.require); the check runs without plugins and would resolve another tree; not covered"; return 1 ;;
+      F) _HGR_COMPOSER_FLEX=1 ;;
       M) UNCHECKED_REASON="this project merges other composer.json files through the merge plugin (extra.merge-plugin); the check runs without plugins and would resolve another tree; not covered"; return 1 ;;
       R) UNCHECKED_REASON="this project takes packages from a '$val' repository; the scanner checks registry names only; not covered"; return 1 ;;
       P) UNCHECKED_REASON="plugin '$val' is allowed in this project; the check runs without plugins and cannot tell whether it changes what is installed"; return 1 ;;
@@ -415,6 +442,193 @@ _hgr_composer_content() {
   done <<EOF
 $out
 EOF
+  return 0
+}
+
+# _hgr_composer_flexfield — the next field of _HGR_COMPOSER_FF (fields are
+# ":"-prefixed and tab-separated, so that an empty one survives).
+_hgr_composer_flexfield() {
+  local tab=$'\t'
+  _HGR_COMPOSER_FV="${_HGR_COMPOSER_FF%%"$tab"*}"
+  _HGR_COMPOSER_FV="${_HGR_COMPOSER_FV#:}"
+  case "$_HGR_COMPOSER_FF" in
+    *"$tab"*) _HGR_COMPOSER_FF="${_HGR_COMPOSER_FF#*"$tab"}" ;;
+    *) _HGR_COMPOSER_FF="" ;;
+  esac
+}
+
+# _hgr_composer_flexpin — the Symfony Flex pin (D§16.3 (b)). With
+# extra.symfony.require, Flex removes from Composer's choice every version
+# outside the pin of the Symfony packages its index restricts (probe of
+# 2026-12-04: Composer 2.11.3, Flex 2.12.0). The check runs without plugins,
+# so it writes the same limit into the copy's composer.json as conflict rules
+# ("<X.Y || >=X.Y+1"); the probe found the resolved tree equal to the one a
+# Flex-enabled `composer require` locks, name by name. Every form that was not
+# probed stops. Sets _HGR_COMPOSER_PIN (empty: no pin applied); 1 with the
+# reason. Project mode only; called when the manifest pins (F) or when
+# SYMFONY_REQUIRE is set.
+_hgr_composer_flexpin() {
+  local d="$TMP/composer" j="$PROJ_COPY_CWD/composer.json" l="$PROJ_COPY_CWD/composer.lock"
+  local out rc has pin endp allowed fver freq stab sfall env="${SYMFONY_REQUIRE:-}" a u n x y line
+  local -a lockarg
+  _HGR_COMPOSER_PIN=""
+  if [ -f "$l" ]; then lockarg=(--slurpfile lock "$l"); else lockarg=(--argjson lock '[]'); fi
+  rc=0
+  out="$(jq -r "${lockarg[@]}" '
+    def clean: tostring | gsub("[[:cntrl:]]"; "?");
+    def obj: if type == "object" then . else {} end;
+    def list: if type == "array" then . else [] end;
+    if type != "object" then error("not a JSON object") else . end
+    | (.extra | obj | .symfony | obj) as $s
+    | ($lock[0] | obj) as $l
+    | (($l.packages | list) + ($l."packages-dev" | list)) as $lp
+    | ((.require | obj) + (."require-dev" | obj)) as $req
+    | [ (if $s | has("require") then "1" else "0" end),
+        (if ($s.require | type) == "string" then ($s.require | clean) else "(not a string)" end),
+        (if $s | has("endpoint") then "1" else "0" end),
+        (if (.config | obj | ."allow-plugins" | obj | ."symfony/flex") == true then "1" else "0" end),
+        ([$lp[] | objects | select(.name == "symfony/flex") | .version | clean][0] // ""),
+        (if $req | has("symfony/flex") then "1" else "0" end),
+        (if has("minimum-stability") then (."minimum-stability" | clean) else "" end),
+        (if ($req | has("symfony/symfony")) or any($lp[]; type == "object" and .name == "symfony/symfony") then "1" else "0" end)
+      ] | map(":" + .) | join("\t")' "$j" 2> "$d/flex.err")" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    UNCHECKED_REASON="the project's composer.json could not be read: $(hg_first_line "$d/flex.err" '.')"
+    return 1
+  fi
+  _HGR_COMPOSER_FF="$out"
+  _hgr_composer_flexfield; has="$_HGR_COMPOSER_FV"
+  _hgr_composer_flexfield; pin="$_HGR_COMPOSER_FV"
+  _hgr_composer_flexfield; endp="$_HGR_COMPOSER_FV"
+  _hgr_composer_flexfield; allowed="$_HGR_COMPOSER_FV"
+  _hgr_composer_flexfield; fver="$_HGR_COMPOSER_FV"
+  _hgr_composer_flexfield; freq="$_HGR_COMPOSER_FV"
+  _hgr_composer_flexfield; stab="$_HGR_COMPOSER_FV"
+  _hgr_composer_flexfield; sfall="$_HGR_COMPOSER_FV"
+  case "$env" in *[[:cntrl:]]*) env="(a value with a control character)" ;; esac
+
+  if [ "$has" != 1 ]; then
+    # SYMFONY_REQUIRE alone: Flex would apply it, but its handling of a bare
+    # Symfony name reads composer.json only (not probed) — stop when Flex
+    # may run here; without Flex there is no pin.
+    [ -n "$env" ] || return 0
+    if [ "$allowed" = 1 ] || [ -n "$fver" ] || [ "$freq" = 1 ]; then
+      UNCHECKED_REASON="SYMFONY_REQUIRE is set and this project uses the Flex plugin; the check applies a Symfony pin only from extra.symfony.require in composer.json; not covered"
+      return 1
+    fi
+    return 0
+  fi
+  if [ -n "$env" ] && [ "$env" != "$pin" ]; then
+    UNCHECKED_REASON="SYMFONY_REQUIRE ('$env') differs from this project's extra.symfony.require ('$pin'); the check cannot tell which pin Flex applies; not covered"
+    return 1
+  fi
+  if [ "$endp" = 1 ] || [ -n "${SYMFONY_ENDPOINT+x}" ]; then
+    UNCHECKED_REASON="this project or SYMFONY_ENDPOINT points Flex at another index; the check reads only the default Symfony Flex index; not covered"
+    return 1
+  fi
+  if [ "$allowed" != 1 ] || [ -z "$fver" ]; then
+    UNCHECKED_REASON="$_HGR_COMPOSER_FLEX_NORUN"
+    return 1
+  fi
+  _hgr_composer_match '^[vV]?2\.12\.[0-9]+$' "$fver"; rc=$?
+  [ "$rc" -le 1 ] || { UNCHECKED_REASON="internal: the project's composer.lock could not be read"; return 1; }
+  if [ "$rc" -ne 0 ]; then
+    UNCHECKED_REASON="this project locks Symfony Flex $fver; the check reproduces the Symfony pin of Flex 2.12 only; not covered"
+    return 1
+  fi
+  _hgr_composer_match '^[0-9]\.(0|[1-9][0-9]*)\.\*$' "$pin"; rc=$?
+  [ "$rc" -le 1 ] || { UNCHECKED_REASON="internal: the project's composer.json could not be read"; return 1; }
+  if [ "$rc" -ne 0 ]; then
+    UNCHECKED_REASON="this project pins Symfony versions through Flex as '$pin'; the check applies only the form X.Y.* (such as 8.1.*); not covered"
+    return 1
+  fi
+  if [ -n "$stab" ] && [ "$stab" != stable ]; then
+    UNCHECKED_REASON="this project sets minimum-stability '$stab'; the check applies the Flex pin only with stable packages; not covered"
+    return 1
+  fi
+  if [ "$sfall" = 1 ]; then
+    UNCHECKED_REASON="this project requires symfony/symfony, which Flex treats apart from its pin; not covered"
+    return 1
+  fi
+  # Composer before 2.9 with Flex: --prefer-lowest changes Flex's filter.
+  for a in "${USER_ARGS[@]}"; do
+    if [ "$a" = --prefer-lowest ]; then
+      UNCHECKED_REASON="--prefer-lowest with a Flex pin is not covered by the check"
+      return 1
+    fi
+  done
+
+  # The index, fetched as data: no plugin code runs.
+  hg_need curl || return 1
+  mkdir -p "$d/flex" || { UNCHECKED_REASON="internal: the temporary folder could not be prepared"; return 1; }
+  n=0
+  for u in $_HGR_COMPOSER_FLEX_URLS; do
+    n=$((n + 1))
+    rc=0
+    run_bounded "$HG_TIMEOUT" "$d/flex/curl.out" "$d/flex/curl.err" \
+      curl -q -fsSL --proto =https -o "$d/flex/index.$n.json" "$u" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      if [ "$rc" -eq 124 ]; then a="the download took longer than ${HG_TIMEOUT}s"
+      else a="$(hg_first_line "$d/flex/curl.err" '^curl:')"; [ -n "$a" ] || a="exit $rc"; fi
+      UNCHECKED_REASON="the Symfony Flex index could not be fetched ($a); the check needs it to apply this project's Symfony pin"
+      return 1
+    fi
+    if [ ! -f "$d/flex/index.$n.json" ] || [ -L "$d/flex/index.$n.json" ]; then
+      UNCHECKED_REASON="the Symfony Flex index could not be fetched (the download was empty); the check needs it to apply this project's Symfony pin"
+      return 1
+    fi
+  done
+
+  x="${pin%%.*}"; y="${pin#*.}"; y="${y%%.*}"
+  line="$x.$y"; y=$((y + 1))
+  # The verdict: an overlap with the project's own conflict rules, or a
+  # restricted package locked outside the pin (Flex keeps a locked version;
+  # the conflict rule would not), stops. The bridge keeps its versions below
+  # 6.4 under Flex.
+  rc=0
+  out="$(jq -r --arg line "$line" --slurpfile main "$d/flex/index.1.json" --slurpfile contrib "$d/flex/index.2.json" \
+    "${lockarg[@]}" "$_HGR_COMPOSER_FLEX_SET"'
+    flexset as $set
+    | (.conflict // {} | if type == "object" then . else error("conflict is not an object") end) as $c
+    | ($lock[0] // {} | if type == "object" then . else {} end) as $l
+    | ([$set[] | select(. as $n | $c | has($n))][0]) as $ov
+    | ([ ((($l.packages // []) + ($l."packages-dev" // [])) | if type == "array" then .[] else empty end) | objects
+         | select(.name as $n | $set | any(. == $n))
+         | (.version | tostring) as $v | ($v | sub("^[vV]"; "")) as $w
+         | select($w | startswith($line + ".") | not)
+         | select((.name == "symfony/psr-http-message-bridge" and ($w | test("^([0-5]\\.|6\\.[0-3]\\.)"))) | not)
+         | "L\t\(.name | clean)\t\($v | clean)" ][0]) as $lk
+    | if $ov != null then "C\t\($ov | clean)" elif $lk != null then $lk else "OK" end' \
+    "$j" 2> "$d/flex.err")" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    # jq names the input file first; that path is dropped before the cut.
+    sed -e 's/^jq: error (at .*:[0-9]*): //' "$d/flex.err" > "$d/flex.err2" 2> /dev/null || : > "$d/flex.err2"
+    a="$(hg_first_line "$d/flex.err2" '.')"
+    UNCHECKED_REASON="the Symfony Flex index could not be read: $a"
+    return 1
+  fi
+  case "$out" in
+    OK) ;;
+    C$'\t'*) UNCHECKED_REASON="this project's composer.json already declares a conflict for ${out#C?}; the check cannot add the Flex pin to it; not covered"; return 1 ;;
+    L$'\t'*)
+      out="${out#L?}"
+      UNCHECKED_REASON="composer.lock holds ${out%%$'\t'*} ${out#*$'\t'}, outside this project's Symfony pin $pin; Flex keeps it and the check cannot; not covered"
+      return 1 ;;
+    *) UNCHECKED_REASON="internal: the Symfony Flex index could not be read"; return 1 ;;
+  esac
+  rc=0
+  jq --arg line "$line" --arg next "$x.$y" --slurpfile main "$d/flex/index.1.json" --slurpfile contrib "$d/flex/index.2.json" \
+    "$_HGR_COMPOSER_FLEX_SET"'
+    flexset as $set
+    | .conflict = ((.conflict // {}) + ($set | map({key: ., value:
+        (if . == "symfony/psr-http-message-bridge" then ">=6.4, <\($line) || >=\($next)"
+         else "<\($line) || >=\($next)" end)}) | from_entries))' \
+    "$j" > "$d/flex/composer.json" 2> "$d/flex.err" || rc=$?
+  if [ "$rc" -ne 0 ] || ! mv "$d/flex/composer.json" "$j"; then
+    UNCHECKED_REASON="internal: the Flex pin could not be written into the copy"
+    return 1
+  fi
+  _HGR_COMPOSER_PIN="$pin"
   return 0
 }
 
@@ -464,8 +678,13 @@ hg_resolve_composer() {
   [ "${PROJ_MODE:-}" = project ] || [ "${PROJ_MODE:-}" = none ] || {
     UNCHECKED_REASON="internal: the project helper gave no mode"; return 1; }
   _HGR_COMPOSER_HOSTS=" "
+  _HGR_COMPOSER_PIN=""
   if [ "$PROJ_MODE" = project ]; then
     _hgr_composer_content "$PROJ_COPY_CWD/composer.json" || return 1
+    # The Symfony pin (D§16.3 (b)): applied to the copy, or a stop.
+    if [ "$_HGR_COMPOSER_FLEX" = 1 ] || [ -n "${SYMFONY_REQUIRE:-}" ]; then
+      _hgr_composer_flexpin || return 1
+    fi
   fi
 
   # svn (D§5.7, C2): hidden for this one call when ~/.subversion is missing
@@ -479,6 +698,8 @@ hg_resolve_composer() {
       UNCHECKED_REASON="internal: the temporary folder could not be prepared"; return 1; }
     cmd+=("PATH=$d/nosvn:$PATH")
   fi
+  # Flex sets this for Composer 2.9 and later at every run it takes part in.
+  [ -z "$_HGR_COMPOSER_PIN" ] || cmd+=("COMPOSER_PREFER_DEV_OVER_PRERELEASE=1")
   cmd+=(composer require --no-install --no-scripts --no-plugins --no-interaction "${USER_ARGS[@]}")
 
   rc=0
@@ -509,7 +730,10 @@ hg_resolve_composer() {
     fi
     if _hgr_composer_refused "$msg" "$d/msg.txt"; then return 1; fi
     hg_resolve_failed composer "$rc" "$msg"
-    if [ "$hidden" = 1 ]; then UNCHECKED_HINT="$_HGR_COMPOSER_SVN_HINT"; fi
+    if [ "$hidden" = 1 ]; then UNCHECKED_HINT="$_HGR_COMPOSER_SVN_HINT"
+    elif [ -n "$_HGR_COMPOSER_PIN" ]; then
+      UNCHECKED_HINT="the check limited Symfony packages to $_HGR_COMPOSER_PIN, as Flex does; a constraint in composer.json outside that pin is not covered"
+    fi
     return 1
   fi
 
@@ -571,6 +795,9 @@ hg_resolve_composer() {
     [ -n "${PROJ_BASE:-}" ] || TREE_NOLOCK=composer.lock
     if [ "${PROJ_NOCHANGE:-}" = 1 ]; then
       TREE_NOTES=("this add changes nothing: $_HGR_COMPOSER_SPECS already in ${PROJ_LOCK_NAME:-composer.lock}; checked as the lockfile has it")
+    fi
+    if [ -n "$_HGR_COMPOSER_PIN" ]; then
+      TREE_NOTES+=("Symfony packages limited to $_HGR_COMPOSER_PIN, as the Flex plugin does at install (extra.symfony.require)")
     fi
     TREE_NOTES+=("$_HGR_COMPOSER_NOTE_AGAIN")
   else

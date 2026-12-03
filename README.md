@@ -1214,9 +1214,18 @@ manager to open it.
 - **Usual reasons for "could not be checked".** A git, URL or file spec, `dev-` branches
   and aliases; global Composer config that can change resolution; **a
   globally installed Composer plugin** (other global packages do not stop the check; a
-  global setup with its own vendor folder does); **a Symfony Flex version pin**
-  (`extra.symfony.require`), which the standard Symfony project has; local `path`
-  repositories.
+  global setup with its own vendor folder does); a Symfony Flex version pin in a form
+  other than `X.Y.*`, or when Flex 2.12 is not both allowed and locked, or when the
+  pin's list of Symfony versions cannot be downloaded; local `path` repositories.
+- **Symfony projects.** A Flex version pin (`extra.symfony.require`, such as `8.1.*`,
+  which the standard Symfony project has) is applied by the check itself: it
+  downloads the list of Symfony packages that Flex limits (from Symfony's recipe
+  index on GitHub, as data; no plugin code runs) and keeps them inside the pin, as
+  Flex does at install. A live comparison found the same packages and versions as
+  a Flex install. A `SYMFONY_REQUIRE` that differs from the pin, another Flex
+  index, `minimum-stability` other than stable or `symfony/symfony` stop the check.
+  A pack package (`symfony/*-pack`) is counted by the check but unpacked by Flex at
+  install.
 - **What a clean answer leaves open.** Your project's scripts and the plugins it has
   allowed run at install, although the check ran with both off. A repository of type
   `composer` that your `composer.json` declares is trusted as declared. `composer global
@@ -1250,7 +1259,7 @@ Known limits of the check itself:
   checked". Service errors are retried up to three times, after 5 and 15 seconds.
 - Some setups stop early rather than guess: a relative path in pip's configuration or
   in a Python path variable; a local `replace => ./dir` in go;
-  Composer with a global plugin or Flex; a `.env` file with a multi-line value for
+  Composer with a global plugin or a Flex pin it cannot reproduce; a `.env` file with a multi-line value for
   every `bun add` in that folder; npm lock entries without integrity and pnpm `npm:`
   alias keys. Read these as "could not be checked", not as errors.
 - cargo with `--locked`: a finding in the fresh tree still stops the add, even though
