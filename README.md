@@ -1135,6 +1135,11 @@ manager to open it.
   default arguments; `.gem` files in the folder.
 - **What a clean answer leaves open.** A release published between the check and the
   install. Native extensions are compiled at install, which the check did not run.
+- **macOS system Ruby.** Its gems live in `/Library/Ruby/Gems/2.6.0`, which only root
+  may write, and its RubyGems (3.0) does not fall back to your home folder: the check
+  passes and the install fails (exit 4). The run then says that Ruby's gem folder is
+  not writable by you. Repeat with `--user-install`, or use a Ruby of your own (rbenv,
+  Homebrew). hiveguard never adds the flag for you and never uses `sudo`.
 
 </details>
 

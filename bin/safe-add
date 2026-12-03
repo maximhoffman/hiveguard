@@ -277,11 +277,16 @@ unset TREE_LOCKS TREE_MIN TREE_BASE TREE_BASE_SUM TREE_NAMES TREE_FOLD TREE_SKIP
       PROJ_MODE PROJ_TOP PROJ_COPY PROJ_COPY_CWD PROJ_PKG PROJ_CANDS PROJ_ROOT \
       PROJ_NEW_LOCK PROJ_LOCK_NAME PROJ_BASE PROJ_BASE_SUM PROJ_SETTLED \
       PROJ_NOCHANGE PROJ_SUMS PROJ_MIGRATED_FROM GATE_JSON GATE_COUNT GATE_PREEXISTING GATE_STDLIB \
-      NOTHING_TEXT USAGE_MSG PKG_LABEL INSTALL_ARGV INSTALL_ARGV_UNCHECKED INSTALL_CWD
+      NOTHING_TEXT USAGE_MSG PKG_LABEL INSTALL_ARGV INSTALL_ARGV_UNCHECKED INSTALL_CWD \
+      INSTALL_FAIL_HINT
 # INSTALL_CWD: empty → the install runs in the user's folder. Set by the pip
 # resolver to an empty folder directly inside the run's temp folder: the
 # install then runs there (see _hg_install_cwd).
 INSTALL_CWD=""
+# INSTALL_FAIL_HINT: one line a resolver may set for the case that the checked
+# install fails (gem: Ruby's gem folder is not writable); printed under the
+# failure line of a checked install only.
+INSTALL_FAIL_HINT=""
 UNCHECKED_REASON=""
 UNCHECKED_HINT=""
 INSTALL_ARGV=()
@@ -722,6 +727,7 @@ _hg_install() {
   ) || rc=$?
   if [ "$rc" != 0 ]; then
     say "${RED}✖ install failed (${cmd} exit ${rc})${NC}"
+    [ "$mode" = checked ] && [ -n "${INSTALL_FAIL_HINT:-}" ] && say "  ${INSTALL_FAIL_HINT}"
     hg_exit 4
   fi
   hg_exit 0

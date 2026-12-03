@@ -15,6 +15,12 @@ adhere to [Semantic Versioning](https://semver.org/).
   a differing `SYMFONY_REQUIRE`, another Flex index, a Flex version other than 2.12, or an
   index that cannot be downloaded still stop with a reason.
 
+### Fixed
+- **`hiveguard add gem install` explains a failed install on a system Ruby.** When the
+  check passed and the install fails because Ruby's gem folder is not writable (macOS
+  system Ruby), the output now says so and suggests `--user-install` or a Ruby of your
+  own. The command itself is never changed.
+
 ## [1.10.0] - 2026-12-04
 
 ### Added
