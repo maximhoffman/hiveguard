@@ -6,6 +6,12 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **`hiveguard add gem install` explains a failed install on a system Ruby.** When the
+  check passed and the install fails because Ruby's gem folder is not writable (macOS
+  system Ruby), the output now says so and suggests `--user-install` or a Ruby of your
+  own. The command itself is never changed.
+
 ## [1.10.0] - 2026-12-04
 
 ### Added
