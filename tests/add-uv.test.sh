@@ -242,6 +242,9 @@ NOTE_AGAIN="uv resolves again at install; a release published since the check wo
 NOTE_HELD="uv installs with the checked versions as constraints: the install is held to the checked tree; pyproject.toml keeps what you typed"
 NOTE_UVC="your UV_CONSTRAINT files are passed on to the install as well, so they still apply"
 NOTE_HELD_FORK="uv installs with the checked versions as constraints, each with the Python or platform range uv.lock gives it: the install is held to the checked tree; pyproject.toml keeps what you typed"
+# the tool form's --no-build stays in uv's receipt (owner decision, 2026-12-04)
+nobuild() { printf "uv remembers the no-build setting for this tool: a later 'uv tool upgrade' takes only releases that ship a ready-made wheel; to lift it, run 'uv tool install %s --reinstall' yourself" "$1"; }
+NOBUILD_ANY="uv remembers the no-build setting"
 notheld() { printf "the install is not held to the checked versions: uv.lock holds more than one version of '%s', and the range of each could not be read" "$1"; }
 nonreg() { printf "'%s' in uv.lock does not come from a registry (%s); the scanner checks registry names only; not covered" "$1" "$2"; }
 lockx() {  # base name source-line → $SB/fx/lockx.toml: the base lock plus one block
@@ -298,6 +301,7 @@ check "R4 tool: UV_PYTHON_DOWNLOADS=never for the compile" "UV_PYTHON_DOWNLOADS=
 check "R4 tool: the install has no UV_PYTHON_DOWNLOADS" "! grep -q '^UV_PYTHON_DOWNLOADS=' \"\$STUBS/uv.env\""
 check "R5 tool: the re-resolution note" "has \"\$NOTE_AGAIN\" \"\$ADD_OUT\""
 check "R5 tool: no held note" "! has \"\$NOTE_HELD\" \"\$ADD_OUT\""
+check "R5 tool: the no-build note names the tool" "has \"\$(nobuild httpie)\" \"\$ADD_OUT\""
 cd "$P1" || exit 1
 uv_stub; uvsf lock "$AFTER"; osv "$SB/fx/spec-after"
 run_add uv add requests
@@ -306,6 +310,7 @@ check "R4 project: UV_PYTHON_DOWNLOADS=never for uv add" "UV_PYTHON_DOWNLOADS=ne
 check "R4 project: the install has no UV_PYTHON_DOWNLOADS" "! grep -q '^UV_PYTHON_DOWNLOADS=' \"\$STUBS/uv.env\""
 check "R5 project (D§16.1 b): the held note" "has \"\$NOTE_HELD\" \"\$ADD_OUT\""
 check "R5 project (D§16.1 b): no re-resolution note" "! has \"\$NOTE_AGAIN\" \"\$ADD_OUT\""
+check "R5 project: no no-build note (uv add keeps no receipt)" "! has \"\$NOBUILD_ANY\" \"\$ADD_OUT\""
 cd "$W" || exit 1
 
 # --- R2. a user or system uv.toml with a [pip] table: the compile reads it, the install does not ---
@@ -594,6 +599,7 @@ uvsf req "$SB/fx/req-3.txt"; printf '%s\n' '1 httpie 3.2.4' '1 rich 14.0.0' '1 p
 run_add uv 'httpie[socks]>=3,<4' --with=rich~=14.0 --with 'Pygments!=2.0'
 check "tool versions/extras/--with=: exit 0" 0 "$ADD_RC"
 check "tool versions/extras/--with=: stdin" "$(printf 'httpie[socks]>=3,<4\nrich~=14.0\nPygments!=2.0')" "$(cat "$STUBS/uv.stdin")"
+check "tool versions/extras/--with=: the no-build note names the tool only" "has \"\$(nobuild httpie)\" \"\$ADD_OUT\""
 check "tool versions/extras/--with=: install argv" "tool install httpie[socks]>=3,<4 --with=rich~=14.0 --with Pygments!=2.0 --no-build" "$(argv_of 2)"
 
 # --allow-unchecked on a refusal: the plain install, without --no-build
@@ -602,6 +608,26 @@ run_add --allow-unchecked uv httpie black
 check "tool unchecked install: exit 0" 0 "$ADD_RC"
 check "tool unchecked install: plain argv" "tool install httpie black" "$(argv_of 1)"
 check "tool unchecked install: one uv call" 1 "$(stub_calls uv)"
+
+# the no-build note: the tool's name folded; not for a --no-build the user typed,
+# not for 'uv tool run', not for an unchecked install (it has no --no-build)
+uv_stub; printf '%s\n' '# h' 'my-tool==1' > "$SB/fx/req-mt.txt"; uvsf req "$SB/fx/req-mt.txt"
+printf '%s\n' '1 my-tool 1' > "$SB/fx/spec-mt"; osv "$SB/fx/spec-mt"
+run_add uv 'My_Tool>=1'
+check "tool no-build note: exit 0" 0 "$ADD_RC"
+check "tool no-build note: the folded name" "has \"\$(nobuild my-tool)\" \"\$ADD_OUT\""
+check "tool no-build note: shown once" 1 "$(printf '%s\n' "$ADD_OUT" | grep -c "$NOBUILD_ANY")"
+uv_stub
+run_add uv black --no-build
+check "tool --no-build typed: refused, uv not run" "3 0" "$ADD_RC $(stub_calls uv)"
+check "tool --no-build typed: no no-build note" "! has \"\$NOBUILD_ANY\" \"\$ADD_OUT\""
+uv_stub
+run_add uv tool run black
+check "uv tool run: refused, uv not run" "3 0" "$ADD_RC $(stub_calls uv)"
+check "uv tool run: no no-build note" "! has \"\$NOBUILD_ANY\" \"\$ADD_OUT\""
+uv_stub
+run_add --allow-unchecked uv tool run black
+check "uv tool run, unchecked: no no-build note" "! has \"\$NOBUILD_ANY\" \"\$ADD_OUT\""
 
 # a spec with brackets in a folder holding a file the bracket glob matches
 # (W holds `ab`): carried as typed, never expanded
@@ -1149,7 +1175,7 @@ cd "$W" || exit 1
 uv_stub; uvsf req "$SB/fx/req-httpie.txt"
 fn_uv "$W" httpie --with rich; fn_load; . "$SB/fn.vars.sh"
 check "P12 tool form: not held" "uv tool install httpie --with rich --no-build" "${INSTALL_ARGV[*]-}"
-check "P12 tool form: the re-resolution note" "$NOTE_AGAIN" "${TREE_NOTES[*]-}"
+check "P12 tool form: the re-resolution and no-build notes" "$NOTE_AGAIN $(nobuild httpie)" "$(fn_notes)"
 
 # --- no real uv ran: a real uv would have written its cache under the sandbox HOME --------------
 check "no real uv: no uv cache or data under the sandbox HOME" \

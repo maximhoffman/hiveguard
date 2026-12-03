@@ -385,6 +385,18 @@ found. Nothing in the answers below depends on the advisories.
    removing `--no-build` from the install: the install resolves again, and
    without it could build an sdist release the check never saw. Not editing
    uv's receipt.
+   **Decided by the owner, 2026-12-04:** keep `--no-build` on the tool-form
+   install (it keeps a package's build code from running at an install that
+   resolves again), and say so once. Built: a dim note in the tool form's notes,
+   shown with every checked `uv tool install` (hiveguard always adds the flag
+   there; a `--no-build` the user types is refused as not understood, so there
+   is no case where the user's own flag gets the note): "uv remembers the
+   no-build setting for this tool: a later 'uv tool upgrade' takes only releases
+   that ship a ready-made wheel; to lift it, run 'uv tool install <name>
+   --reinstall' yourself". The name is the folded, grammar-checked one. No note
+   for `uv add` (no receipt), and none for `uv tool run` / `uv tool …` (refused,
+   no install) or an `--allow-unchecked` install (no `--no-build`); `uvx` is not
+   a form of `hiveguard add`. Tests in `tests/add-uv.test.sh`.
 4. **`uv add`: a later plain upgrade behaves normally.** The install was `uv add
    requests --no-build --constraints /tmp/hiveguard-add.…/uv/constraints.txt`
    (five `name==version` lines; project with `dependencies = ["urllib3<2.3"]`).
