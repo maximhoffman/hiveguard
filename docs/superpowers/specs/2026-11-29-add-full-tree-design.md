@@ -4182,6 +4182,12 @@ stage.
   which empties the whole cache).
 - Recommendation: remove them, so the home folder is as it was — by you, or by a
   session once you say so.
+- **Decided by the owner, 2026-12-03: remove.** Done the same day: the three
+  unpacked folders, their download records created by that run (`.info`, `.lock`,
+  `.zip`, `.ziphash`; the whole `rsc.io/quote` record, which did not exist
+  before) and their three checksum lookups. Files that were there before the run
+  (`rsc.io/sampler` `list` and `v1.3.0.mod`, the old `x/text` `.mod`) and the
+  shared checksum-database tiles were left alone.
 
 ### 16.8 npm, pnpm, yarn, bun: ranges and dependencies still resolve again
 
@@ -4271,6 +4277,10 @@ need a yes or no rather than a discussion:
 - Recommendation: (b). The Linux evidence is real and the condition was about
   macOS. If opened wrongly, pnpm writes files outside the temp folder during a
   check — a broken promise of the tool, not an unchecked install.
+- **Decided by the owner, 2026-12-03: open it once the macOS run (16.13) shows
+  nothing left outside the run's folder.** Condition D9 stands unchanged; a
+  non-empty listing goes back to the owner with the paths. Until the run, the
+  switch stays off.
 
 ### 16.13 All live evidence is Linux arm64
 
@@ -4289,6 +4299,10 @@ need a yes or no rather than a discussion:
   the home-folder rule.
 - Recommendation: (b). It needs a macOS VM, which is yours to provide or approve.
   Not (c).
+- **Decided by the owner, 2026-12-03: (b), a macOS virtual machine, before the
+  merge.** The branch is open as a draft pull request (#1) and stays a draft
+  until the run is back; the owner merges. Which VM program carries the run is
+  being settled (the owner asked for their Parallels machine; see the fix log).
 
 ### 16.14 This machine and the advisory service
 
