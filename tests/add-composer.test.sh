@@ -945,6 +945,22 @@ cz "$AFTERC" 0; cp "$SB/fx/after-dev.lock.json" "$STUBS/cz.instlock"
 stub_reset osv-scanner; stub_osv_seq 1 "$SB/spec-after" "" 1 "$SB/spec-cont-mal" ""
 run_add composer --force monolog/monolog
 check "10b extra, malicious, --force: exit 0" 0 "$ADD_RC"
+# An entry not from a registry that only the install brought: never equal, exit 3.
+jq '."packages-dev" = [{"name":"acme/local","version":"dev-main","dist":{"type":"path","url":"../local","reference":"r1"}}]' \
+  "$AFTERC" > "$SB/fx/after-path.lock.json"
+newproj "$CP" "$HG_FIX/composer-project-before.lock.json"; cd "$CP" || exit 1
+cz "$AFTERC" 0; cp "$SB/fx/after-path.lock.json" "$STUBS/cz.instlock"
+stub_osv 1 "$SB/spec-after"
+run_add composer monolog/monolog
+check "10b path entry added: exit 3" 3 "$ADD_RC"
+check "10b path entry added: the identity" "has '  acme/local dev-main path r1' \"\$ADD_OUT\""
+check "10b path entry added: not checked" "has '✖ NOT CHECKED after install: 1 installed entries do not come from a registry and were not in the checked tree' \"\$ADD_OUT\""
+check "10b path entry added: never equal" "! has 'installed tree equals' \"\$ADD_OUT\""
+newproj "$CP" "$HG_FIX/composer-project-before.lock.json"; cd "$CP" || exit 1
+cz "$AFTERC" 0; cp "$SB/fx/after-path.lock.json" "$STUBS/cz.instlock"
+stub_osv 1 "$SB/spec-after"
+run_add composer --allow-unchecked monolog/monolog
+check "10b path entry added, --allow-unchecked: exit 0" 0 "$ADD_RC"
 newproj "$CP" "$HG_FIX/composer-project-before.lock.json"; cd "$CP" || exit 1
 cz "$AFTERC" 0; printf '{"not":"a lock"}\n' > "$STUBS/cz.instlock"
 stub_osv 1 "$SB/spec-after"

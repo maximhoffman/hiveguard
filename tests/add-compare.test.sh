@@ -24,6 +24,8 @@ rd() {
   if hg_cmp_read "$1" "$2" "$O"; then R=ok; else R="no: $HG_CMP_WHY"; fi
 }
 pairs() { tr '\t' '@' < "$O" | tr '\n' ' ' | sed 's/ $//'; }
+# the identities of the entries left out, sorted, joined with |
+skips() { tr '\n' '|' < "$O.skip" | sed 's/|$//'; }
 w() { cat > "$FX/$1"; }
 
 # --- npm --------------------------------------------------------------------
@@ -48,6 +50,8 @@ check "npm: pairs (nested same name at two versions kept once each; alias under 
   "@Scope/Pkg@1.2.3 a@1.0.0 b@2.0.0 lodash@4.17.21 lodash@4.17.4 noresolved@5.0.0 real-x@3.0.0" "$(pairs)"
 check "npm: workspace folder, git and file entries left out and counted (link entry not counted twice)" 3 "$HG_CMP_SKIP"
 check "npm: count" 7 "$HG_CMP_COUNT"
+check "npm: identities of the entries left out (key, resolved, version)" \
+  "node_modules/gitdep git+ssh://git@github.com/u/gitdep.git#abc 1.0.0|node_modules/tarball file:../t.tgz|packages/member 0.1.0" "$(skips)"
 rd "$FX/npm.json" npm-shrinkwrap.json; check "npm-shrinkwrap.json: same reader" ok "$R"
 printf '{"lockfileVersion":1,"dependencies":{"a":{"version":"1.0.0"}}}\n' > "$FX/npm1.json"
 rd "$FX/npm1.json" package-lock.json; check "npm: lockfile version 1 is not read" \
@@ -96,6 +100,8 @@ rd "$FX/pnpm9.yaml" pnpm-lock.yaml; check "pnpm 9: read" ok "$R"
 check "pnpm 9: pairs (snapshots with peer suffixes not counted twice)" \
   "@types/node@20.1.0 left-pad@1.2.0 left-pad@1.3.0" "$(pairs)"
 check "pnpm 9: file: and git keys left out and counted" 2 "$HG_CMP_SKIP"
+check "pnpm 9: identities are the full keys" \
+  "gitdep@https://codeload.github.com/u/gitdep/tar.gz/abc|local@file:../local" "$(skips)"
 w pnpm6.yaml <<'EOF'
 lockfileVersion: '6.0'
 
@@ -151,6 +157,8 @@ rd "$FX/y1.lock" yarn.lock; check "yarn 1: read" ok "$R"
 check "yarn 1: pairs (an npm: alias under its real name; two versions of one name)" \
   "@babel/core@7.1.0 left-pad@1.2.0 left-pad@1.3.0 ms@2.0.0" "$(pairs)"
 check "yarn 1: git and file: entries left out and counted" 2 "$HG_CMP_SKIP"
+check "yarn 1: identities (first spec, resolved, version)" \
+  "gitdep@https://github.com/u/gitdep.git https://codeload.github.com/u/gitdep/tar.gz/abc 1.0.0|local@file:./local 0.1.0" "$(skips)"
 
 # --- Yarn Berry --------------------------------------------------------------
 w yb.lock <<'EOF'
@@ -196,6 +204,8 @@ rd "$FX/yb.lock" yarn.lock; check "yarn berry: read" ok "$R"
 check "yarn berry: npm: resolutions (alias under its real name, scoped, two versions)" \
   "@scope/pkg@1.0.1 left-pad@1.2.0 left-pad@1.3.0" "$(pairs)"
 check "yarn berry: the project itself not counted; member, patch and git counted" 3 "$HG_CMP_SKIP"
+check "yarn berry: identities are the resolutions" \
+  "gitdep@https://github.com/u/gitdep.git#commit=abc|member@workspace:packages/member|resolve@patch:resolve@npm%3A1.22.8#~builtin<compat/resolve>::version=1.22.8&hash=c3c19d" "$(skips)"
 printf 'something else\n' > "$FX/ynone.lock"
 rd "$FX/ynone.lock" yarn.lock; check "yarn: neither generation → not read" \
    "no: yarn.lock could not be read: it is neither a Yarn 1 nor a Yarn Berry lockfile" "$R"
@@ -230,6 +240,8 @@ rd "$FX/bun.lock" bun.lock; check "bun: read" ok "$R"
 check "bun: pairs (nested key, alias under its real name, scoped)" \
   "@scope/pkg@1.0.1 left-pad@1.2.0 left-pad@1.3.0 ms@2.0.0" "$(pairs)"
 check "bun: workspace, file and github entries left out and counted" 3 "$HG_CMP_SKIP"
+check "bun: identities are the first array words" \
+  "gitdep@github:u/gitdep#abc|local@file:local|member@workspace:packages/member" "$(skips)"
 printf '{\n  "packages": {\n    "a": [\n      "a@1.0.0"\n    ],\n  }\n}\n' > "$FX/bun-multi.lock"
 rd "$FX/bun-multi.lock" bun.lock; check "bun: an entry over several lines → not read" \
   "no: bun.lock could not be read: an entry of its packages section is not in the expected form" "$R"
@@ -299,6 +311,8 @@ rd "$FX/uv.lock" uv.lock; check "uv: read" ok "$R"
 check "uv: pairs (pep503 names; a forked lock keeps both versions)" \
   "typing-extensions@4.12.2 urllib3@1.26.20 urllib3@2.2.3 zope-interface@6.0" "$(pairs)"
 check "uv: the project itself not counted; member, git and local registry counted" 3 "$HG_CMP_SKIP"
+check "uv: identities (name, source kind, source value)" \
+  "gitdep git https://github.com/u/gitdep?rev=abc#abc|localreg registry packages/wheels|member editable packages/member" "$(skips)"
 cp "$O" "$FX/uv.a"
 sed -e 's/^name = "Zope.Interface"/name = "zope_interface"/' -e 's/^name = "typing_extensions"/name = "Typing-Extensions"/' \
   "$FX/uv.lock" > "$FX/uv2.lock"
@@ -327,6 +341,11 @@ rd "$FX/composer.json" composer.lock; check "composer: read" ok "$R"
 check "composer: packages and packages-dev, names in lower case, metapackage left out" \
   "monolog/monolog@2.9.1 phpunit/phpunit@9.6.0 psr/log@1.1.4" "$(pairs)"
 check "composer: path and dev- entries left out and counted" 2 "$HG_CMP_SKIP"
+check "composer: identities (name in lower case, version, archive or source type, reference)" \
+  "acme/branch dev-main zip|acme/local 1.0.0 path" "$(skips)"
+printf '{"packages":[{"name":"Acme/Git","version":"dev-main","source":{"type":"git","reference":"abc"}}]}\n' > "$FX/cgit.json"
+rd "$FX/cgit.json" composer.lock
+check "composer: a source-only entry keeps its type and reference" "acme/git dev-main git abc" "$(skips)"
 
 printf '{"not":"a lock"}\n' > "$FX/cnot.json"
 rd "$FX/cnot.json" composer.lock
@@ -349,6 +368,14 @@ mkdir -p "$FX/adir"
 rd "$FX/adir" package-lock.json; check "a folder" "no: package-lock.json is not a regular file" "$R"
 : > "$FX/empty.json"
 rd "$FX/empty.json" package-lock.json; check "an empty file" "no: package-lock.json is empty" "$R"
+# An identity is only compared and printed: control characters become ?, and
+# it is cut at 200 characters.
+jq -n --arg r "git+https://e.example/a.git#$(printf 'x%.0s' $(seq 1 300))" \
+  '{lockfileVersion:3,packages:{"":{},"node_modules/a":{version:"1.0.0",resolved:"git+https://e.example/\u001b[31mred\u0007"},"node_modules/b":{version:"1.0.0",resolved:$r}}}' > "$FX/ctl.json"
+rd "$FX/ctl.json" package-lock.json; check "control characters in a left-out entry: still read" ok "$R"
+check "control characters become ?" "node_modules/a git+https://e.example/?[31mred? 1.0.0" "$(sed -n 1p "$O.skip")"
+check "a long identity is cut at 200 characters, with ..." 203 "$(sed -n 2p "$O.skip" | awk '{ print length($0) }')"
+check "the cut identity ends with ..." "..." "$(sed -n 2p "$O.skip" | awk '{ print substr($0, length($0) - 2) }')"
 if mkfifo "$FX/fifo" 2>/dev/null; then
   rd "$FX/fifo" package-lock.json
   check "a FIFO is not read (would block)" "no: package-lock.json is not a regular file" "$R"
@@ -388,6 +415,72 @@ printf '{"packages":[{"name":"monolog/monolog","version":"2.9.1","dist":{"type":
 printf '{"packages":[],"packages-dev":[{"name":"MonoLog/monolog","version":"2.9.1","dist":{"type":"zip"}}]}\n' > "$FX/ci.lock"
 hg_cmp_read "$FX/cc.lock" composer.lock "$D/c"; hg_cmp_read "$FX/ci.lock" composer.lock "$D/i"
 cmpd; check "composer: case and packages-dev do not make a package new" "0 0" "$HG_CMP_NEXTRA $HG_CMP_NMISSING"
+# The left-out entries compare as sets of identities too.
+sdiff() { hg_cmp_diff "$D/c.skip" "$D/i.skip" "$D/se" "$D/sm"; }
+printf '{"lockfileVersion":3,"packages":{"":{},"node_modules/a":{"version":"1.0.0","resolved":"https://registry.npmjs.org/a/-/a-1.0.0.tgz"},"node_modules/g":{"version":"1.0.0","resolved":"git+https://e.example/g.git#aaa"}}}\n' > "$FX/sc.json"
+printf '{"lockfileVersion":3,"packages":{"":{},"node_modules/a":{"version":"1.0.0","resolved":"https://registry.npmjs.org/a/-/a-1.0.0.tgz"},"node_modules/g":{"version":"1.0.0","resolved":"git+https://e.example/g.git#bbb"}}}\n' > "$FX/si.json"
+hg_cmp_read "$FX/sc.json" package-lock.json "$D/c"; hg_cmp_read "$FX/sc.json" package-lock.json "$D/i"
+sdiff; check "the same left-out entries on both sides: no difference" "0 0" "$HG_CMP_NEXTRA $HG_CMP_NMISSING"
+hg_cmp_read "$FX/si.json" package-lock.json "$D/i"
+sdiff; check "a swapped git commit (same count): one new, one missing" "1 1" "$HG_CMP_NEXTRA $HG_CMP_NMISSING"
+check "the new identity" "node_modules/g git+https://e.example/g.git#bbb 1.0.0" "$(cat "$D/se")"
+cmpd; check "the registry pairs of that swap are equal" "0 0" "$HG_CMP_NEXTRA $HG_CMP_NMISSING"
+# Per reader: base (no left-out entry), one added, the same one on both sides,
+# and a swap (the same count, another identity).
+sd() {  # label lockfile-name checked installed expected("sx sm px pm")
+  hg_cmp_read "$FX/$3" "$2" "$D/c" && hg_cmp_read "$FX/$4" "$2" "$D/i" || { check "$1: read" ok "no: $HG_CMP_WHY"; return; }
+  sdiff; local s="$HG_CMP_NEXTRA $HG_CMP_NMISSING"
+  cmpd; check "$1" "$5" "$s $HG_CMP_NEXTRA $HG_CMP_NMISSING"
+}
+pn() { printf "lockfileVersion: '9.0'\n\npackages:\n\n  left-pad@1.3.0:\n    resolution: {integrity: x}\n%s" "${2:-}" > "$FX/$1"; }
+pn p-base; pn p-add "$(printf '\n  x@file:../x:\n    resolution: {directory: ../x, type: directory}\n')"
+pn p-swap "$(printf '\n  x@file:../y:\n    resolution: {directory: ../y, type: directory}\n')"
+sd "pnpm: a file: entry added → one new, registry equal" pnpm-lock.yaml p-base p-add "1 0 0 0"
+sd "pnpm: the same file: entry on both sides" pnpm-lock.yaml p-add p-add "0 0 0 0"
+sd "pnpm: a swapped file: entry" pnpm-lock.yaml p-add p-swap "1 1 0 0"
+y1() { printf '# yarn lockfile v1\n\n\nleft-pad@^1.3.0:\n  version "1.3.0"\n  resolved "https://registry.yarnpkg.com/left-pad/-/left-pad-1.3.0.tgz#a"\n%s' "${2:-}" > "$FX/$1"; }
+y1 y-base; y1 y-add "$(printf '\n"g@https://e.example/g.git":\n  version "1.0.0"\n  resolved "https://codeload.e.example/g/tar.gz/aaa"\n')"
+y1 y-swap "$(printf '\n"g@https://e.example/g.git":\n  version "1.0.0"\n  resolved "https://codeload.e.example/g/tar.gz/bbb"\n')"
+sd "yarn 1: a git entry added" yarn.lock y-base y-add "1 0 0 0"
+sd "yarn 1: the same git entry on both sides" yarn.lock y-add y-add "0 0 0 0"
+sd "yarn 1: the git entry at another commit" yarn.lock y-add y-swap "1 1 0 0"
+yb() { printf '__metadata:\n  version: 8\n\n"left-pad@npm:^1.3.0":\n  version: 1.3.0\n  resolution: "left-pad@npm:1.3.0"\n%s' "${2:-}" > "$FX/$1"; }
+yb b-base; yb b-add "$(printf '\n"g@https://e.example/g.git":\n  version: 1.0.0\n  resolution: "g@https://e.example/g.git#commit=aaa"\n')"
+yb b-swap "$(printf '\n"g@https://e.example/g.git":\n  version: 1.0.0\n  resolution: "g@https://e.example/g.git#commit=bbb"\n')"
+sd "yarn berry: a git entry added" yarn.lock b-base b-add "1 0 0 0"
+sd "yarn berry: the same git entry on both sides" yarn.lock b-add b-add "0 0 0 0"
+sd "yarn berry: the git entry at another commit" yarn.lock b-add b-swap "1 1 0 0"
+bn() { printf '{\n  "lockfileVersion": 1,\n  "packages": {\n    "left-pad": ["left-pad@1.3.0", "", {}, "sha512-x"],\n%s  }\n}\n' "${2:-}" > "$FX/$1"; }
+bn n-base; bn n-add '    "g": ["g@github:u/g#aaa", {}, "u-g-aaa"],
+'
+bn n-swap '    "g": ["g@github:u/g#bbb", {}, "u-g-bbb"],
+'
+sd "bun: a github entry added" bun.lock n-base n-add "1 0 0 0"
+sd "bun: the same github entry on both sides" bun.lock n-add n-add "0 0 0 0"
+sd "bun: the github entry at another commit" bun.lock n-add n-swap "1 1 0 0"
+uvl() { printf 'version = 1\n\n[[package]]\nname = "idna"\nversion = "3.10"\nsource = { registry = "https://pypi.org/simple" }\n%s' "${2:-}" > "$FX/$1"; }
+uvl u-base; uvl u-add "$(printf '\n[[package]]\nname = "g"\nversion = "1.0.0"\nsource = { url = "https://e.example/g-1.0.0.tar.gz" }\n')"
+uvl u-swap "$(printf '\n[[package]]\nname = "g"\nversion = "1.0.0"\nsource = { url = "https://e.example/other/g-1.0.0.tar.gz" }\n')"
+sd "uv: an archive URL entry added" uv.lock u-base u-add "1 0 0 0"
+sd "uv: the same URL entry on both sides" uv.lock u-add u-add "0 0 0 0"
+sd "uv: the URL entry from another address" uv.lock u-add u-swap "1 1 0 0"
+cz() { printf '{"packages":[{"name":"psr/log","version":"3.0.2","dist":{"type":"zip"}}%s]}\n' "${2:-}" > "$FX/$1"; }
+cz c-base; cz c-add ',{"name":"acme/local","version":"1.0.0","dist":{"type":"path","url":"../a","reference":"r1"}}'
+cz c-swap ',{"name":"acme/local","version":"1.0.0","dist":{"type":"path","url":"../a","reference":"r2"}}'
+sd "composer: a path entry added" composer.lock c-base c-add "1 0 0 0"
+sd "composer: the same path entry on both sides" composer.lock c-add c-add "0 0 0 0"
+sd "composer: the path entry at another reference" composer.lock c-add c-swap "1 1 0 0"
+nl3() { printf '{"lockfileVersion":3,"packages":{"":{},"node_modules/a":{"version":"1.0.0","resolved":"https://registry.npmjs.org/a/-/a-1.0.0.tgz"}%s}}\n' "${2:-}" > "$FX/$1"; }
+nl3 m-base; nl3 m-add ',"node_modules/t":{"version":"1.0.0","resolved":"https://e.example/t-1.0.0.tgz"}'
+sd "npm: a tarball URL that is not a registry archive (no /-/name-version.tgz) is an entry, not a pair" \
+  package-lock.json m-base m-add "1 0 0 0"
+nl3 m-swap ',"node_modules/t":{"version":"1.0.0","resolved":"https://e.example/other/t-1.0.0.tgz"}'
+sd "npm: the same tarball URL on both sides" package-lock.json m-add m-add "0 0 0 0"
+sd "npm: the tarball from another address" package-lock.json m-add m-swap "1 1 0 0"
+nl3 m-reg ',"node_modules/t":{"version":"1.0.0","resolved":"https://r.corp.example/api/npm/t/-/t-1.0.0.tgz"}'
+sd "npm: a registry archive on another host is a pair" package-lock.json m-base m-reg "0 0 1 0"
+nl3 m-file ',"node_modules/t":{"version":"file:../t.tgz"}'
+sd "npm: a file: archive added" package-lock.json m-base m-file "1 0 0 0"
 
 # --- the hand-over of the extra pairs ------------------------------------------
 TMP="$FX/tmp"; mkdir -p "$TMP"

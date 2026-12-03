@@ -1270,6 +1270,31 @@ run_add bun left-pad
 check "cmp bun, only bun.lockb after the install: exit 0" 0 "$ADD_RC"
 t "cmp bun, only bun.lockb after: could not compare" outl "could not compare the installed tree with the checked one: the project has no bun.lock after the install (~/y1/bun.lock)"
 rm -f "$P/bun.lockb"; cmp_clean
+# An entry not from a registry that only the install brought: never equal, exit 3.
+CMP_S_NC="✖ NOT CHECKED after install: 1 installed entries do not come from a registry and were not in the checked tree"
+{ cat "$Y1L"; nl "" '"g@https://e.example/g.git":' '  version "1.0.0"' '  resolved "https://codeload.e.example/g/tar.gz/aaa"'; } > "$SB/y1-git.lock"
+cmp_clean; clr; ystub '1.22.22\n' 0 0 "$YW1" '1.22.22\n' 1 "$(cpto "$SB/y1-git.lock" yarn.lock)"; osv "$SP_LP"
+run_add yarn left-pad
+check "cmp yarn1 git entry added: exit 3" 3 "$ADD_RC"
+t "cmp yarn1 git entry added: the identity" outl "  g@https://e.example/g.git https://codeload.e.example/g/tar.gz/aaa 1.0.0"
+t "cmp yarn1 git entry added: not checked" outl "$CMP_S_NC"
+t "cmp yarn1 git entry added: never equal" nouth "installed tree equals"
+{ cat "$Y4L"; nl "" '"g@https://e.example/g.git":' "  version: 1.0.0" '  resolution: "g@https://e.example/g.git#commit=aaa"'; } > "$SB/y4-git.lock"
+cmp_clean; clr; ystub '4.5.0\n' 0 0 "$YW4" '4.5.0\n' 1 "$(cpto "$SB/y4-git.lock" yarn.lock)"; osv "$SP_LP"
+run_add yarn left-pad
+check "cmp berry git entry added: exit 3" 3 "$ADD_RC"
+t "cmp berry git entry added: the identity" outl "  g@https://e.example/g.git#commit=aaa"
+t "cmp berry git entry added: not checked" outl "$CMP_S_NC"
+{ sed '/^  }$/,$d' "$BNL"; nl '    "g": ["g@github:u/g#aaa", {}, "u-g-aaa"],' "  }" "}"; } > "$SB/bun-git.lock"
+cmp_clean; clr; bstub 0 "$(cpto "$BNL" bun.lock)" "$(cpto "$SB/bun-git.lock" bun.lock)"; osv "$SP_LP"
+run_add bun left-pad
+check "cmp bun github entry added: exit 3" 3 "$ADD_RC"
+t "cmp bun github entry added: the identity" outl "  g@github:u/g#aaa"
+t "cmp bun github entry added: not checked" outl "$CMP_S_NC"
+cmp_clean; clr; bstub 0 "$(cpto "$BNL" bun.lock)" "$(cpto "$SB/bun-git.lock" bun.lock)"; osv "$SP_LP"
+run_add --allow-unchecked bun left-pad
+check "cmp bun github entry added, --allow-unchecked: exit 0" 0 "$ADD_RC"
+cmp_clean
 
 # --- 17. the resolver's text: names, state, core E ---------------------------------------------------------------------
 SRC="$(grep -v -E '^[[:space:]]*#' "$HG_REPO/bin/add-resolve-node.sh" | sed "s/'[^']*'/''/g")"

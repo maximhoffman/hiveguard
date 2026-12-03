@@ -346,3 +346,14 @@ cannot run, missing packages and "could not compare" are covered by the suites
 only. Not covered: pnpm lockfile v5, `bun.lockb`, global and tool-form installs.
 One existing test (add-node A10, a pre-add lockfile and a stub install that
 wrote nothing) now has its stub write the lockfile, as the real npm does.
+
+Review fix, same day: entries not from a registry were only counted, so a git,
+file or archive-URL entry that only the install brought still printed "equal".
+They are now compared by a source identity per lockfile (see spec §16.11). An
+entry only on the installed side is listed as "cannot be scanned", "equal" is
+not printed, and the run ends with `NOT CHECKED after install: <n> installed
+entries do not come from a registry and were not in the checked tree`, exit 3
+(0 with `--allow-unchecked`; `--force` does not apply). npm entries whose
+`resolved` is http(s) but not a registry archive (`/-/<file>.tgz`) are now such
+entries rather than name and version pairs. The line-set diff also no longer
+mistakes an empty checked list for the installed one (awk `FNR == NR`).

@@ -327,11 +327,29 @@ install scripts of these packages may have run`, and an OSV scan of exactly thos
 packages, with its findings in the usual form; or `could not compare the installed tree
 with the checked one: <reason>` (no lockfile after the install, a form the comparison does
 not read, outside a project, a global install). Checked packages missing from the install
-get one dim line; workspace, local, git and patched entries are left out on both sides
-and counted. The exit code then follows the scan of the new packages: 0 when they are
-clean or below the stop line; 1 on a malicious or critical finding (0 with `--force`);
-**3 with `✖ NOT CHECKED after install: <reason>` when that scan cannot run — the install
-is already in place in that case.** `--check-only` installs nothing and compares nothing;
+get one dim line.
+
+Entries that do not come from a registry (workspace, local folder or file, git, an
+archive URL, patched) have no name and version to scan. They are compared by what the
+lockfile says about their source (for example the npm key, `resolved` and version; the
+pnpm key; the yarn resolution; the uv source; the Composer dist or source reference). The
+same set on both sides gives a dim line `<n> entries that do not come from a registry
+(…) are the same in both trees; they cannot be scanned`. An entry the install brought
+that was not in the checked tree (a new one, or one whose commit or address changed) means
+the trees are not equal: `⚠ the installed tree differs from the checked tree: <n> entries
+that do not come from a registry were installed that the check did not see`, the list,
+and `these cannot be scanned (they have no registry name and version); the install has
+ALREADY happened: their install scripts may have run`. A checked entry missing from the
+install joins the dim line.
+
+The exit code then follows the scan of the new packages: 0 when they are clean or below
+the stop line; 1 on a malicious or critical finding (0 with `--force`); **3 with `✖ NOT
+CHECKED after install: <reason>` when that scan cannot run, or with `✖ NOT CHECKED after
+install: <n> installed entries do not come from a registry and were not in the checked
+tree` — the install is already in place in both cases.** `--force` does not change the
+second case; `--allow-unchecked` turns it into 0 with the yellow line `⚠
+--allow-unchecked: keeping the install although the entries above were not checked`.
+`--check-only` installs nothing and compares nothing;
 an install under `--allow-unchecked` of a check that could not run prints nothing about
 the comparison.
 
@@ -1279,6 +1297,9 @@ Known limits of the check itself:
   `--locked` would install the published tree.
 - Corepack may download the project's pinned Yarn or pnpm release during the check
   without saying so.
+- The comparison after the install matches registry packages by name and version; it
+  does not compare archive URLs or integrity hashes, so the same name and version fetched
+  from another registry or with another checksum counts as equal.
 
 ---
 

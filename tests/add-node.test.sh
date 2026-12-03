@@ -1096,6 +1096,28 @@ t "cmp pnpm extra: left-pad not listed" nouth "  left-pad@"
 t "cmp pnpm extra: scanned as pnpm" outl "checked after the install: 1 packages (pnpm)"
 t "cmp pnpm extra: the warn line" outl "⚠ findings in the packages added at install: 1 known vulnerabilities in 1 packages (high: 0), none critical"
 rm -f "$P/pnpm-lock.yaml"
+# An entry not from a registry that only the install brought: never equal, exit 3.
+CMP_S_NC="✖ NOT CHECKED after install: 1 installed entries do not come from a registry and were not in the checked tree"
+jq '.packages["node_modules/g"] = {"version":"1.0.0","resolved":"git+ssh://git@github.com/u/g.git#abc"}' "$NPML" > "$SB/npm-git.package-lock.json"
+clr; nstub npm 0 "$(cpto "$NPML" package-lock.json)" "$(cpto "$SB/npm-git.package-lock.json" package-lock.json)"; osv "$SP_LP"
+run_add npm left-pad
+check "cmp npm git entry added: exit 3" 3 "$ADD_RC"
+t "cmp npm git entry added: the identity" outl "  node_modules/g git+ssh://git@github.com/u/g.git#abc 1.0.0"
+t "cmp npm git entry added: not checked" outl "$CMP_S_NC"
+t "cmp npm git entry added: never equal" nouth "installed tree equals"
+rm -f "$P/package-lock.json"
+nl "lockfileVersion: '9.0'" "" "packages:" "" "  left-pad@1.3.0:" "    resolution: {integrity: sha512-X}" "" \
+  "  x@file:../x:" "    resolution: {directory: ../x, type: directory}" > "$SB/pnpm-file.yaml"
+clr; nstub pnpm 0 "$(cpto "$PNPL" pnpm-lock.yaml)" "$(cpto "$SB/pnpm-file.yaml" pnpm-lock.yaml)"; osv "$SP_LP"
+run_add pnpm left-pad
+check "cmp pnpm file: entry added: exit 3" 3 "$ADD_RC"
+t "cmp pnpm file: entry added: the identity" outl "  x@file:../x"
+t "cmp pnpm file: entry added: not checked" outl "$CMP_S_NC"
+rm -f "$P/pnpm-lock.yaml"
+clr; nstub pnpm 0 "$(cpto "$PNPL" pnpm-lock.yaml)" "$(cpto "$SB/pnpm-file.yaml" pnpm-lock.yaml)"; osv "$SP_LP"
+run_add --allow-unchecked pnpm left-pad
+check "cmp pnpm file: entry added, --allow-unchecked: exit 0" 0 "$ADD_RC"
+rm -f "$P/pnpm-lock.yaml"
 clr; nstub npm 0 "$(cpto "$NPML" package-lock.json)"; osv "$SP_LP"
 run_add npm left-pad
 t "cmp npm, no lockfile after the install: said, never equal" outl "could not compare the installed tree with the checked one: the project has no package-lock.json after the install (~/p1/package-lock.json)"

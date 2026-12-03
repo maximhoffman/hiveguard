@@ -4290,8 +4290,20 @@ need a yes or no rather than a discussion:
   has ALREADY happened", and an OSV scan of exactly those (findings follow the
   usual rule, `--force` included; a scan that cannot run is `NOT CHECKED after
   install`, exit 3, with the install in place); missing ones as one dim line;
-  anything unreadable as "could not compare … : <reason>". Workspace, local, git
-  and patched entries are left out on both sides and counted. Not covered: pnpm
+  anything unreadable as "could not compare … : <reason>". Workspace, local, git,
+  archive-URL and patched entries cannot be scanned; they are compared by a
+  source identity per lockfile (npm key + resolved + version, pnpm key, yarn 1
+  first spec + resolved, Berry resolution, bun first array word, uv name + source
+  kind + value, Composer name + version + dist/source type + reference;
+  control characters shown as `?`, capped at 200 characters, never executed).
+  "Equal" needs both sets to match (a dim line counts the matching entries). An
+  entry only on the installed side — new, or at another commit or address — is
+  listed with "cannot be scanned … the install has ALREADY happened" and ends
+  the run with `NOT CHECKED after install: <n> installed entries do not come
+  from a registry and were not in the checked tree`, exit 3; `--force` does not
+  apply, `--allow-unchecked` gives 0 (the hg_decide rule for "unchecked").
+  Registry packages are matched by name and version only: archive URLs and
+  integrity hashes are not compared. Not covered: pnpm
   lockfile v5, bun's binary `bun.lockb`, global and tool-form installs, and the
   managers without a project lockfile (pip, gem, cargo, go).
 

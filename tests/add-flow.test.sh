@@ -1092,13 +1092,70 @@ check "[cmp outside a project] exit 0" 0 "$ADD_RC"
 t "[cmp outside a project] could-not-compare line" out_line "${L_CMP_CANNOT}there is no project lockfile to read (the add ran outside a project, or as a global install)"
 t "[cmp outside a project] no note" no_text "$L_CMP_NOTE"
 
-# Entries not from a registry: counted on both sides, never compared.
-printf '{"name":"pj","lockfileVersion":3,"packages":{"":{"name":"pj"},"node_modules/left-pad":{"version":"1.3.0","resolved":"https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz"},"node_modules/g":{"version":"1.0.0","resolved":"git+https://github.com/u/g.git#abc"}}}\n' > "$LK/withgit"
+# Entries not from a registry: compared by identity; they cannot be scanned.
+gitlock() {  # file commit [extra registry pair json]
+  printf '{"name":"pj","lockfileVersion":3,"packages":{"":{"name":"pj"},"node_modules/left-pad":{"version":"1.3.0","resolved":"https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz"},"node_modules/g":{"version":"1.0.0","resolved":"git+https://github.com/u/g.git#%s"}%s}}\n' "$2" "${3:-}" > "$1"
+}
+gitlock "$LK/withgit" abc
+gitlock "$LK/withgit2" def
+gitlock "$LK/withgit-evil" abc ',"node_modules/evil":{"version":"1.0.0","resolved":"https://registry.npmjs.org/evil/-/evil-1.0.0.tgz"}'
+L_S_SAME="1 entries that do not come from a registry (workspace, local, git, archive URL or patched) are the same in both trees; they cannot be scanned"
+L_S_DIFF="⚠ the installed tree differs from the checked tree: 1 entries that do not come from a registry were installed that the check did not see"
+L_S_ID="  node_modules/g git+https://github.com/u/g.git#abc 1.0.0"
+L_S_CANNOT="these cannot be scanned (they have no registry name and version); the install has ALREADY happened: their install scripts may have run"
+L_S_NC="✖ NOT CHECKED after install: 1 installed entries do not come from a registry and were not in the checked tree"
+L_S_INPLACE="the install is in place; the entries listed above were not checked"
+
 cmp_setup withgit; export SR_CHECKED="$LK/withgit"; osv clean
 run_pj npm left-pad
-check "[cmp git entry] exit 0" 0 "$ADD_RC"
-t "[cmp git entry] counted line" out_line "not compared: entries that do not come from a registry (workspace, local, git or patched) — 1 in the checked tree, 1 in the installed one"
-t "[cmp git entry] equals" out_line "installed tree equals the checked tree (1 packages)"
+check "[cmp git same] exit 0" 0 "$ADD_RC"
+t "[cmp git same] same line" out_line "$L_S_SAME"
+t "[cmp git same] equals" out_line "installed tree equals the checked tree (1 packages)"
+t "[cmp git same] no differs" no_text "differs from"
+
+cmp_setup withgit; osv clean
+run_pj npm left-pad
+check "[cmp git added] exit 3" 3 "$ADD_RC"
+t "[cmp git added] differs line" out_line "$L_S_DIFF"
+t "[cmp git added] the entry listed" out_line "$L_S_ID"
+t "[cmp git added] cannot be scanned, already happened" out_line "$L_S_CANNOT"
+t "[cmp git added] not checked after install" out_line "$L_S_NC"
+t "[cmp git added] the install is in place" out_line "$L_S_INPLACE"
+t "[cmp git added] never equals" no_text "installed tree equals"
+check "[cmp git added] one scan only (nothing to scan)" 1 "$(stub_calls osv-scanner)"
+t "[cmp git added] the install did run" cond '[ -f "$PJ/package-lock.json" ]'
+
+cmp_setup withgit; osv clean
+run_pj --force npm left-pad
+check "[cmp git added --force] still exit 3" 3 "$ADD_RC"
+t "[cmp git added --force] force does not apply" out_line "--force does not apply: it overrides findings, not entries that could not be checked"
+
+cmp_setup withgit; osv clean
+run_pj --allow-unchecked npm left-pad
+check "[cmp git added --allow-unchecked] exit 0" 0 "$ADD_RC"
+t "[cmp git added --allow-unchecked] the yellow line" out_line "⚠ --allow-unchecked: keeping the install although the entries above were not checked"
+t "[cmp git added --allow-unchecked] the warning still shown" out_line "$L_S_DIFF"
+t "[cmp git added --allow-unchecked] no NOT CHECKED" no_text "NOT CHECKED"
+
+cmp_setup withgit2; export SR_CHECKED="$LK/withgit"; osv clean
+run_pj npm left-pad
+check "[cmp git swapped] exit 3" 3 "$ADD_RC"
+t "[cmp git swapped] differs line" out_line "$L_S_DIFF"
+t "[cmp git swapped] the new commit listed" out_line "  node_modules/g git+https://github.com/u/g.git#def 1.0.0"
+t "[cmp git swapped] the old one in the dim missing line" out_line "1 checked entries that do not come from a registry are not in the installed package-lock.json: node_modules/g git+https://github.com/u/g.git#abc 1.0.0"
+t "[cmp git swapped] never equals" no_text "installed tree equals"
+
+cmp_setup withgit-evil; osv2 x-clean
+run_pj npm left-pad
+check "[cmp git and a clean registry package added] exit 3" 3 "$ADD_RC"
+t "[cmp git and registry] both warnings" cond 'any_has "$L_S_DIFF" && any_has "$L_CMP_DIFF"'
+t "[cmp git and registry] the registry one scanned clean" out_line "✓ the packages added at install are clean — no known vulnerabilities"
+t "[cmp git and registry] not checked line last" cond '[ "$(line_no "$L_S_NC")" -gt "$(line_no "✓ the packages added at install are clean — no known vulnerabilities")" ]'
+
+cmp_setup withgit-evil; osv2 x-crit
+run_pj npm left-pad
+check "[cmp git and a critical registry package added] exit 1 (the finding decides)" 1 "$ADD_RC"
+t "[cmp git and critical] the git warning shown first" cond '[ "$(line_no "$L_S_DIFF")" -lt "$(line_no "$L_CMP_DIFF")" ]'
 
 # A long list is capped.
 set -- left-pad@1.3.0

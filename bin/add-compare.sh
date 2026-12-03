@@ -9,8 +9,9 @@
 # (version 6 and later), yarn.lock (Yarn 1 and Berry), bun.lock, uv.lock,
 # composer.lock. Every file is only read (jq, awk); nothing in it is run or
 # handed to a shell. Entries that do not come from a registry (workspace
-# members, local folders, git, Yarn patches) are left out on both sides and
-# counted; the project itself is left out without a count.
+# members, local folders, git, archive URLs, Yarn patches) cannot be scanned;
+# they are compared by an identity (the best stable key the lockfile gives),
+# so one the install brought is not hidden. The project itself is left out.
 #
 # Bash 3.2.
 
@@ -38,7 +39,11 @@ _hg_cmp_fold() {
 }
 
 # _hg_cmp_raw <kind> <file> — one line per entry: `P<TAB>name<TAB>version`
-# for a registry package, `S` for an entry left out (not from a registry).
+# for a registry package, `S<TAB>identity` for an entry left out (not from a
+# registry): npm the packages key, `resolved` and version; pnpm the full key;
+# Yarn 1 the first spec, `resolved` and version; Berry the resolution; bun the
+# first array word; uv name, source kind and value; Composer the name, version,
+# archive or source type and reference.
 # Non-zero with a reason on stderr when the file is not in the expected form.
 _hg_cmp_raw() {
   local k="$1" f="$2" h
@@ -46,8 +51,9 @@ _hg_cmp_raw() {
     npm)
       # Link entries point at a folder entry, which is the one counted. A
       # folder entry (a key without node_modules/: workspace member, file:
-      # dependency) and an entry whose `resolved` is not an http(s) archive
-      # (git, file) are left out.
+      # dependency) and an entry whose `resolved` is not a registry archive
+      # (git, file, or an http(s) URL without the registry's /-/<file>.tgz
+      # shape) are left out.
       jq -r '
         if type != "object" then error("not a JSON object") else . end
         | if (.packages | type) != "object"
@@ -56,9 +62,12 @@ _hg_cmp_raw() {
         | .key as $k | .value as $v
         | if ($v | type) != "object" then error("an entry is not an object")
           elif ($v.link // false) == true then empty
-          elif ($k | test("(^|/)node_modules/") | not) then "S"
-          elif (($v.resolved // "https://") | tostring | test("^https?://") | not) then "S"
-          elif (($v.version // "") | tostring | test("^[0-9]") | not) then "S"
+          elif ($k | test("(^|/)node_modules/") | not)
+            or (($v.resolved // "https://") | tostring | test("^https?://") | not)
+            or (($v.resolved // "https://r/-/x.tgz") | tostring | test("/-/[^/?#]+\\.tgz([?#].*)?$") | not)
+            or (($v.version // "") | tostring | test("^[0-9]") | not)
+          then "S\t" + ([$k, ($v.resolved // "" | tostring), ($v.version // "" | tostring)]
+                        | map(select(. != "")) | join(" "))
           else "P\t\(($v.name // ($k | split("node_modules/") | last)) | tostring)\t\($v.version | tostring)" end' \
         "$f" ;;
     pnpm)
@@ -83,12 +92,13 @@ _hg_cmp_raw() {
           k = $0; sub(/^  /, "", k)
           if (k !~ /:$/ && k !~ /: \{\}$/) { why = "a key of its packages section is not in the expected form"; exit }
           sub(/: \{\}$/, "", k); sub(/:$/, "", k); k = unq(k); sub(/^\//, "", k)
+          full = k
           i = index(k, "("); if (i > 0) k = substr(k, 1, i - 1)
           at = 0
           for (j = length(k); j > 1; j--) if (substr(k, j, 1) == "@") { at = j; break }
-          if (at == 0) { print "S"; next }
+          if (at == 0) { print "S\t" full; next }
           ver = substr(k, at + 1)
-          if (ver ~ /^[0-9]/) print "P\t" substr(k, 1, at - 1) "\t" ver; else print "S"
+          if (ver ~ /^[0-9]/) print "P\t" substr(k, 1, at - 1) "\t" ver; else print "S\t" full
         }
         END {
           if (why == "" && !hv) why = "it has no lockfileVersion line"
@@ -103,19 +113,20 @@ _hg_cmp_raw() {
           # the real package after npm:); a registry entry has a version and an
           # http(s) archive under /-/. file:, link: and git entries are left out.
           LC_ALL=C awk '
-            function done(  s, i, at, j, n) {
+            function done(  s, i, at, j, n, id) {
               if (!inb) return
               inb = 0
               s = h; sub(/:$/, "", s)
               i = index(s, ", "); if (i > 0) s = substr(s, 1, i - 1)
               gsub(/"/, "", s)
+              id = s; if (res != "") id = id " " res; if (ver != "") id = id " " ver
               i = index(s, "@npm:"); if (i > 1) s = substr(s, i + 5)
               at = 0
               for (j = length(s); j > 1; j--) if (substr(s, j, 1) == "@") { at = j; break }
-              if (at == 0) { print "S"; return }
+              if (at == 0) { print "S\t" id; return }
               n = substr(s, 1, at - 1)
               if (res ~ /^https?:\/\// && index(res, "/-/") > 0 && ver ~ /^[0-9]/) print "P\t" n "\t" ver
-              else print "S"
+              else print "S\t" id
             }
             /^[^ \t#]/ { done(); if ($0 ~ /:$/) { inb = 1; h = $0; ver = ""; res = "" }; next }
             inb && /^  version / { ver = $2; gsub(/"/, "", ver); next }
@@ -136,7 +147,7 @@ _hg_cmp_raw() {
                 n = substr(r, 1, i); v = substr(r, i + 6)
                 if (n !~ /@/ || n ~ /^@[^@]+$/) { if (v ~ /^[0-9]/) { print "P\t" n "\t" v; next } }
               }
-              print "S"
+              print "S\t" r
             }' "$f" ;;
         *) printf 'it is neither a Yarn 1 nor a Yarn Berry lockfile\n' >&2; return 1 ;;
       esac ;;
@@ -153,9 +164,9 @@ _hg_cmp_raw() {
           s = substr($0, RSTART, RLENGTH); sub(/^    "[^"]*": \["/, "", s); sub(/"$/, "", s)
           at = 0
           for (j = length(s); j > 1; j--) if (substr(s, j, 1) == "@") { at = j; break }
-          if (at == 0) { print "S"; next }
+          if (at == 0) { print "S\t" s; next }
           v = substr(s, at + 1)
-          if (v ~ /^[0-9]/) print "P\t" substr(s, 1, at - 1) "\t" v; else print "S"
+          if (v ~ /^[0-9]/) print "P\t" substr(s, 1, at - 1) "\t" v; else print "S\t" s
         }
         END {
           if (why == "" && !seen) why = "it has no packages section"
@@ -178,7 +189,7 @@ _hg_cmp_raw() {
             print "P\t" name "\t" ver; return
           }
           if ((kind == "editable" || kind == "virtual") && val == ".") return
-          print "S"
+          print "S\t" name " " kind " " val
         }
         !inb && !tbl && /^version = [0-9]+$/ { hv = 1; next }
         /^\[\[package\]\]$/ { done(); tbl = 1; inb = 1; sb = 0; name = ""; ver = ""; nver = 0; nsrc = 0; kind = ""; val = ""; next }
@@ -225,8 +236,12 @@ _hg_cmp_raw() {
         | if type != "object" or (.name | type) != "string" or (.version | type) != "string"
           then error("an entry without a name or a version")
           elif .type == "metapackage" then empty
-          elif (.version | ascii_downcase | test("^dev-|-dev$")) then "S"
-          elif ((.dist.type // "") | tostring | ascii_downcase) as $t | ($t != "zip" and $t != "tar") then "S"
+          elif (.version | ascii_downcase | test("^dev-|-dev$"))
+            or (((.dist.type // "") | tostring | ascii_downcase) as $t | ($t != "zip" and $t != "tar"))
+          then "S\t" + ([(.name | ascii_downcase), .version,
+                         ((.dist.type // .source.type // "") | tostring),
+                         ((.dist.reference // .source.reference // "") | tostring)]
+                        | map(select(. != "")) | join(" "))
           else "P\t\(.name)\t\(.version)" end' "$f" ;;
     *) printf 'no reader for it\n' >&2; return 1 ;;
   esac
@@ -234,8 +249,9 @@ _hg_cmp_raw() {
 
 # hg_cmp_read <lockfile> <lockfile name> <out> — the registry packages of a
 # lockfile as sorted, distinct `name<TAB>version` lines in <out> (names folded
-# as the check folds them). Sets HG_CMP_SKIP (entries left out and counted) and
-# HG_CMP_COUNT (lines in <out>). 1 with HG_CMP_WHY when the file is missing,
+# as the check folds them), and the identities of the entries left out as
+# sorted, distinct lines in <out>.skip. Sets HG_CMP_SKIP (lines in <out>.skip)
+# and HG_CMP_COUNT (lines in <out>). 1 with HG_CMP_WHY when the file is missing,
 # not a regular file, not a covered lockfile, not in the expected form, or
 # holds a name or version outside a short safe set of characters.
 hg_cmp_read() {
@@ -247,29 +263,41 @@ hg_cmp_read() {
   [ -s "$f" ] || { HG_CMP_WHY="$b is empty"; return 1; }
   hg_need jq || { HG_CMP_WHY="jq is not installed"; return 1; }
   fold="$(_hg_cmp_fold "$k")"
-  rm -f "$out" "$out.raw" "$out.err" "$out.all" || { HG_CMP_WHY="internal: the comparison could not write its files"; return 1; }
+  rm -f "$out" "$out.raw" "$out.err" "$out.all" "$out.skip" "$out.sall" \
+    || { HG_CMP_WHY="internal: the comparison could not write its files"; return 1; }
   if ! _hg_cmp_raw "$k" "$f" > "$out.raw" 2> "$out.err"; then
     HG_CMP_WHY="$b could not be read: $(hg_first_line "$out.err" '.')"
     HG_CMP_WHY="${HG_CMP_WHY%: }"
     return 1
   fi
-  s="$(LC_ALL=C awk -F '\t' -v fold="$fold" -v out="$out.all" '
-        $0 == "S" { s++; next }
+  # A left-out entry's identity (`S<TAB>identity`) is only compared and
+  # printed: control characters become ?, and it is cut at 200 characters.
+  LC_ALL=C awk -F '\t' -v fold="$fold" -v out="$out.all" -v sk="$out.sall" '
+        BEGIN { printf "" > sk }
+        substr($0, 1, 1) == "S" && (length($0) == 1 || substr($0, 2, 1) == "\t") {
+          id = substr($0, 3)
+          gsub(/[\001-\037\177]/, "?", id)
+          if (id == "") id = "?"
+          if (length(id) > 200) id = substr(id, 1, 200) "..."
+          print id > sk; next
+        }
         $1 == "P" && NF == 3 && $2 ~ /^[A-Za-z0-9@\/._~-]+$/ && $3 ~ /^[A-Za-z0-9._+!~-]+$/ {
           n = $2
           if (fold != "exact") { n = tolower(n); if (fold == "pep503") gsub(/[-_.]+/, "-", n) }
           print n "\t" $3 > out; next
         }
         { bad = 1; exit }
-        END { if (bad) exit 1; printf "%d\n", s }' "$out.raw")" || {
+        END { if (bad) exit 1 }' "$out.raw" || {
     HG_CMP_WHY="$b holds an entry this comparison cannot read"; return 1; }
   [ -f "$out.all" ] || : > "$out.all"
-  LC_ALL=C sort -u "$out.all" > "$out" || { HG_CMP_WHY="internal: the comparison could not sort its list"; return 1; }
+  LC_ALL=C sort -u "$out.all" > "$out" && LC_ALL=C sort -u "$out.sall" > "$out.skip" \
+    || { HG_CMP_WHY="internal: the comparison could not sort its list"; return 1; }
+  s="$(wc -l < "$out.skip" | tr -d ' ')"
   n="$(wc -l < "$out" | tr -d ' ')"
   case "$s" in ''|*[!0-9]*) HG_CMP_WHY="internal: the comparison lost its count"; return 1 ;; esac
   case "$n" in ''|*[!0-9]*) HG_CMP_WHY="internal: the comparison lost its count"; return 1 ;; esac
   HG_CMP_SKIP="$s"; HG_CMP_COUNT="$n"
-  rm -f "$out.raw" "$out.err" "$out.all"
+  rm -f "$out.raw" "$out.err" "$out.all" "$out.sall"
   return 0
 }
 
@@ -282,7 +310,7 @@ hg_cmp_diff() {
   HG_CMP_NEXTRA=""; HG_CMP_NMISSING=""
   r="$(LC_ALL=C awk -v e="$e" -v m="$m" '
         BEGIN { printf "" > e; printf "" > m }
-        FNR == NR { if ($0 != "") ck[$0] = 1; next }
+        FILENAME == ARGV[1] { if ($0 != "") ck[$0] = 1; next }
         $0 != "" { ins[$0] = 1; if (!($0 in ck)) { print > e; ne++ } }
         END {
           for (k in ck) if (!(k in ins)) { print k > m; nm++ }

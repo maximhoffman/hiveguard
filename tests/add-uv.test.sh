@@ -1203,6 +1203,20 @@ check "P13 forked extra, critical: exit 1" 1 "$ADD_RC"
 check "P13 forked extra, critical: the line" "has '✖ findings in the packages added at install: critical (CVSS≥9): 1 — they are installed; remove or update them' \"\$ADD_OUT\""
 cp "$BEFORE" "$P1/uv.lock"
 
+# An entry not from a registry that only the install brought: never equal, exit 3.
+{ cat "$AFTER"; printf '%s\n' '' '[[package]]' 'name = "g"' 'version = "1.0.0"' 'source = { git = "https://e.example/g.git?rev=aaa#aaa" }'; } > "$SB/fx/after-git.lock.toml"
+uv_stub; uvsf lock "$AFTER"; uvsf instlock "$SB/fx/after-git.lock.toml"; osv "$SB/fx/spec-after"
+run_add uv add requests
+check "P13 git entry added: exit 3" 3 "$ADD_RC"
+check "P13 git entry added: the identity" "has '  g git https://e.example/g.git?rev=aaa#aaa' \"\$ADD_OUT\""
+check "P13 git entry added: not checked" "has '✖ NOT CHECKED after install: 1 installed entries do not come from a registry and were not in the checked tree' \"\$ADD_OUT\""
+check "P13 git entry added: never equal" "! has 'installed tree equals' \"\$ADD_OUT\""
+cp "$BEFORE" "$P1/uv.lock"
+uv_stub; uvsf lock "$AFTER"; uvsf instlock "$SB/fx/after-git.lock.toml"; osv "$SB/fx/spec-after"
+run_add --allow-unchecked uv add requests
+check "P13 git entry added, --allow-unchecked: exit 0" 0 "$ADD_RC"
+cp "$BEFORE" "$P1/uv.lock"
+
 uv_stub; uvsf lock "$AFTER"; printf 'not a lockfile\n' > "$STUBS/uvs/instlock"; osv "$SB/fx/spec-after"
 run_add uv add requests
 check "P13 unreadable after: exit 0" 0 "$ADD_RC"
