@@ -393,3 +393,28 @@ found. Nothing in the answers below depends on the advisories.
    exit 0; `uv lock --upgrade` exit 0; after the user lifts the cap to
    `urllib3`, `uv lock --upgrade` printed "Updated urllib3 v2.2.3 -> v2.8.0" and
    `uv sync` installed it. The deleted temp file is never asked for.
+
+## Composer: the Symfony Flex pin applied by the check (16.3 b), 2026-12-04
+
+The check used to stop on every project with `extra.symfony.require`, which is
+the standard Symfony skeleton. It now writes the pin into its throwaway copy as
+root `conflict` rules for the packages Flex restricts (read from Flex's two
+default index files on GitHub, as data) and resolves without plugins, as
+before. Probe in Docker (Composer 2.11.3, Flex 2.12.0; 8.1.* and 7.4.*
+skeletons; `symfony/uid`, `symfony/http-client`, `symfony/clock`,
+`lexik/jwt-authentication-bundle`, `knplabs/knp-paginator-bundle`,
+`symfony/serializer-pack`): the locked names and versions equal a Flex-enabled
+`composer require` in all nine cases (packs: equal to Flex's own resolve before
+it unpacks). Without the rules the 7.4 skeleton got eight Symfony packages at
+8.x. Every form not probed stops with its reason (see the spec, 16.3). Live
+end to end in Docker (8.1.* skeleton, `php-http/discovery` set to false):
+`hiveguard add composer lexik/jwt-authentication-bundle` checked, came out
+clean and installed; the installed `composer.lock` equals the checked one, 45
+of 45 names and versions, no Symfony package at 8.2.
+
+Open: (1) the standard skeleton also allows `php-http/discovery`, which is not
+on the inert list, so it still stops with the plugin reason until that entry is
+removed or set to false; (2) a root constraint outside the pin, which Flex lets
+through with a warning, fails the check's resolve and stops; (3) Flex without a
+pin also sets `COMPOSER_PREFER_DEV_OVER_PRERELEASE`, which the check does not;
+it only matters when a dev and a prerelease version compete.

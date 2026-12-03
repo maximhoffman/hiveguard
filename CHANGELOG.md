@@ -6,6 +6,15 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **`hiveguard add composer` checks Symfony projects that pin their Symfony version.**
+  A project with `extra.symfony.require` (such as `8.1.*`) used to stop as "could not be
+  checked". The check now keeps the Symfony packages the Flex plugin limits inside that
+  pin itself, reading Flex's version index from GitHub as data and still running no plugin
+  code; a live comparison matched a Flex install package for package. Pins in other forms,
+  a differing `SYMFONY_REQUIRE`, another Flex index, a Flex version other than 2.12, or an
+  index that cannot be downloaded still stop with a reason.
+
 ### Fixed
 - **`hiveguard add gem install` explains a failed install on a system Ruby.** When the
   check passed and the install fails because Ruby's gem folder is not writable (macOS
