@@ -4175,7 +4175,7 @@ stage.
 - **Decided by the owner, 2026-12-03: (a), keep.** (c) stays on the fix log as a
   later refinement.
 
-### 16.6 The bumblebee guard and `python -m pip`
+### 16.6 The bumblebee guard and `python -m pip` (now: hiveguard's list of compromised packages)
 
 - The fact: the guard wraps the command `pip`. hiveguard installs with `<python>
   -m pip`, so that the Python that was checked is the one that installs. The guard
@@ -4241,6 +4241,56 @@ stage.
   the bumblebee guard's catalogue: N — …`); exit 1, `--force` accepts it. If
   the second scan cannot run, a hit still ends the run with 1 (with `--force`:
   the scan's 3).
+- **hiveguard's own list, bumblebee dropped, 2026-12-05 (owner).** The two
+  bullets above stay as history; their folder and wording changed:
+  - **The list.** One folder, `~/.hiveguard/compromised/` (`HIVEGUARD_COMPROMISED`
+    moves it; empty reads as unset). Own files: every `*.json` at its top level,
+    `{entries: [{ecosystem, package, versions[]}]}` (`"*"` = every version; the
+    old catalogue files read the same). `downloaded/` holds the Datadog
+    Malicious Software Packages Dataset (Apache-2.0) for npm and pypi, written
+    only by hiveguard: `datadog-<eco>.json` in the same form (a `null` version
+    list in the manifest becomes `["*"]`), a `.state` file (fetched, content
+    changed, entries, sha, last error) and `NOTICE-datadog.txt`. `BB_CATALOG`
+    is no longer read; when it is set, one note says so.
+  - **Wording.** `✖ <name>@<version> is on hiveguard's list of compromised
+    packages (<own file> | the Datadog dataset)`; `note: hiveguard compared the
+    checked versions with its list of compromised packages (N entries for <eco>
+    in <folder>: K own files, the Datadog dataset downloaded <age> | not
+    downloaded)`; `note: hiveguard's list of compromised packages was not
+    consulted (<why>)`, an empty or missing folder included (never a stop). pip:
+    `note: hiveguard's shell guard does not cover 'python -m pip'; …`. The
+    outcome lines say `on hiveguard's list of compromised packages: N`.
+    Matching rules unchanged.
+  - **Downloads.** Only the daily scan and `hiveguard scan` (at most every 6
+    hours) and `hiveguard list update` (at once) download; `hiveguard add` and
+    the shell guard never do. add adds a note when the npm or pypi copy is
+    missing or older than 7 days; `hiveguard list status` shows the download
+    time and the time the content last changed, so an old copy is told from an
+    unchanged upstream. Rules: HTTPS only (`--proto =https`), the fixed host
+    `raw.githubusercontent.com` and fixed paths, no redirects, 32 MiB, 15 s
+    connect and 120 s total, generic User-Agent, a temp file, `jq` shape check,
+    conversion, atomic rename; a result under half the previous entries is
+    refused; a failure keeps the previous copy, is reported, never fatal.
+    Opt-out: `compromised_download=0` in `~/.hiveguard/config` (or
+    `HIVEGUARD_COMPROMISED_DOWNLOAD=0`).
+  - **The shell guard** (`bin/hiveguard-guard.sh`; `bumblebee-guard.sh` is now a
+    loader of it, so an existing `~/.zshrc` line keeps working) needs no binary:
+    it calls `bin/compromised-list`. A listed exact version or a name with every
+    version listed: banner, nothing downloaded, return 2. Some versions listed
+    and none asked: a warning naming them and `hiveguard add <mgr> <name>`.
+    npm, pnpm, yarn, bun: install with `--ignore-scripts`, then the lockfile is
+    checked; clean → `<mgr> rebuild`; a hit → scripts not run, roll-back
+    advice, return 2; a lockfile check that cannot run → scripts not run, a
+    hint to rebuild. pip:
+    names, then `--dry-run --report` (pip ≥ 23). go: names before, `go.mod`
+    after. A check that cannot run: `⚠ hiveguard: not checked: <reason>`
+    (yellow), the command as typed. Inside `hiveguard add` after a check
+    (`HIVEGUARD_GUARD_CONTEXT=add`) the guard steps aside with one line; an
+    unchecked install gets the guard's own checks.
+  - **doctor** reads the list folder, own files' form, the download age and
+    last error, the opt-out, `jq`, and a canary (a built-in fixture list that
+    must give exactly one hit). install.sh links `hiveguard-guard.sh`, keeps an
+    existing old link, never edits `~/.zshrc`.
 
 ### 16.7 Three entries in your Go module cache
 

@@ -486,3 +486,26 @@ cargo is left out: the schema has no crates ecosystem. Tests: a new
 add-pip, add-gem, add-composer, add-go, add-node, add-node-yarn-bun and add-uv.
 No live run: the comparison only reads JSON files and the checked lockfiles,
 which the suites cover with the managers' own lockfile fixtures.
+
+## hiveguard's own list of compromised packages; bumblebee dropped, 2026-12-05
+
+The bumblebee binary and its `~/bumblebee-src` catalogue are no longer used.
+hiveguard reads one folder, `~/.hiveguard/compromised/` (`HIVEGUARD_COMPROMISED`):
+your own `*.json` files at the top, and `downloaded/` with the npm and PyPI
+manifests of Datadog's Malicious Software Packages Dataset (Apache-2.0),
+converted to the same entries form (`null` = every version). New:
+`bin/compromised-list` (`hiveguard list status|update`, and the checks the shell
+guard calls), `bin/hiveguard-guard.sh` (the guard, no binary needed; the old
+`bumblebee-guard.sh` only loads it). Downloads happen from the daily scan and
+`hiveguard scan` (at most every 6 hours) and `hiveguard list update`, never from
+`add` or the guard; HTTPS only, fixed host and paths, no redirects, size and
+time caps, `jq` validation, atomic rename; a failure keeps the old copy. Texts
+everywhere say "hiveguard's list of compromised packages", with the sources and
+the download's age; `BB_CATALOG` set gives one "no longer read" note. doctor
+checks the folder, the download, `jq` and a canary; install.sh no longer looks
+for bumblebee. Matching rules unchanged. Live check from the host (2026-12-05,
+plain curl, read-only GET): npm manifest 1,769,870 bytes, 50,193 entries
+(48,116 every version); PyPI 49,800 bytes, 1,835 entries (1,817 every version).
+Tests: new `tests/compromised-list.test.sh` (curl stub) and
+`tests/guard.test.sh` (bash and zsh); add-* suites and strict-hook moved to the
+new folder and wording; other suites set `HIVEGUARD_COMPROMISED_DOWNLOAD=0`.
