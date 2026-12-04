@@ -198,6 +198,26 @@ check "… says the variable was ignored" 'has "HIVEGUARD_GUARD_CONTEXT=add is i
 reset_all
 OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash -c 'bash "$1" install evil@1.0.0' x "$SB/bin2/safe-add" 2>&1)"; RC=$?
 check "the real safe-add one level up: still steps aside" "0|install evil@1.0.0" "$RC|$(argv_of npm 1)"
+# a folder name with a space
+rm -rf "$SB/with space"; mkdir -p "$SB/with space"; cp -R "$SB/bin2" "$SB/with space/bin"
+reset_all
+OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash "$SB/with space/bin/safe-add" install evil@1.0.0 2>&1)"; RC=$?
+check "safe-add in a folder whose name has a space: steps aside" "0|install evil@1.0.0|hiveguard: the shell guard steps aside: hiveguard add checks this install itself" "$RC|$(argv_of npm 1)|$OUT"
+# the guard loaded through a symlink in ~/bin, safe-add run from the checkout
+rm -rf "$SB/bin3" "$SB/hbin" "$SB/bin3link"; cp -R "$SB/bin2" "$SB/bin3"; mkdir -p "$SB/hbin"
+ln -s "$SB/bin3/hiveguard-guard.sh" "$SB/hbin/hiveguard-guard.sh"
+sed -i.bak "s|\$(dirname \"\$0\")/hiveguard-guard.sh|$SB/hbin/hiveguard-guard.sh|" "$SB/bin3/safe-add"; rm -f "$SB/bin3/safe-add.bak"
+reset_all
+OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash "$SB/bin3/safe-add" install evil@1.0.0 2>&1)"; RC=$?
+check "guard through a symlink in ~/bin, safe-add from the checkout: steps aside" "0|install evil@1.0.0|hiveguard: the shell guard steps aside: hiveguard add checks this install itself" "$RC|$(argv_of npm 1)|$OUT"
+ln -s "$SB/bin3/safe-add" "$SB/hbin/safe-add"
+reset_all
+OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash "$SB/hbin/safe-add" install evil@1.0.0 2>&1)"; RC=$?
+check "safe-add run through a symlink: steps aside" "0|install evil@1.0.0" "$RC|$(argv_of npm 1)"
+ln -s "$SB/bin3" "$SB/bin3link"
+reset_all
+OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash "$SB/bin3link/safe-add" install evil@1.0.0 2>&1)"; RC=$?
+check "safe-add run through a symlinked folder: steps aside" "0|install evil@1.0.0" "$RC|$(argv_of npm 1)"
 
 for sh in bash zsh; do
   [ "$sh" = zsh ] && [ -z "$ZSH" ] && continue

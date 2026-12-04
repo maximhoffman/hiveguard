@@ -144,12 +144,40 @@ _hg_guard_real() {
   printf '%s/%s\n' "$dir" "${p##*/}"
 }
 
+# _hg_guard_runs <want> <command line> — 0 when the program the command line
+# runs is <want> (a resolved path): the program itself, or the script given to
+# an interpreter (`bash /path/safe-add …`, `/usr/bin/env bash /path/…`). A
+# path may hold spaces: each prefix that ends at a space is tried, from the
+# first three words on.
+_hg_guard_runs() {
+  local want="$1" rest="$2" start=0 s acc w n r
+  while [ "$start" -lt 3 ] && [ -n "$rest" ]; do
+    s="$rest"; acc=""; n=0
+    while [ -n "$s" ] && [ "$n" -lt 32 ]; do
+      case "$s" in *" "*) w="${s%% *}"; s="${s#* }" ;; *) w="$s"; s="" ;; esac
+      if [ -z "$acc" ]; then acc="$w"; else acc="$acc $w"; fi
+      case "$acc" in
+        /*) if [ -f "$acc" ]; then
+              r="$(_hg_guard_real "$acc" 2>/dev/null)" && [ "$r" = "$want" ] && return 0
+            fi ;;
+        *) break ;;                       # not a path: try the next start
+      esac
+      n=$((n + 1))
+    done
+    case "$rest" in *" "*) rest="${rest#* }" ;; *) rest="" ;; esac
+    case "$rest" in -*) break ;; esac     # an option: no script follows
+    start=$((start + 1))
+  done
+  return 1
+}
+
 # _hg_guard_by_add — 0 when this shell, or a process at most 4 levels above
-# it, runs hiveguard's own safe-add (the one next to this guard, by its
-# resolved path). The process tree comes from /proc (Linux) or `ps -o
-# ppid=,command=` (macOS); a script path with spaces is not recognised.
+# it, runs hiveguard's own safe-add: the one next to this guard, both paths
+# resolved (symlinks and folders), so a guard linked from ~/bin and safe-add
+# run from the checkout match. The process tree comes from /proc (Linux) or
+# `ps -o ppid=,command=` (macOS, busybox).
 _hg_guard_by_add() {
-  local want pid="$$" depth=0 line ppid cmd w1 w2 r
+  local want pid="$$" depth=0 line ppid cmd
   want="$(_hg_guard_real "$HG_GUARD_DIR/safe-add")" || return 1
   while [ "$depth" -le 4 ] && [ -n "$pid" ] && [ "$pid" -gt 1 ] 2>/dev/null; do
     if [ -r "/proc/$pid/cmdline" ]; then
@@ -160,12 +188,7 @@ _hg_guard_by_add() {
       line="${line#"${line%%[! ]*}"}"
       ppid="${line%% *}"; cmd="${line#* }"
     fi
-    w1="${cmd%% *}"; w2="${cmd#* }"; w2="${w2%% *}"
-    r="$(_hg_guard_real "$w1" 2>/dev/null)" && [ "$r" = "$want" ] && return 0
-    case "$w2" in
-      -*|"$cmd") ;;
-      *) r="$(_hg_guard_real "$w2" 2>/dev/null)" && [ "$r" = "$want" ] && return 0 ;;
-    esac
+    _hg_guard_runs "$want" "${cmd% }" && return 0
     pid="$ppid"; depth=$((depth + 1))
   done
   return 1

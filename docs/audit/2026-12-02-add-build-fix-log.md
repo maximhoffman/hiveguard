@@ -590,3 +590,6 @@ noise).
   `--ignore-scripts` goes before `--`.
 - F8 `HIVEGUARD_GUARD_CONTEXT=add` also needs hiveguard's own safe-add as an
   ancestor process (resolved path, at most 4 levels, `/proc` or `ps`).
+  A path with spaces is recognised (each prefix of the command line that ends
+  at a space is tried); a guard linked from `~/bin`, a linked `safe-add` and a
+  linked folder all resolve to the same real file (tests in guard.test.sh).
