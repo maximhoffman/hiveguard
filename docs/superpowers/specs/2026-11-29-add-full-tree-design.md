@@ -4312,6 +4312,30 @@ need a yes or no rather than a discussion:
   Composer). It is not built and no part of the design relies on it.
 - **Decided by the owner, 2026-12-03: (b), as its own task after the merge,**
   starting with the managers that leave a lockfile in the project.
+- **Built, 2026-12-04 (branch `feat/add-compare-after-install`):** for npm, pnpm,
+  Yarn 1 and Berry, bun, `uv add` and Composer in a project, after an install
+  that followed a passed check, the lockfile the manager wrote is read with the
+  checked side's reader and normalisation and compared by name and version. One
+  line each: equal (with the count); extra packages named (first 10), "the install
+  has ALREADY happened", and an OSV scan of exactly those (findings follow the
+  usual rule, `--force` included; a scan that cannot run is `NOT CHECKED after
+  install`, exit 3, with the install in place); missing ones as one dim line;
+  anything unreadable as "could not compare … : <reason>". Workspace, local, git,
+  archive-URL and patched entries cannot be scanned; they are compared by a
+  source identity per lockfile (npm key + resolved + version, pnpm key, yarn 1
+  first spec + resolved, Berry resolution, bun first array word, uv name + source
+  kind + value, Composer name + version + dist/source type + reference;
+  control characters shown as `?`, capped at 200 characters, never executed).
+  "Equal" needs both sets to match (a dim line counts the matching entries). An
+  entry only on the installed side — new, or at another commit or address — is
+  listed with "cannot be scanned … the install has ALREADY happened" and ends
+  the run with `NOT CHECKED after install: <n> installed entries do not come
+  from a registry and were not in the checked tree`, exit 3; `--force` does not
+  apply, `--allow-unchecked` gives 0 (the hg_decide rule for "unchecked").
+  Registry packages are matched by name and version only: archive URLs and
+  integrity hashes are not compared. Not covered: pnpm
+  lockfile v5, bun's binary `bun.lockb`, global and tool-form installs, and the
+  managers without a project lockfile (pip, gem, cargo, go).
 
 ### 16.12 pnpm inside a workspace
 

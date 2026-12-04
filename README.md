@@ -314,6 +314,45 @@ not know that npm flag, the run is "could not be checked" rather than a silent o
 | 3 | Stopped: could not be checked (nothing installed). |
 | 4 | The check passed but the manager's install command failed; the line `✖ install failed (<command> exit <N>)` shows its exit code. |
 
+#### After the install: the installed tree is compared with the checked one
+
+For npm, pnpm, Yarn, bun, `uv add` and Composer inside a project, the manager resolves
+again at install, so after an install that followed a passed check hiveguard reads the
+lockfile the manager wrote in your project (read only, never run) and compares its
+registry packages, name and version, with the checked tree. One line says how it went:
+`installed tree equals the checked tree (<n> packages)`; or `⚠ the installed tree differs
+from the checked tree: <n> packages were installed that the check did not see`, with the
+list (the first 10, then `… and <m> more`), the line `the install has ALREADY happened:
+install scripts of these packages may have run`, and an OSV scan of exactly those
+packages, with its findings in the usual form; or `could not compare the installed tree
+with the checked one: <reason>` (no lockfile after the install, a form the comparison does
+not read, outside a project, a global install). Checked packages missing from the install
+get one dim line.
+
+Entries that do not come from a registry (workspace, local folder or file, git, an
+archive URL, patched) have no name and version to scan. They are compared by what the
+lockfile says about their source (for example the npm key, `resolved` and version; the
+pnpm key; the yarn resolution; the uv source; the Composer dist or source reference). The
+same set on both sides gives a dim line `<n> entries that do not come from a registry
+(…) are the same in both trees; they cannot be scanned`. An entry the install brought
+that was not in the checked tree (a new one, or one whose commit or address changed) means
+the trees are not equal: `⚠ the installed tree differs from the checked tree: <n> entries
+that do not come from a registry were installed that the check did not see`, the list,
+and `these cannot be scanned (they have no registry name and version); the install has
+ALREADY happened: their install scripts may have run`. A checked entry missing from the
+install joins the dim line.
+
+The exit code then follows the scan of the new packages: 0 when they are clean or below
+the stop line; 1 on a malicious or critical finding (0 with `--force`); **3 with `✖ NOT
+CHECKED after install: <reason>` when that scan cannot run, or with `✖ NOT CHECKED after
+install: <n> installed entries do not come from a registry and were not in the checked
+tree` — the install is already in place in both cases.** `--force` does not change the
+second case; `--allow-unchecked` turns it into 0 with the yellow line `⚠
+--allow-unchecked: keeping the install although the entries above were not checked`.
+`--check-only` installs nothing and compares nothing;
+an install under `--allow-unchecked` of a check that could not run prints nothing about
+the comparison.
+
 An interrupted run (Ctrl-C, terminate, hang-up) stops the manager and the scanner it
 started, removes its temp folder, prints `✖ NOT CHECKED — hiveguard add was interrupted`
 and `Nothing was installed.`, and exits 128 plus the signal number.
@@ -969,7 +1008,9 @@ manager to open it.
   is installed as `name@<checked version>`. A range you typed is installed as typed, and
   every dependency is resolved again by npm at install; a release published in between
   was not checked. The run says so (`<name>@<typed> is installed as typed: …`,
-  `dependencies of the named packages resolve again at install`).
+  `dependencies of the named packages resolve again at install`). Afterwards the
+  `package-lock.json` npm wrote is compared with the checked tree, and new packages are
+  scanned (see "After the install" above).
 - **Flags the check understands.** `-D --save-dev -E --save-exact -S --save -P
   --save-prod -O --save-optional --save-peer --no-save --legacy-peer-deps`,
   `--registry <url>`, `-w` / `--workspace <name>`, `-g` / `--global`.
@@ -994,7 +1035,8 @@ manager to open it.
 - **Is the install what was checked?** As npm: a bare package is pinned, ranges and
   dependencies resolve again at install. Because the pin is typed as `name@1.3.0`, pnpm
   **saves exactly `1.3.0` to `package.json`, not a `^` range**; the run says so. Edit the
-  line if you want the range back.
+  line if you want the range back. Afterwards the installed `pnpm-lock.yaml` is compared
+  with the checked tree (peer suffixes such as `1.3.0(react@18.0.0)` are the same version).
 - **Flags the check understands.** `-D --save-dev -P --save-prod -O --save-optional
   --save-peer -E --save-exact -w --workspace-root`, `-g` / `--global`.
 - **Workspaces.** A pnpm workspace is checked. Some pnpm versions (9, 10, 11.23) resolve
@@ -1021,7 +1063,9 @@ manager to open it.
 - **What the scanner gets.** The resulting `yarn.lock`, read entry by entry.
 - **Is the install what was checked?** As npm: a bare package is pinned, ranges and
   dependencies resolve again at install. Yarn saves the exact version it was given to
-  `package.json`, not a range; the run says so.
+  `package.json`, not a range; the run says so. Afterwards the installed `yarn.lock`
+  (Yarn 1 or Berry; an `npm:` alias counts as the package it names) is compared with the
+  checked tree.
 - **Flags the check understands.** `-D --dev -P --peer -O --optional -E --exact -T
   --tilde -W --ignore-workspace-root-check`.
 - **Usual reasons for "could not be checked".** Yarn 2, or 5 and later; a Yarn plugin or
@@ -1040,7 +1084,8 @@ manager to open it.
   switched off for the check.
 - **What the scanner gets.** The resulting `bun.lock`, read entry by entry.
 - **Is the install what was checked?** As npm: a bare package is pinned, ranges and
-  dependencies resolve again at install.
+  dependencies resolve again at install. Afterwards the installed `bun.lock` is compared
+  with the checked tree.
 - **Flags the check understands.** `-d --dev --optional --peer -E --exact`,
   `--registry <url>`, `-g` / `--global`.
 - **Usual reasons for "could not be checked".** `BUN_*` variables; `bun.lockb` (the
@@ -1120,8 +1165,10 @@ manager to open it.
   version is passed with the Python or platform range `uv.lock` gives it, so the install
   is held per range. The exception: if that range is missing or cannot be read safely,
   no constraints are passed and the run says the install is not held to the checked
-  versions. **Tool form: no** —
-  uv resolves again at install, and the run says so.
+  versions. After a `uv add` the installed `uv.lock` is compared with the checked tree
+  (names folded as PyPI folds them; two versions of one package are two entries).
+  **Tool form: no** — uv resolves again at install, and the run says so; nothing is
+  compared.
 - **Flags the check understands.** Tool form: `--with <pkg>` (one tool per run;
   `--with a,b` is split, and any piece that is not a plain spec is refused). Project
   form: `--dev`, `--group`, `--optional`, `--package`, `--index <https url>`.
@@ -1223,7 +1270,8 @@ manager to open it.
   empty project if there is none), with an empty Composer home.
 - **What the scanner gets.** The resulting `composer.lock`.
 - **Is the install what was checked?** **No.** `composer require` resolves again, and
-  the run says so.
+  the run says so. Inside a project, the installed `composer.lock` (`packages` and
+  `packages-dev`) is then compared with the checked tree and new packages are scanned.
 - **Flags the check understands.** `--dev -w --update-with-dependencies -W
   --update-with-all-dependencies --prefer-stable --prefer-lowest --ignore-platform-reqs
   --ignore-platform-req=<x> --sort-packages`.
@@ -1282,6 +1330,9 @@ Known limits of the check itself:
   `--locked` would install the published tree.
 - Corepack may download the project's pinned Yarn or pnpm release during the check
   without saying so.
+- The comparison after the install matches registry packages by name and version; it
+  does not compare archive URLs or integrity hashes, so the same name and version fetched
+  from another registry or with another checksum counts as equal.
 
 ---
 

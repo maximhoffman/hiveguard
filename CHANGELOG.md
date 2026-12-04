@@ -13,6 +13,17 @@ adhere to [Semantic Versioning](https://semver.org/).
   `~/bumblebee-src/threat_intel`). A listed package is treated as malicious: nothing is
   installed, and the line names package@version and its catalogue file. A missing,
   unreadable or broken catalogue does not stop the run and is reported as not consulted.
+- **`hiveguard add` compares what was installed with what was checked.** After an install
+  with npm, pnpm, Yarn, bun, Composer or `uv add`, the lockfile the manager wrote in the
+  project is compared with the checked tree. Equal trees get one confirming line. Packages
+  that only the install brought are listed and scanned at once: a malicious or critical
+  finding ends the run with 1 (0 with `--force`), a scan that cannot run with 3. Entries
+  that do not come from a registry (git, archive URL, local folder) and were not in the
+  checked tree cannot be scanned: they are listed and the run ends with 3 (0 with
+  `--allow-unchecked`). In all these cases the install has already happened, and the
+  output says so. Packages are matched by name and version only; pnpm lockfiles before
+  version 6 and a project with only `bun.lockb` are not compared, which is said in the
+  output.
 
 ### Changed
 - **`hiveguard add composer` checks Symfony projects that pin their Symfony version.**

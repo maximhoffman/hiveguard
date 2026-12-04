@@ -34,6 +34,8 @@ add_sandbox
 # SR_PROJ_MODE  none (default for node/composer): the real hg_project_empty
 #               and hg_project_settle; project: PROJ_MODE only; "" = unset
 #               (default for the other families)
+#               real: the real hg_project_prepare of the folder the run
+#               starts in, $SR_CHECKED as the lockfile, the real settle
 # SR_SETTLED    1 (default): settle (none) or PROJ_SETTLED=1 (project)
 # SR_RO=1       leave a read-only folder in $TMP (Go's module cache)
 # SR_EVIL       at resolve: allow (assign _HG_ALLOW), state (_HG_STATE=clean),
@@ -139,7 +141,14 @@ hg_resolve_@FAM@() {
   # mode (the tests replace verify, or leave it unsettled). Other families
   # default to no project copy at all.
   case "@FAM@" in node|composer) mode="${SR_PROJ_MODE-none}" ;; *) mode="${SR_PROJ_MODE:-}" ;; esac
-  if [ "$mode" = none ]; then
+  if [ "$mode" = real ]; then
+    # The real project copy of the folder safe-add started in, with the
+    # lockfile $SR_CHECKED as the one the resolve wrote (16.11 b).
+    hg_project_prepare "$MGR" || return 1
+    lock="$PROJ_COPY_CWD/package-lock.json"
+    cp "$SR_CHECKED" "$lock" || return 1
+    hg_project_settle "$MGR" || return 1
+  elif [ "$mode" = none ]; then
     hg_project_empty "$MGR" || return 1
     lock="$PROJ_COPY/package-lock.json"
     printf '{"stub":"new"}\n' > "$lock"
@@ -379,7 +388,7 @@ t "merged run: guard line present" [ -n "$gate_ln" ]
 t "guard line never before the installing line" [ "${gate_ln:-0}" -gt "${inst_ln:-999999}" ]
 
 # --- 3. loading: missing files, an empty tree, a resolver missing a function ---------
-for f in add-resolve-node.sh add-gate.sh add-project.sh; do
+for f in add-resolve-node.sh add-gate.sh add-project.sh add-compare.sh; do
   fresh; osv clean
   mv "$SB/bin/$f" "$SB/bin/$f.away"
   run_add npm left-pad
@@ -1057,6 +1066,231 @@ t "… no hit line" no_text "bumblebee guard's catalogue"
 fresh; osv clean
 GUARD_HITS="evil-pkg@1.0.0" run_add pip requests
 check "GUARD_HITS from the environment is ignored → exit 0" 0 "$ADD_RC"
+
+# --- 22. the installed tree compared with the checked tree (16.11 b) -----------------
+# A real project folder; the resolve writes $SR_CHECKED into the copy, the
+# install stub writes $STUBS/inst.lock into the project (none: writes nothing).
+PJ="$SB/pj"; mkdir -p "$PJ/.git"
+printf '{"name":"pj","version":"1.0.0"}\n' > "$PJ/package.json"
+LK="$SB/locks"; mkdir -p "$LK"
+nlock() {  # file name@version… — an npm lockfile v3 with these registry packages
+  local f="$1" p n v body=""
+  shift
+  for p in "$@"; do
+    n="${p%@*}"; v="${p##*@}"
+    body="$body,\"node_modules/$n\":{\"version\":\"$v\",\"resolved\":\"https://registry.npmjs.org/$n/-/$n-$v.tgz\"}"
+  done
+  printf '{"name":"pj","lockfileVersion":3,"packages":{"":{"name":"pj"}%s}}\n' "$body" > "$f"
+}
+nlock "$LK/checked" left-pad@1.3.0
+nlock "$LK/equal" left-pad@1.3.0
+nlock "$LK/extra" left-pad@1.3.0 evil@1.0.0
+printf '{"name":"pj","lockfileVersion":3,"packages":{"":{"name":"pj"}}}\n' > "$LK/missing"
+printf 'this is not json\n' > "$LK/garbage"
+cmp_setup() {  # installed-lock (or none) — a fresh run in the project
+  fresh; rm -f "$PJ/package-lock.json" "$STUBS/inst.lock"
+  export SR_PROJ_MODE=real SR_CHECKED="$LK/checked"
+  [ "$1" = none ] || cp "$LK/$1" "$STUBS/inst.lock"
+  stub_script npm <<'EOF'
+[ -f "$_d/inst.lock" ] && cp "$_d/inst.lock" ./package-lock.json
+exit 0
+EOF
+}
+run_pj() { ( cd "$PJ" && run_add "$@"; printf '%s\n' "$ADD_RC" > "$SB/pj.rc" ); ADD_RC="$(cat "$SB/pj.rc")"
+  ADD_OUT="$(_add_strip < "$SB/add.out")"; ADD_ERR="$(_add_strip < "$SB/add.err")"; }
+osv2() {  # spec of the second scan
+  local rc=0
+  grep -q -E '[A-Z]+-[0-9A-Za-z-]+ [0-9.]+' "$SPECS/$1" && rc=1
+  stub_osv_seq 0 "$SPECS/clean" "" "$rc" "$SPECS/$1" ""
+}
+printf '1 evil 1.0.0\n' > "$SPECS/x-clean"
+printf '1 evil 1.0.0 GHSA-xwrn-0001 5.5\n' > "$SPECS/x-warn"
+printf '1 evil 1.0.0 GHSA-xcrt-0001 9.8\n' > "$SPECS/x-crit"
+printf '1 evil 1.0.0 MAL-2026-0001 0\n' > "$SPECS/x-mal"
+L_CMP_NOTE="after the install, the tree installed in your project is compared with this checked tree; anything new is checked then"
+L_CMP_DIFF="⚠ the installed tree differs from the checked tree: 1 packages were installed that the check did not see"
+L_CMP_ALREADY="the install has ALREADY happened: install scripts of these packages may have run"
+L_CMP_CANNOT="could not compare the installed tree with the checked one: "
+
+cmp_setup equal; osv clean
+run_pj npm left-pad
+check "[cmp equal] exit 0" 0 "$ADD_RC"
+t "[cmp equal] the dim note after the check" out_line "$L_CMP_NOTE"
+t "[cmp equal] equals line" out_line "installed tree equals the checked tree (1 packages)"
+t "[cmp equal] after the install line" cond '[ "$(line_no "installed tree equals the checked tree (1 packages)")" -gt "$(line_no "→ installing: npm install left-pad")" ]'
+check "[cmp equal] one scan only" 1 "$(stub_calls osv-scanner)"
+t "[cmp equal] no differs line" no_text "differs from the checked tree"
+t "[cmp equal] the project's lockfile is the installed one" cmp -s "$LK/equal" "$PJ/package-lock.json"
+
+cmp_setup extra; osv2 x-clean
+mkdir -p "$SB/cmptmp"; _cmp_tmpdir="${TMPDIR-}"; export TMPDIR="$SB/cmptmp"
+run_pj npm left-pad
+if [ -n "$_cmp_tmpdir" ]; then export TMPDIR="$_cmp_tmpdir"; else unset TMPDIR; fi
+check "[cmp extra clean] exit 0" 0 "$ADD_RC"
+check "[cmp extra clean] no temp folder left" "" "$(ls -A "$SB/cmptmp")"
+t "[cmp extra clean] differs line" out_line "$L_CMP_DIFF"
+t "[cmp extra clean] the pair listed" out_line "  evil@1.0.0"
+t "[cmp extra clean] already-happened line" out_line "$L_CMP_ALREADY"
+t "[cmp extra clean] count line" out_line "checked after the install: 1 packages (npm)"
+t "[cmp extra clean] clean line" out_line "✓ the packages added at install are clean — no known vulnerabilities"
+check "[cmp extra clean] two scans" 2 "$(stub_calls osv-scanner)"
+check "[cmp extra clean] the second scan reads one lockfile" 1 "$(grep -c -x -- -L "$STUBS/osv-scanner.argv.2")"
+t "[cmp extra clean] no equals line" no_text "installed tree equals"
+
+cmp_setup extra; osv2 x-warn
+run_pj npm left-pad
+check "[cmp extra warn] exit 0" 0 "$ADD_RC"
+t "[cmp extra warn] warn line" out_line "⚠ findings in the packages added at install: 1 known vulnerabilities in 1 packages (high: 0), none critical"
+
+cmp_setup extra; osv2 x-crit
+run_pj npm left-pad
+check "[cmp extra crit] exit 1" 1 "$ADD_RC"
+t "[cmp extra crit] critical line" out_line "✖ findings in the packages added at install: critical (CVSS≥9): 1 — they are installed; remove or update them"
+t "[cmp extra crit] the advisory shown" any_has "GHSA-xcrt-0001"
+t "[cmp extra crit] the install did run" cond '[ -f "$PJ/package-lock.json" ]'
+cmp_setup extra; osv2 x-crit
+run_pj --force npm left-pad
+check "[cmp extra crit --force] exit 0" 0 "$ADD_RC"
+t "[cmp extra crit --force] accepting line" out_line "--force: accepting the findings above"
+
+cmp_setup extra; osv2 x-mal
+run_pj npm left-pad
+check "[cmp extra mal] exit 1" 1 "$ADD_RC"
+t "[cmp extra mal] malicious line" out_line "✖ findings in the packages added at install: MALICIOUS packages (MAL): 1 — they are installed; remove them"
+
+printf 'Error: network unreachable\n' > "$SPECS/x-err"
+cmp_setup extra; stub_osv_seq 0 "$SPECS/clean" "" 128 "$SPECS/x-clean" "$SPECS/x-err"
+run_pj npm left-pad
+check "[cmp extra, scan fails] exit 3" 3 "$ADD_RC"
+t "[cmp extra, scan fails] not checked after install" any_has "✖ NOT CHECKED after install: "
+t "[cmp extra, scan fails] the install is in place" out_line "the install is in place; the packages listed above were not checked"
+t "[cmp extra, scan fails] after the differs line" cond '[ "$(printf "%s\n" "$ADD_OUT" | grep -n -F "✖ NOT CHECKED after install: " | head -n1 | cut -d: -f1)" -gt "$(line_no "$L_CMP_DIFF")" ]'
+t "[cmp extra, scan fails] no clean line" no_text "are clean"
+cmp_setup extra; stub_osv_seq 0 "$SPECS/clean" "" 128 "$SPECS/x-clean" "$SPECS/x-err"
+run_pj --allow-unchecked --force npm left-pad
+check "[cmp extra, scan fails, --allow-unchecked --force] still exit 3" 3 "$ADD_RC"
+
+cmp_setup missing; osv clean
+run_pj npm left-pad
+check "[cmp missing] exit 0" 0 "$ADD_RC"
+t "[cmp missing] one dim line" out_line "1 checked packages are not in the installed package-lock.json: left-pad@1.3.0"
+t "[cmp missing] no equals, no differs" cond '! any_has "installed tree equals" && ! any_has "differs from"'
+
+cmp_setup none; osv clean
+run_pj npm left-pad
+check "[cmp no lockfile after] exit 0" 0 "$ADD_RC"
+t "[cmp no lockfile after] could-not-compare line" out_line "${L_CMP_CANNOT}the project has no package-lock.json after the install ($PJ/package-lock.json)"
+t "[cmp no lockfile after] never equals" no_text "installed tree equals"
+
+cmp_setup garbage; osv clean
+run_pj npm left-pad
+check "[cmp unreadable after] exit 0" 0 "$ADD_RC"
+t "[cmp unreadable after] could-not-compare line" any_has "${L_CMP_CANNOT}the installed package-lock.json could not be read"
+t "[cmp unreadable after] never equals" no_text "installed tree equals"
+
+cmp_setup extra; osv clean
+run_pj --check-only npm left-pad
+check "[cmp --check-only] exit 0" 0 "$ADD_RC"
+t "[cmp --check-only] no note" no_text "$L_CMP_NOTE"
+t "[cmp --check-only] nothing about the comparison" cond '! any_has "installed tree" && ! any_has "could not compare"'
+
+for fl in --allow-unchecked --force; do
+  cmp_setup equal; osv clean
+  run_pj "$fl" npm left-pad
+  check "[cmp $fl, check passed] exit 0" 0 "$ADD_RC"
+  t "[cmp $fl, check passed] still compared" out_line "installed tree equals the checked tree (1 packages)"
+done
+
+cmp_setup extra; osv clean; export SR_RESOLVE=1 SR_INSTALL_UNCHECKED="npm install left-pad"
+run_pj --allow-unchecked npm left-pad
+check "[cmp unchecked run] exit 0" 0 "$ADD_RC"
+t "[cmp unchecked run] nothing about the comparison" cond '! any_has "installed tree" && ! any_has "could not compare" && ! any_has "compared with"'
+
+fresh; osv clean
+run_add npm left-pad
+check "[cmp outside a project] exit 0" 0 "$ADD_RC"
+t "[cmp outside a project] could-not-compare line" out_line "${L_CMP_CANNOT}there is no project lockfile to read (the add ran outside a project, or as a global install)"
+t "[cmp outside a project] no note" no_text "$L_CMP_NOTE"
+
+# Entries not from a registry: compared by identity; they cannot be scanned.
+gitlock() {  # file commit [extra registry pair json]
+  printf '{"name":"pj","lockfileVersion":3,"packages":{"":{"name":"pj"},"node_modules/left-pad":{"version":"1.3.0","resolved":"https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz"},"node_modules/g":{"version":"1.0.0","resolved":"git+https://github.com/u/g.git#%s"}%s}}\n' "$2" "${3:-}" > "$1"
+}
+gitlock "$LK/withgit" abc
+gitlock "$LK/withgit2" def
+gitlock "$LK/withgit-evil" abc ',"node_modules/evil":{"version":"1.0.0","resolved":"https://registry.npmjs.org/evil/-/evil-1.0.0.tgz"}'
+L_S_SAME="1 entries that do not come from a registry (workspace, local, git, archive URL or patched) are the same in both trees; they cannot be scanned"
+L_S_DIFF="⚠ the installed tree differs from the checked tree: 1 entries that do not come from a registry were installed that the check did not see"
+L_S_ID="  node_modules/g git+https://github.com/u/g.git#abc 1.0.0"
+L_S_CANNOT="these cannot be scanned (they have no registry name and version); the install has ALREADY happened: their install scripts may have run"
+L_S_NC="✖ NOT CHECKED after install: 1 installed entries do not come from a registry and were not in the checked tree"
+L_S_INPLACE="the install is in place; the entries listed above were not checked"
+
+cmp_setup withgit; export SR_CHECKED="$LK/withgit"; osv clean
+run_pj npm left-pad
+check "[cmp git same] exit 0" 0 "$ADD_RC"
+t "[cmp git same] same line" out_line "$L_S_SAME"
+t "[cmp git same] equals" out_line "installed tree equals the checked tree (1 packages)"
+t "[cmp git same] no differs" no_text "differs from"
+
+cmp_setup withgit; osv clean
+run_pj npm left-pad
+check "[cmp git added] exit 3" 3 "$ADD_RC"
+t "[cmp git added] differs line" out_line "$L_S_DIFF"
+t "[cmp git added] the entry listed" out_line "$L_S_ID"
+t "[cmp git added] cannot be scanned, already happened" out_line "$L_S_CANNOT"
+t "[cmp git added] not checked after install" out_line "$L_S_NC"
+t "[cmp git added] the install is in place" out_line "$L_S_INPLACE"
+t "[cmp git added] never equals" no_text "installed tree equals"
+check "[cmp git added] one scan only (nothing to scan)" 1 "$(stub_calls osv-scanner)"
+t "[cmp git added] the install did run" cond '[ -f "$PJ/package-lock.json" ]'
+
+cmp_setup withgit; osv clean
+run_pj --force npm left-pad
+check "[cmp git added --force] still exit 3" 3 "$ADD_RC"
+t "[cmp git added --force] force does not apply" out_line "--force does not apply: it overrides findings, not entries that could not be checked"
+
+cmp_setup withgit; osv clean
+run_pj --allow-unchecked npm left-pad
+check "[cmp git added --allow-unchecked] exit 0" 0 "$ADD_RC"
+t "[cmp git added --allow-unchecked] the yellow line" out_line "⚠ --allow-unchecked: keeping the install although the entries above were not checked"
+t "[cmp git added --allow-unchecked] the warning still shown" out_line "$L_S_DIFF"
+t "[cmp git added --allow-unchecked] no NOT CHECKED" no_text "NOT CHECKED"
+
+cmp_setup withgit2; export SR_CHECKED="$LK/withgit"; osv clean
+run_pj npm left-pad
+check "[cmp git swapped] exit 3" 3 "$ADD_RC"
+t "[cmp git swapped] differs line" out_line "$L_S_DIFF"
+t "[cmp git swapped] the new commit listed" out_line "  node_modules/g git+https://github.com/u/g.git#def 1.0.0"
+t "[cmp git swapped] the old one in the dim missing line" out_line "1 checked entries that do not come from a registry are not in the installed package-lock.json: node_modules/g git+https://github.com/u/g.git#abc 1.0.0"
+t "[cmp git swapped] never equals" no_text "installed tree equals"
+
+cmp_setup withgit-evil; osv2 x-clean
+run_pj npm left-pad
+check "[cmp git and a clean registry package added] exit 3" 3 "$ADD_RC"
+t "[cmp git and registry] both warnings" cond 'any_has "$L_S_DIFF" && any_has "$L_CMP_DIFF"'
+t "[cmp git and registry] the registry one scanned clean" out_line "✓ the packages added at install are clean — no known vulnerabilities"
+t "[cmp git and registry] not checked line last" cond '[ "$(line_no "$L_S_NC")" -gt "$(line_no "✓ the packages added at install are clean — no known vulnerabilities")" ]'
+
+cmp_setup withgit-evil; osv2 x-crit
+run_pj npm left-pad
+check "[cmp git and a critical registry package added] exit 1 (the finding decides)" 1 "$ADD_RC"
+t "[cmp git and critical] the git warning shown first" cond '[ "$(line_no "$L_S_DIFF")" -lt "$(line_no "$L_CMP_DIFF")" ]'
+
+# A long list is capped.
+set -- left-pad@1.3.0
+: > "$SPECS/x-many"
+for i in 01 02 03 04 05 06 07 08 09 10 11 12; do set -- "$@" "p$i@1.0.$i"; printf '1 p%s 1.0.%s\n' "$i" "$i" >> "$SPECS/x-many"; done
+nlock "$LK/many" "$@"
+cmp_setup many; osv2 x-many
+run_pj npm left-pad
+check "[cmp 12 extra] exit 0" 0 "$ADD_RC"
+t "[cmp 12 extra] differs line" out_line "⚠ the installed tree differs from the checked tree: 12 packages were installed that the check did not see"
+t "[cmp 12 extra] the tenth listed" out_line "  p10@1.0.10"
+t "[cmp 12 extra] the eleventh not" no_text "p11@1.0.11"
+t "[cmp 12 extra] and 2 more" out_line "  … and 2 more"
+t "[cmp 12 extra] all 12 scanned" out_line "checked after the install: 12 packages (npm)"
+set --
 
 # --- 12. static: the old lookup is gone ----------------------------------------------
 t "safe-add has no curl" [ "$(grep -c 'curl' "$HG_REPO/bin/safe-add")" = 0 ]

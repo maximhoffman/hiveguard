@@ -355,6 +355,35 @@ Open after the run:
    dependency; gem and go per dependency; case-variant file names.
 6. **Suite summary line:** `failed=1` is a flag, not a count of failed checks.
 
+## The comparison after the install (16.11 b), 2026-12-04
+
+Built on `feat/add-compare-after-install` (`bin/add-compare.sh`, `bin/safe-add`).
+After an install that followed a passed check, the project lockfile of npm, pnpm,
+Yarn 1 and Berry, bun (`bun.lock`), `uv add` and Composer is read with the checked
+side's reader and compared by name and version: equal, new packages (named,
+scanned, exit by the findings rule; a scan that cannot run is exit 3 with the
+install in place), missing ones (one dim line), or "could not compare". This
+closes item 4 above. Live in Docker (Linux arm64; OSV reached through a host
+proxy over IPv6): every family gave "equal" on a plain add, and a wrapper that
+added one more package after the real install gave the difference line and the
+scan (minimist 1.2.5: critical, exit 1, for pnpm, Yarn 1, Yarn 4 and bun; ms,
+six and psr/container clean, exit 0, for npm, uv and Composer). The scan that
+cannot run, missing packages and "could not compare" are covered by the suites
+only. Not covered: pnpm lockfile v5, `bun.lockb`, global and tool-form installs.
+One existing test (add-node A10, a pre-add lockfile and a stub install that
+wrote nothing) now has its stub write the lockfile, as the real npm does.
+
+Review fix, same day: entries not from a registry were only counted, so a git,
+file or archive-URL entry that only the install brought still printed "equal".
+They are now compared by a source identity per lockfile (see spec §16.11). An
+entry only on the installed side is listed as "cannot be scanned", "equal" is
+not printed, and the run ends with `NOT CHECKED after install: <n> installed
+entries do not come from a registry and were not in the checked tree`, exit 3
+(0 with `--allow-unchecked`; `--force` does not apply). npm entries whose
+`resolved` is http(s) but not a registry archive (`/-/<file>.tgz`) are now such
+entries rather than name and version pairs. The line-set diff also no longer
+mistakes an empty checked list for the installed one (awk `FNR == NR`).
+
 ## uv: a later upgrade after a hiveguard install (probe of 2026-12-04, 16.1)
 
 Docker, uv 0.13.12 (`ghcr.io/astral-sh/uv:0.13.12-python3.12-trixie-slim`),
