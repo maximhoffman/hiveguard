@@ -538,3 +538,16 @@ it only matters when a dev and a prerelease version compete.
    is said as such, never as "clean". hiveguard stops advising to install the
    binary; the catalogue stays an optional source. Built after the catalogue
    check for all managers lands, since it reuses that reader.
+6. **Bumblebee is dropped as a data source too (owner, 2026-12-04, later).**
+   Fact: upstream treats its shipped catalogue as an example and "trusted
+   operator input"; freshness is meant to come from the operator's own
+   intelligence (a paid feed, a security team). A lone developer has neither,
+   so the shipped catalogue as the only source is late by design.
+   **Decision:** hiveguard ends its use of bumblebee: neither the binary nor
+   its catalogue as a named source. The mechanism stays: hiveguard compares
+   the tree with its own list, in a format it controls. Two follow-ups:
+   read bumblebee's source once for scanning practices worth taking over;
+   research which sources (feeds, news, advisories, possibly not open) report
+   confirmed compromises fast enough to build hiveguard's own list from.
+   The catalogue check for all managers that is being built keeps its value
+   as that mechanism; its default source and wording change afterwards.
