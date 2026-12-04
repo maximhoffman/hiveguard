@@ -551,3 +551,10 @@ it only matters when a dev and a prerelease version compete.
    confirmed compromises fast enough to build hiveguard's own list from.
    The catalogue check for all managers that is being built keeps its value
    as that mechanism; its default source and wording change afterwards.
+7. **Where the trusted Composer plugins are listed (owner, 2026-12-04).**
+   Options were the developer's own hiveguard settings (`~/.hiveguard/config`)
+   or a file inside the project. A list inside the project is written by the
+   project's author, so a foreign or compromised repository could declare its
+   own plugins trusted. **Decision:** the developer's own settings; a
+   project-level list may be added later, only with the developer's
+   confirmation.
