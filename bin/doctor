@@ -8,8 +8,9 @@
 #   hiveguard doctor --quiet  # read-only; print one verdict word: fail|warn|ok
 #
 # Checks: install method + version, PATH shadowing, ~/bin leftovers, the launchd
-# daily-scan agent, the bumblebee shell guard, folder markers, strict mode, and
-# prerequisites. Each line is
+# daily-scan agent, the shell guard, hiveguard's list of compromised packages
+# (folder, downloaded data and its age, jq, a canary), folder markers, strict
+# mode, and prerequisites. Each line is
 # ✓ (healthy) / ! (worth noting) / ✖ (broken); a plain run exits non-zero if any
 # ✖ is present, so it is scriptable. --quiet is read-only (not combinable with
 # --fix) and prints nothing but that one verdict word on stdout; its exit code
@@ -57,6 +58,12 @@ BINDIR="$(cd "$(dirname "$src")" && pwd)"
 REPO="$(cd "$BINDIR/.." && pwd)"
 
 BIN="$HOME/bin"
+# The shell guard's former file name: it now only loads hiveguard-guard.sh, so
+# an existing ~/.zshrc line that sources it keeps working (doctor never edits
+# ~/.zshrc; it suggests the new line).
+OLD_GUARD="bumblebee-guard.sh"
+# shellcheck disable=SC1091
+. "$BINDIR/add-catalogue.sh"
 # The launchd label is fixed in production. It is overridable ONLY so the test
 # suite can point --fix at a throwaway label and never bootout the real user
 # agent; do not set HIVEGUARD_TEST_LABEL yourself.
@@ -165,8 +172,9 @@ subcmd_for() {  # map a retired standalone name to its hiveguard subcommand
   esac
 }
 # Auto-removable by --fix: retired standalone names (only when method=brew) and
-# hg (always). The primary names (hiveguard/hvg/bumblebee-guard.sh) are never
-# auto-removed — removing an active entry point is not a safe, reversible repair.
+# hg (always). The primary names (hiveguard, hvg, the shell guard under both its
+# file names) are never auto-removed — removing an active entry point is not a
+# safe, reversible repair.
 for old in $RETIRED; do
   t="$BIN/$old"; sub="$(subcmd_for "$old")"
   [ -L "$t" ] || { [ -e "$t" ] && warn "$old exists in ~/bin but is not our symlink — left as-is"; continue; }
@@ -200,7 +208,7 @@ fi
 # Primary names: under brew a clone-pointing symlink is an obsolete leftover
 # (and the PATH-shadow hazard above). Report but never auto-remove.
 if [ "$METHOD" = brew ]; then
-  for p in hiveguard hvg bumblebee-guard.sh; do
+  for p in hiveguard hvg hiveguard-guard.sh "$OLD_GUARD"; do
     t="$BIN/$p"
     [ -L "$t" ] && is_ours "$t" || continue
     warn "~/bin/$p → $(readlink "$t") still points into a clone, but the active install is brew"
@@ -262,26 +270,100 @@ else
   fi
 fi
 
-# ── 5. bumblebee shell guard ────────────────────────────────────────────────
-sec "bumblebee shell guard (~/.zshrc)"
+# ── 5. shell guard ──────────────────────────────────────────────────────────
+sec "Shell guard (~/.zshrc)"
 ZSHRC="$HOME/.zshrc"
-guard_line="$(grep -n 'bumblebee-guard.sh' "$ZSHRC" 2>/dev/null | head -n1 || true)"
+guard_path() {  # the line to suggest for the active install
+  if [ "$METHOD" = brew ]; then
+    echo "$(brew --prefix 2>/dev/null || echo /opt/homebrew)/opt/hiveguard/libexec/bin/hiveguard-guard.sh"
+  elif [ -e "$BIN/hiveguard-guard.sh" ]; then
+    echo "$BIN/hiveguard-guard.sh"
+  else
+    echo "$REPO/bin/hiveguard-guard.sh"
+  fi
+}
+guard_line="$(grep -n -e 'hiveguard-guard\.sh' -e "$OLD_GUARD" "$ZSHRC" 2>/dev/null | head -n1 || true)"
 if [ -z "$guard_line" ]; then
-  warn "bumblebee-guard.sh is not sourced in ~/.zshrc — install-time gating is off"
-  remedy "add:  source \"$BIN/bumblebee-guard.sh\""
+  warn "the shell guard is not sourced in ~/.zshrc — installs typed in the terminal are not checked against hiveguard's list"
+  remedy "add:  source \"$(guard_path)\""
 else
   # extract the sourced path (best-effort) and confirm it still exists
-  sp="$(printf '%s' "$guard_line" | sed -n 's/.*source[[:space:]]*["'\'']\{0,1\}\([^"'\'' ]*bumblebee-guard\.sh\).*/\1/p' | head -n1 || true)"
+  sp="$(printf '%s' "$guard_line" | sed -n 's/.*source[[:space:]]*["'\'']\{0,1\}\([^"'\'' ]*-guard\.sh\).*/\1/p' | head -n1 || true)"
   sp_expanded="${sp/#\$HOME/$HOME}"; sp_expanded="${sp_expanded/#\~/$HOME}"
+  gl_no="${guard_line%%:*}"
   if [ -n "$sp_expanded" ] && [ ! -e "$sp_expanded" ]; then
-    bad "~/.zshrc sources $sp, which no longer exists"
-    remedy "replace that line with:  source \"$(active_entry | sed 's:/hiveguard$:/bumblebee-guard.sh:')\""
-  elif [ "$METHOD" = brew ] && printf '%s' "$sp" | grep -q "$BIN/bumblebee-guard.sh"; then
-    warn "~/.zshrc sources the old ~/bin path under a brew install"
-    remedy "replace that line with:  source \"$(brew --prefix 2>/dev/null || echo /opt/homebrew)/bin/bumblebee-guard.sh\""
+    bad "~/.zshrc (line $gl_no) sources the shell guard from a file that no longer exists"
+    remedy "replace that line with:  source \"$(guard_path)\""
+  elif [ "$METHOD" = brew ] && case "$sp" in "$BIN"/*) true ;; *) false ;; esac; then
+    warn "~/.zshrc (line $gl_no) sources the shell guard from the old ~/bin path under a brew install"
+    remedy "replace that line with:  source \"$(guard_path)\""
+  elif case "$sp" in *"$OLD_GUARD") true ;; *) false ;; esac; then
+    ok "sourced in ~/.zshrc (line $gl_no) under the guard's former file name, which now loads hiveguard-guard.sh"
+    remedy "when convenient, replace that line with:  source \"$(guard_path)\""
   else
     ok "sourced in ~/.zshrc${sp:+ ($sp)}"
   fi
+fi
+
+# ── 5b. hiveguard's list of compromised packages ────────────────────────────
+sec "hiveguard's list of compromised packages"
+LDIR="$(hg_list_dir)"
+if ! command -v jq >/dev/null 2>&1; then
+  bad "jq is missing — the list cannot be read (hiveguard add and the shell guard say \"not checked\")"
+  remedy "brew install jq"
+fi
+if [ ! -d "$LDIR" ]; then
+  warn "no list folder yet ($LDIR) — nothing is compared"
+  remedy "hiveguard list update   (or put your own files there)"
+elif [ ! -r "$LDIR" ] || [ ! -x "$LDIR" ]; then
+  bad "the list folder $LDIR cannot be read"
+else
+  nown=0; badf=()
+  for f in "$LDIR"/*.json; do
+    [ -e "$f" ] || continue
+    nown=$((nown + 1))
+    if command -v jq >/dev/null 2>&1 && ! jq -e '.entries | type == "array"' "$f" >/dev/null 2>&1; then
+      badf+=("$f")
+    fi
+  done
+  ok "folder $LDIR: $nown file(s) of your own"
+  for f in ${badf[@]+"${badf[@]}"}; do
+    bad "your file ${f//[[:cntrl:]]/?} is not in the list's form (an object with an entries array)"
+  done
+  [ "${#badf[@]}" -eq 0 ] || remedy "fix or remove it: while a file cannot be read, hiveguard add says the list was not consulted"
+fi
+for eco in npm pypi; do
+  st="$LDIR/downloaded/datadog-$eco.state"
+  if [ -f "$LDIR/downloaded/datadog-$eco.json" ]; then
+    fetched="$(hg_list_state "$st" fetched)"
+    age="$(hg_list_age "$fetched")"; hg_list_age "$fetched" >/dev/null
+    line="Datadog dataset, $eco: $(hg_list_state "$st" entries) entries, downloaded $age, content last changed $(hg_list_age "$(hg_list_state "$st" changed)")"
+    if [ "$HG_LIST_AGE_DAYS" -ge 0 ] && [ "$HG_LIST_AGE_DAYS" -le "$HG_LIST_STALE_DAYS" ]; then
+      ok "$line"
+    else
+      warn "$line — older than $HG_LIST_STALE_DAYS days"
+      remedy "hiveguard list update   (the daily scan refreshes it when it runs)"
+    fi
+  elif hg_list_download_on; then
+    warn "Datadog dataset, $eco: not downloaded"
+    remedy "hiveguard list update"
+  else
+    ok "Datadog dataset, $eco: not used (downloading is switched off)"
+  fi
+  er="$(hg_list_state "$st" error)"
+  [ -z "$er" ] || warn "Datadog dataset, $eco: the last download attempt failed: ${er//[[:cntrl:]]/?}"
+done
+if hg_list_download_on; then
+  ok "downloading: on (daily scan, hiveguard scan, hiveguard list update)"
+else
+  ok "downloading: off (compromised_download in ${HIVEGUARD_CONFIG:-$HOME/.hiveguard/config})"
+fi
+[ -z "${BB_CATALOG:-}" ] || { warn "BB_CATALOG is set but no longer read"; remedy "remove it from your shell settings; the list is in $LDIR (HIVEGUARD_COMPROMISED moves it)"; }
+if canary_out="$("$BINDIR/compromised-list" canary 2>&1)"; then
+  ok "canary: the reader found exactly the one planted entry in a built-in test list"
+else
+  bad "canary failed — the list reader does not work: ${canary_out//[[:cntrl:]]/?}"
+  remedy "reinstall hiveguard (hiveguard update)"
 fi
 
 # ── 6. folder markers ───────────────────────────────────────────────────────
@@ -396,12 +478,6 @@ if [ -n "$scan_py" ]; then
     warn "python3 $py_ver is older than 3.11 — the report cannot show where uv.lock packages come from"
     remedy "brew install python@3.14"
   fi
-fi
-if [ -d "$HOME/bumblebee-src/threat_intel" ]; then
-  ok "bumblebee threat catalog (~/bumblebee-src)"
-else
-  warn "bumblebee threat catalog not found (optional)"
-  remedy "clone it into ~/bumblebee-src (see README) for install-time gating"
 fi
 
 # ── summary ─────────────────────────────────────────────────────────────────

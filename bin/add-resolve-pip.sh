@@ -22,11 +22,12 @@ _HGR_PIP_ENVVAR="uses an environment variable; the check cannot tell what pip wi
 _HGR_PIP_MANY="more than 20 requirement and constraint files in one run; not covered"
 _HGR_PIP_MAXFILES=20
 _HGR_PIP_BYTES="has bytes or an encoding line the check cannot read the way pip does; not covered"
-# The guard's catalogue (design 16.6 c): consulted, or not and why.
-_HGR_PIP_GUARD_CAT="note: bumblebee guard does not cover 'python -m pip'; hiveguard compared the checked versions with its catalogue instead"
-_HGR_PIP_GUARD_NOCAT="note: bumblebee guard does not cover 'python -m pip', and its catalogue was not consulted"
+# hiveguard's list of compromised packages (design 16.6 c): consulted, or not
+# and why.
+_HGR_PIP_GUARD_CAT="note: hiveguard's shell guard does not cover 'python -m pip'; hiveguard compared the checked versions with its list of compromised packages instead"
+_HGR_PIP_GUARD_NOCAT="note: hiveguard's shell guard does not cover 'python -m pip', and its list of compromised packages was not consulted"
 _HGR_PIP_GUARD_TAIL="; this install is checked by hiveguard only"
-_HGR_PIP_GUARD_UNCH="note: bumblebee guard does not cover 'python -m pip'; an unchecked install is checked by nothing"
+_HGR_PIP_GUARD_UNCH="note: hiveguard's shell guard does not cover 'python -m pip'; an unchecked install is checked by nothing"
 # PEP 508, the subset the reader accepts: a name, extras, version clauses, a
 # marker. Nothing in it can name a path or a URL.
 _HGR_PIP_NAME_RE='[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?'
@@ -81,7 +82,8 @@ _HGR_PIP_PLACE=""      # --user, --target or --prefix, when one is given
 _HGR_PIP_SAFE=()       # (-P) on Python 3.11+: the current folder off sys.path
 _HGR_PIP_ARGS=()       # USER_ARGS with every relative path made absolute (reader)
 _HGR_PIP_CWD=""        # the empty folder every pip call of the check runs in
-_HGR_PIP_CATNOTE=""    # the note on the guard's catalogue (16.6 c)
+_HGR_PIP_CATNOTE=""    # the note on hiveguard's list of compromised packages (16.6 c)
+_HGR_PIP_CATEXTRA=()   # the notes that go with it (hg_cat_extra)
 
 # --- helpers --------------------------------------------------------------------
 
@@ -751,14 +753,15 @@ _hgr_pip_pyenv() {
   return 0
 }
 
-# _hgr_pip_catalogue <dir> — the checked versions against the bumblebee
-# guard's catalogue of known-compromised packages (design 16.6 c). The guard
-# wraps the name pip and never sees `python -m pip`, so hiveguard reads the
-# catalogue itself, with the shared reader (add-catalogue.sh, ecosystem pypi:
+# _hgr_pip_catalogue <dir> — the checked versions against hiveguard's list of
+# compromised packages (design 16.6 c). The shell guard wraps the name pip and
+# never sees `python -m pip`, so hiveguard reads the list here, with the
+# shared reader (add-catalogue.sh, ecosystem pypi:
 # names in PyPI's normal form on both sides, versions as written, "*" any
 # version). Reads <dir>/requirements.txt. Sets GUARD_HITS (see hg_cat_check;
-# safe-add treats each as a malicious finding) and _HGR_PIP_CATNOTE, pip's
-# own wording about `python -m pip`. A catalogue that cannot be read never
+# safe-add treats each as a malicious finding), _HGR_PIP_CATNOTE, pip's
+# own wording about `python -m pip`, with the list's sources and their age,
+# and _HGR_PIP_CATEXTRA (hg_cat_extra). A list that cannot be read never
 # stops the run and never counts as consulted; a hit from a file that could
 # be read still counts. Always returns 0.
 _hgr_pip_catalogue() {
@@ -767,10 +770,13 @@ _hgr_pip_catalogue() {
   hg_cat_check pypi "$tree" "$d"
   if [ "$HG_CAT_OK" = 1 ]; then
     w=entries; [ "$HG_CAT_N" = 1 ] && w=entry
-    _HGR_PIP_CATNOTE="$_HGR_PIP_GUARD_CAT ($HG_CAT_N $w for Python in $HG_CAT_SHOWN)"
+    hg_cat_src pypi
+    _HGR_PIP_CATNOTE="$_HGR_PIP_GUARD_CAT ($HG_CAT_N $w for Python in $HG_CAT_SHOWN: $HG_CAT_SRC)"
   else
     _HGR_PIP_CATNOTE="$_HGR_PIP_GUARD_NOCAT ($HG_CAT_WHY)$_HGR_PIP_GUARD_TAIL"
   fi
+  hg_cat_extra pypi
+  _HGR_PIP_CATEXTRA=(${HG_CAT_EXTRA[@]+"${HG_CAT_EXTRA[@]}"})
   return 0
 }
 
@@ -956,10 +962,10 @@ hg_resolve_pip() {
   done
   [ -z "$hosts" ] || notes+=("note: some packages come from $(_hg_clean_line "${hosts//[[:cntrl:]]/?}"); advisories are looked up by name on PyPI")
   notes+=("$_HGR_PIP_EMPTY_NOTE")
-  # The bumblebee guard wraps the name pip, not `python -m pip` (H2): its
-  # catalogue is compared here instead (16.6 c).
+  # The shell guard wraps the name pip, not `python -m pip` (H2): hiveguard's
+  # list is compared here instead (16.6 c).
   _hgr_pip_catalogue "$d"
-  notes+=("$_HGR_PIP_CATNOTE")
+  notes+=("$_HGR_PIP_CATNOTE" ${_HGR_PIP_CATEXTRA[@]+"${_HGR_PIP_CATEXTRA[@]}"})
 
   TREE_LOCKS=("$d/requirements.txt")
   TREE_MIN=("$n")

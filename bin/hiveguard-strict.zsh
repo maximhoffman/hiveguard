@@ -24,11 +24,11 @@
 #
 # How it intercepts: for every name in $_HIVEGUARD_STRICT_CMDS (plus the config
 # key `strict_commands_extra=a b c`) it installs a shell function that calls the
-# gate first and the original second. An already-defined function — the bumblebee
-# guard's npm/pnpm/yarn/bun/pip/go/cargo — still runs (its body is carried inline
+# gate first and the original second. An already-defined function — hiveguard's
+# shell guard's npm/pnpm/yarn/bun/pip/go/cargo — still runs (its body is carried inline
 # after the gate, and a copy is kept as `_hiveguard_strict_orig_<cmd>`), so the
 # two guards compose in EITHER source order: the precmd sync re-wraps when
-# bumblebee loads last, and `strict off` restores bumblebee's function body
+# the shell guard loads last, and `strict off` restores the guard's function body
 # byte-for-byte. The wrappers also work in a shell snapshot that lost the gate
 # (Claude Code's Bash tool): they re-source this file by absolute path.
 #
@@ -201,7 +201,7 @@ else print -u2 -r -- "hiveguard strict: guard not loadable, running '$c' uncheck
   }
 
   # Bring this shell in line with the config. Runs at source time and before
-  # every prompt — that is what repairs the wrappers when the bumblebee guard is
+  # every prompt — that is what repairs the wrappers when the shell guard is
   # sourced after us, and what makes `hiveguard strict off` take effect in every
   # open terminal without touching them.
   _hiveguard_strict_sync() {

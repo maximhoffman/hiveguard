@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # osv-daily — daily vulnerability scan of all your projects (run by launchd).
 # One scan -> JSON -> compact HTML report + macOS notification on findings.
-# Also refreshes the bumblebee threat catalog so the install-gate stays current.
+# Also refreshes the Datadog dataset in hiveguard's list of compromised packages
+# (`hiveguard list update --auto`: at most every 6 hours, never in --probe).
 #
 #   osv-daily              # interactive: open today's report, else scan
 #   osv-daily <path>...    # same, scanning one or more given folders
@@ -2103,7 +2104,7 @@ if [ "$open_flag" = 1 ]; then
   echo "No report yet at $REPORT — run osv-daily to create one." >&2
   exit 1
 elif [ "$render_flag" = 1 ]; then
-  render_report; exit $?   # never scans, checks osv-scanner or pulls bumblebee
+  render_report; exit $?   # never scans, checks osv-scanner or downloads the list
 elif [ "$rescan_flag" = 1 ]; then
   :   # always scan, never prompt
 elif [ "$probe_flag" = 1 ]; then
@@ -2134,9 +2135,12 @@ STAMP="$(date '+%Y-%m-%d %H:%M')"
 
 command -v osv-scanner >/dev/null || { echo "osv-scanner not found"; exit 1; }
 
-# bumblebee layer: keep the catalog fresh (install-gate)
-if [ -d "$HOME/bumblebee-src/.git" ]; then
-  git -C "$HOME/bumblebee-src" pull --quiet 2>/dev/null || true
+# hiveguard's list of compromised packages: keep the downloaded dataset fresh
+# for `hiveguard add` and the shell guard. Not in a background probe; never
+# fatal (a failure keeps the previous copy, and `hiveguard list` shows it);
+# the developer's compromised_download=0 is honoured by the command itself.
+if [ "$probe_flag" != 1 ] && [ -x "$(dirname "$0")/compromised-list" ]; then
+  "$(dirname "$0")/compromised-list" update --auto --quiet </dev/null || true
 fi
 
 # We are about to scan. With no folder given, fall back to the folders

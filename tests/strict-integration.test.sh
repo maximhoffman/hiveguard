@@ -79,6 +79,8 @@ command -v jq          >/dev/null || { echo "FAIL jq not installed"; exit 1; }
 T="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home"; mkdir -p "$HOME/.hiveguard"
+# hiveguard never downloads its list of compromised packages in a test.
+export HIVEGUARD_COMPROMISED_DOWNLOAD=0
 export HIVEGUARD_CONFIG="$HOME/.hiveguard/config"
 export HIVEGUARD_MARKERS="$HOME/.hiveguard/osv-markers.tsv"
 export HIVEGUARD_PAUSES="$HOME/.hiveguard/strict-pauses.tsv"

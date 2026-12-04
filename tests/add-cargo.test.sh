@@ -7,7 +7,7 @@
 #
 # cargo, curl and tar are stub scripts steered by CS_* variables; the scanner
 # is stub_osv. No real manager, no network; nothing outside the sandbox is
-# written. The bumblebee guard is the shipped file, untouched.
+# written. The shell guard is the shipped file, untouched.
 #
 # Usage: bash tests/add-cargo.test.sh
 set -uo pipefail          # deliberately not -e: a failed check must not abort

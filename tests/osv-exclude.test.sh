@@ -41,6 +41,8 @@ RAW="$(mktemp -d)"
 T="$(cd "$RAW" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home"; mkdir -p "$HOME/.hiveguard"
+# hiveguard never downloads its list of compromised packages in a test.
+export HIVEGUARD_COMPROMISED_DOWNLOAD=0
 export HIVEGUARD_CONFIG="$HOME/.hiveguard/config"
 export HIVEGUARD_MARKERS="$HOME/.hiveguard/osv-markers.tsv"
 export HIVEGUARD_COVERAGE="$HOME/.hiveguard/osv-coverage.tsv"

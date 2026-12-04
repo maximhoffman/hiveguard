@@ -1296,10 +1296,10 @@ run_add --allow-unchecked bun left-pad
 check "cmp bun github entry added, --allow-unchecked: exit 0" 0 "$ADD_RC"
 cmp_clean
 
-# --- 16c. the guard's catalogue (design 16.6 c): yarn and bun ------------------------------------------------------
+# --- 16c. hiveguard's list of compromised packages (design 16.6 c): yarn and bun ------------------------------------------------------
 # Ecosystem npm, names exactly; the checked yarn.lock / bun.lock before the
 # install, the packages the install added after it.
-YCAT="$SB/ycat"; mkdir -p "$YCAT"; export BB_CATALOG="$YCAT"
+YCAT="$SB/ycat"; mkdir -p "$YCAT"; export HIVEGUARD_COMPROMISED="$YCAT"
 ycat() {  # package version…
   local p="$1"; shift
   jq -n --arg p "$p" '{schema_version: "0.2.0", entries: [{id: "x", ecosystem: "npm", package: $p, versions: $ARGS.positional}]}' --args "$@" > "$YCAT/a.json"
@@ -1308,8 +1308,8 @@ ycat left-pad 1.3.0
 cmp_clean; clr; ystub '1.22.22\n' 0 0 "$YW1" '1.22.22\n' 1 "$(cpto "$Y1L" yarn.lock)"; osv "$SP_LP"
 run_add yarn left-pad
 check "cat yarn1: the package named is listed → exit 1" 1 "$ADD_RC"
-t "cat yarn1: the hit line" outl "  ✖ left-pad@1.3.0 is in the bumblebee guard's catalogue of compromised packages ($YCAT/a.json)"
-t "cat yarn1: the note" outl "note: hiveguard compared the checked versions with the bumblebee guard's catalogue of compromised packages (1 entry for npm in $YCAT)"
+t "cat yarn1: the hit line" outl "  ✖ left-pad@1.3.0 is on hiveguard's list of compromised packages ($YCAT/a.json)"
+t "cat yarn1: the note" outl "note: hiveguard compared the checked versions with its list of compromised packages (1 entry for npm in $YCAT: 1 own file, the Datadog dataset not downloaded)"
 cmp_clean; clr; ystub '4.5.0\n' 0 0 "$YW4" '4.5.0\n' 1 "$(cpto "$Y4L" yarn.lock)"; osv "$SP_LP"
 run_add yarn left-pad
 check "cat berry: listed → exit 1" 1 "$ADD_RC"
@@ -1321,14 +1321,14 @@ cmp_clean; clr; bstub 0 "$(cpto "$BNL" bun.lock)" "$(cpto "$SB/bun-ms.lock" bun.
 stub_osv_seq 0 "$SP_LP" "" 0 "$SP_MS" ""; osv_keep
 run_add bun left-pad
 check "cat bun: a package added at install is listed (\"*\") → exit 1" 1 "$ADD_RC"
-t "cat bun: the hit line" outl "  ✖ ms@2.0.0 is in the bumblebee guard's catalogue of compromised packages ($YCAT/a.json)"
-t "cat bun: the outcome line" outl "✖ findings in the packages added at install: in the bumblebee guard's catalogue of compromised packages: 1 — they are installed; remove them"
+t "cat bun: the hit line" outl "  ✖ ms@2.0.0 is on hiveguard's list of compromised packages ($YCAT/a.json)"
+t "cat bun: the outcome line" outl "✖ findings in the packages added at install: on hiveguard's list of compromised packages: 1 — they are installed; remove them"
 cmp_clean; clr; bstub 0 "$(cpto "$BNL" bun.lock)" "$(cpto "$SB/bun-ms.lock" bun.lock)"
 stub_osv_seq 0 "$SP_LP" "" 0 "$SP_MS" ""; osv_keep
 run_add --force bun left-pad
 check "cat bun: added at install, --force → exit 0" 0 "$ADD_RC"
 cmp_clean
-unset BB_CATALOG
+unset HIVEGUARD_COMPROMISED
 
 # --- 17. the resolver's text: names, state, core E ---------------------------------------------------------------------
 SRC="$(grep -v -E '^[[:space:]]*#' "$HG_REPO/bin/add-resolve-node.sh" | sed "s/'[^']*'/''/g")"

@@ -17,7 +17,7 @@ setopt no_unset
 typeset -g REPO="${0:A:h:h}"
 typeset -g STRICT="$REPO/bin/hiveguard-strict.zsh"
 typeset -g HOOK="$REPO/bin/hiveguard-hook.zsh"
-typeset -g BUMBLEBEE="$REPO/bin/bumblebee-guard.sh"
+typeset -g HGGUARD="$REPO/bin/hiveguard-guard.sh"
 
 # --- isolated scaffold -------------------------------------------------------
 # mktemp -d hands back a /var/folders path that is a symlink to /private/var; the
@@ -26,6 +26,8 @@ typeset -g T="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf -- "$T"' EXIT INT TERM
 
 export HOME="$T/home"
+# hiveguard never downloads its list of compromised packages in a test.
+export HIVEGUARD_COMPROMISED_DOWNLOAD=0
 mkdir -p "$HOME/.hiveguard"
 export HIVEGUARD_CONFIG="$HOME/.hiveguard/config"
 export HIVEGUARD_MARKERS="$HOME/.hiveguard/osv-markers.tsv"
@@ -315,44 +317,44 @@ is "S/no-fork: a clean run with 40 arguments" 'rc=0
 alive' "$ZOUT"
 
 # =============================================================================
-# J. Composes with the bumblebee guard in BOTH source orders
+# J. Composes with hiveguard's shell guard in BOTH source orders
 # =============================================================================
 markers "$T/proj/app	active	1 active vulnerabilities
 "
 rm -f "$HIVEGUARD_PAUSES"
-zrun "source $BUMBLEBEE; source $STRICT; cd $T/proj/app; npm test; print rc=\$?
+zrun "source $HGGUARD; source $STRICT; cd $T/proj/app; npm test; print rc=\$?
 [[ \$functions[npm] == *_hiveguard_strict_gate* ]] && print wrapped
-[[ \$functions[_hiveguard_strict_orig_npm] == *_bb_node_guard* ]] && print bb-preserved"
-is "J/bumblebee-first: blocked, wrapped, bumblebee preserved" 'rc=77
+[[ \$functions[_hiveguard_strict_orig_npm] == *_hg_guard_node* ]] && print bb-preserved"
+is "J/guard-first: blocked, wrapped, the shell guard preserved" 'rc=77
 wrapped
 bb-preserved' "$ZOUT"
-zrun "source $STRICT; source $BUMBLEBEE
+zrun "source $STRICT; source $HGGUARD
 [[ \$functions[npm] == *_hiveguard_strict_gate* ]] || print overwritten-as-expected
 for f in \$precmd_functions; do \$f; done
 cd $T/proj/app; npm test; print rc=\$?
-[[ \$functions[_hiveguard_strict_orig_npm] == *_bb_node_guard* ]] && print bb-preserved"
+[[ \$functions[_hiveguard_strict_orig_npm] == *_hg_guard_node* ]] && print bb-preserved"
 is "J/strict-first: the precmd hook repairs the wrapper" 'overwritten-as-expected
 rc=77
 bb-preserved' "$ZOUT"
-# Clean project: the gate proceeds and bumblebee's own pass-through reaches npm.
+# Clean project: the gate proceeds and the shell guard's own pass-through reaches npm.
 : > "$HIVEGUARD_MARKERS"
 print -r -- "$T/proj	$(now)" > "$HIVEGUARD_COVERAGE"
-zrun "source $BUMBLEBEE; source $STRICT; cd $T/proj/app; npm test; print rc=\$?"
+zrun "source $HGGUARD; source $STRICT; cd $T/proj/app; npm test; print rc=\$?"
 is "J/clean: both guards pass through to the real npm" 'REAL npm test
 rc=0' "$ZOUT"
 
 # =============================================================================
-# K. `strict off` mid-session restores bumblebee's function body byte-for-byte
+# K. `strict off` mid-session restores the shell guard's function body byte-for-byte
 # =============================================================================
-zrun "source $BUMBLEBEE; orig=\$functions[npm]; source $STRICT
+zrun "source $HGGUARD; orig=\$functions[npm]; source $STRICT
 print -r -- 'mark_finder=0
 strict=0' > \$HIVEGUARD_CONFIG
 _hiveguard_strict_sync
 [[ \$functions[npm] == \$orig ]] && print restored
 (( \${+functions[_hiveguard_strict_orig_npm]} )) || print orig-gone"
-is "K/off: bumblebee restored byte-for-byte, copy removed" 'restored
+is "K/off: the shell guard restored byte-for-byte, copy removed" 'restored
 orig-gone' "$ZOUT"
-# Without bumblebee the function must disappear entirely.
+# Without the shell guard the function must disappear entirely.
 cfg 'mark_finder=0
 strict=1'
 zrun "source $STRICT; (( \${+functions[npm]} )) && print wrapped
@@ -438,14 +440,14 @@ print -r -- "$T/proj	$(now)" > "$HIVEGUARD_COVERAGE"
 zrun "source $T/snap.zsh; cd $T/proj/app; npm test; print rc=\$?"
 is "M/snapshot: a clean project runs the real command" 'REAL npm test
 rc=0' "$ZOUT"
-# Bumblebee's body must still run after the gate, though its own helper is gone
+# The shell guard's body must still run after the gate, though its own helper is gone
 # too: the gate refuses first, and nothing points at a lost _orig_ copy.
 markers "$T/proj/app	active	1 active vulnerabilities
 "
-snapshot "source $BUMBLEBEE; source $STRICT" "$T/snap-bb.zsh"
+snapshot "source $HGGUARD; source $STRICT" "$T/snap-bb.zsh"
 zrun "source $T/snap-bb.zsh; cd $T/proj/app; npm test; print rc=\$?"
-is "M/snapshot+bumblebee: a red project is refused by the gate" 'rc=77' "$ZOUT"
-lacks "M/snapshot+bumblebee: no lost _orig_ copy is called" "$ZERR" '_hiveguard_strict_orig_npm'
+is "M/snapshot+guard: a red project is refused by the gate" 'rc=77' "$ZOUT"
+lacks "M/snapshot+guard: no lost _orig_ copy is called" "$ZERR" '_hiveguard_strict_orig_npm'
 # hiveguard moved or uninstalled after the snapshot was taken: warn, then run.
 mkdir -p "$T/gone"
 cp "$STRICT" "$T/gone/hiveguard-strict.zsh"
@@ -455,34 +457,34 @@ zrun "source $T/snap-gone.zsh; cd $T/proj/app; npm test; print rc=\$?"
 is "M/snapshot, guard file gone: the command still runs" 'REAL npm test
 rc=0' "$ZOUT"
 contains "M/snapshot, guard file gone: one-line warning" "$ZERR" 'running npm unchecked'
-# The bumblebee guard has the same shape (public npm/pip/go/… over `_bb_*`
-# helpers and BB_* globals) and must survive a snapshot too.
+# The shell guard has the same shape (public npm/pip/go/… over `_hg_guard_*`
+# helpers and HG_GUARD_* globals) and must survive a snapshot too.
 : > "$HIVEGUARD_MARKERS"
-snapshot "source $BUMBLEBEE" "$T/snap-bbonly.zsh"
+snapshot "source $HGGUARD" "$T/snap-bbonly.zsh"
 zrun "source $T/snap-bbonly.zsh; cd $T/proj/app; npm test; print rc=\$?
 npm install left-pad; print rc=\$?"
-is "M/snapshot bumblebee-only: pass-through and install both reach npm" 'REAL npm test
+is "M/snapshot guard-only: pass-through and install both reach npm" 'REAL npm test
 rc=0
 REAL npm install left-pad
 rc=0' "$ZOUT"
-lacks "M/snapshot bumblebee-only: no command-not-found" "$ZERR" 'command not found'
-lacks "M/snapshot bumblebee-only: helpers reloaded, not run unchecked" "$ZERR" 'running unchecked'
-# No bumblebee binary here, so its preflight speaks — proof the gate really ran.
-contains "M/snapshot bumblebee-only: the install went through bumblebee's gate" "$ZERR" 'Gate skipped'
-# Reloading bumblebee's helpers must not replace hiveguard's npm wrapper.
+lacks "M/snapshot guard-only: no command-not-found" "$ZERR" 'command not found'
+lacks "M/snapshot guard-only: helpers reloaded, not run unchecked" "$ZERR" 'running unchecked'
+# No list folder here, so the guard's check speaks — proof the guard really ran.
+contains "M/snapshot guard-only: the install went through the shell guard" "$ZERR" 'hiveguard: not checked'
+# Reloading the shell guard's helpers must not replace strict mode's npm wrapper.
 zrun "source $T/snap-bb.zsh; cd $T/proj/app; npm test; print rc=\$?
 [[ \$functions[npm] == *_hiveguard_strict_gate* ]] && print still-gated"
-is "M/snapshot+bumblebee clean: runs, and the strict wrapper survives the reload" 'REAL npm test
+is "M/snapshot+guard clean: runs, and the strict wrapper survives the reload" 'REAL npm test
 rc=0
 still-gated' "$ZOUT"
 mkdir -p "$T/gone"
-cp "$BUMBLEBEE" "$T/gone/bumblebee-guard.sh"
-snapshot "source $T/gone/bumblebee-guard.sh" "$T/snap-bbgone.zsh"
+cp "$HGGUARD" "$T/gone/hiveguard-guard.sh"
+snapshot "source $T/gone/hiveguard-guard.sh" "$T/snap-bbgone.zsh"
 rm -rf "$T/gone"
 zrun "source $T/snap-bbgone.zsh; cd $T/proj/app; npm test; print rc=\$?"
-is "M/snapshot, bumblebee file gone: the command still runs" 'REAL npm test
+is "M/snapshot, guard file gone (shell guard): the command still runs" 'REAL npm test
 rc=0' "$ZOUT"
-contains "M/snapshot, bumblebee file gone: one-line warning" "$ZERR" 'running unchecked'
+contains "M/snapshot, guard file gone (shell guard): one-line warning" "$ZERR" 'running unchecked'
 
 # R. A target refusal works from the snapshot shell too.
 target_reset
