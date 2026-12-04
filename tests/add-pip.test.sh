@@ -16,7 +16,7 @@ set -uo pipefail          # deliberately not -e: a failed check must not abort
 command -v jq >/dev/null || { echo "FAIL jq not installed"; exit 1; }
 add_sandbox
 for _v in $(compgen -e); do
-  case "$_v" in PIP_*|PYTHONPATH|PYTHONHOME|PYTHONUSERBASE|PYTHONPYCACHEPREFIX|VIRTUAL_ENV|HIVEGUARD_ADD_TIMEOUT) unset "$_v" ;; esac
+  case "$_v" in PIP_*|PYTHONPATH|PYTHONHOME|PYTHONUSERBASE|PYTHONPYCACHEPREFIX|VIRTUAL_ENV|HIVEGUARD_ADD_TIMEOUT|BB_CATALOG) unset "$_v" ;; esac
 done
 W="$SB/work"
 cd "$W" || exit 1
@@ -103,7 +103,7 @@ fresh() {
   unset VIRTUAL_ENV HIVEGUARD_ADD_TIMEOUT PIP_CONSTRAINT PIP_find_links PIP_INDEX_URL \
     PIP_EXTRA_INDEX_URL PIP_ONLY_BINARY PIP_PYTHON PIP_TARGET PIP_DISABLE_PIP_VERSION_CHECK \
     PIP_REQUIREMENT PIP_REQUIRE_HASHES PIP_CACHE_DIR PIP_CONFIG_FILE PIP_CERT PIP_CLIENT_CERT \
-    PIP_PREFIX PYTHONPATH PYTHONHOME PYTHONUSERBASE PYTHONPYCACHEPREFIX
+    PIP_PREFIX PYTHONPATH PYTHONHOME PYTHONUSERBASE PYTHONPYCACHEPREFIX BB_CATALOG
   py_body | stub_script python3
   printf '%s\n' "$HG_FIX/pip-report-requests.json" > "$STUBS/ctl.report"
   osv_tree
@@ -193,7 +193,8 @@ installed() {  # stub — yes when some call carried `install` without --dry-run
 # The pins of pip-report-requests.json, in report order.
 PINS="requests==2.34.2 charset-normalizer==3.5.3 idna==3.20 urllib3==2.8.0 certifi==2026.11.20"
 NOTE_PINS="note: installing exactly the checked versions"
-NOTE_GUARD="note: bumblebee guard does not cover 'python -m pip'; this install is checked by hiveguard only"
+# HOME is the sandbox's and BB_CATALOG is unset: no catalogue folder (16.6).
+NOTE_GUARD="note: bumblebee guard does not cover 'python -m pip', and its catalogue was not consulted (there is no catalogue folder at $HOME/bumblebee-src/threat_intel); this install is checked by hiveguard only"
 NOTE_EMPTY="note: pip runs from an empty folder, so no file in this folder can load in place of pip's own code; relative paths in the command were made absolute"
 RELTAIL="pip runs from an empty folder, where a relative path would name another place; not covered"
 BYTES_TAIL="has bytes or an encoding line the check cannot read the way pip does; not covered"
@@ -266,7 +267,7 @@ printf -- '-r https://u:p@h/r.txt\n' > "$W/cred-r.txt"
 snapshot_tree "$W" "$SB/work.listing"
 
 want() {  # section — ADD_PIP_SECTIONS="3 4" runs only those (mutation runs)
-  case " ${ADD_PIP_SECTIONS:-1 2 3 4 5 6 7} " in *" $1 "*) return 0 ;; esac
+  case " ${ADD_PIP_SECTIONS:-1 2 3 4 5 6 7 8} " in *" $1 "*) return 0 ;; esac
   return 1
 }
 
@@ -1251,6 +1252,195 @@ check "install folder: a symlink → refused" 1 "$(cwd_probe link | cut -d' ' -f
 check "install folder: not the run's temp folder → refused" 1 "$(cwd_probe othertmp | cut -d' ' -f1)"
 rm -rf "$SB/cwdprobe"
 
+fi
+
+# ===================================================================================
+# 8. Design 16.6 (c): the checked versions against the bumblebee guard's catalogue
+# ===================================================================================
+# The guard wraps the name pip and never sees `python -m pip`; hiveguard reads
+# the guard's catalogue itself ($BB_CATALOG, default
+# ~/bumblebee-src/threat_intel; *.json with .entries[] {ecosystem, package,
+# versions[]}). A fixture catalogue in the sandbox only.
+if want 8; then
+CAT="$SB/cat"
+NOTE_CAT="note: bumblebee guard does not cover 'python -m pip'; hiveguard compared the checked versions with its catalogue instead"
+NOTE_NOCAT="note: bumblebee guard does not cover 'python -m pip', and its catalogue was not consulted"
+NOTE_TAIL="; this install is checked by hiveguard only"
+L_GMAL1="✖ findings: in the bumblebee guard's catalogue of compromised packages: 1 — install stopped. Override deliberately with --force"
+hit_line() { printf "  ✖ %s is in the bumblebee guard's catalogue of compromised packages (%s)" "$1" "$2"; }
+fresh_cat() { fresh; rm -rf "$CAT"; mkdir -p "$CAT"; export BB_CATALOG="$CAT"; }
+entry() {  # ecosystem package version… → one entry (JSON)
+  local e="$1" p="$2"; shift 2
+  jq -cn --arg e "$e" --arg p "$p" '{ecosystem: $e, package: $p, versions: $ARGS.positional}' --args "$@"
+}
+cat_file() {  # file entry… → $CAT/<file>, the catalogue's form
+  local f="$1"; shift
+  jq -n '{schema_version: 1, _comment: "fixture", entries: $ARGS.positional | map(fromjson)}' --args "$@" > "$CAT/$f"
+}
+gmal_installed() { installed python3; }
+
+# A hit on the package named.
+fresh_cat
+cat_file a.json "$(entry npm left-pad 1.3.0)" "$(entry pypi requests 2.34.2)"
+run_add pip requests
+t_rc "[catalogue] the package named is listed" 1
+t_line "… the hit line: package@version and the file" "$(hit_line requests@2.34.2 "$CAT/a.json")"
+t_line "… the outcome line" "$L_GMAL1"
+t_line "… the note says the catalogue was compared (1 entry for Python)" "$NOTE_CAT (1 entry for Python in $CAT)"
+t_no "… the old note is gone" "was not consulted"
+t_no "… no clean line" "checked and clean"
+check "… nothing installed" no "$(gmal_installed)"
+check "… the scan still ran" 1 "$(stub_calls osv-scanner)"
+
+# A hit on a package the tree brings (transitive); entries counted over files.
+fresh_cat
+cat_file a.json "$(entry pypi idna 3.19)"
+cat_file b.json "$(entry pypi urllib3 2.7.0 2.8.0)"
+run_add pip requests
+t_rc "[catalogue] a transitive package is listed" 1
+t_line "… the hit line names it and its file" "$(hit_line urllib3@2.8.0 "$CAT/b.json")"
+t_line "… 2 entries for Python" "$NOTE_CAT (2 entries for Python in $CAT)"
+check "… nothing installed" no "$(gmal_installed)"
+
+# Name spellings: PyPI's normal form on both sides (lowercase, runs of -_. as one -).
+for spell in Charset_Normalizer charset.normalizer CHARSET-_.normalizer charset__Normalizer; do
+  fresh_cat
+  cat_file a.json "$(entry pypi "$spell" 3.5.3)"
+  run_add pip requests
+  t_rc "[catalogue] spelling '$spell' matches charset-normalizer" 1
+  t_line "… the hit line uses the tree's name" "$(hit_line charset-normalizer@3.5.3 "$CAT/a.json")"
+done
+# … and on the tree's side.
+fresh_cat
+jq '.install[1].metadata.name = "Charset.Normalizer"' "$HG_FIX/pip-report-requests.json" > "$SB/report-spell.json"
+printf '%s\n' "$SB/report-spell.json" > "$STUBS/ctl.report"
+cat_file a.json "$(entry pypi charset-normalizer 3.5.3)"
+run_add pip requests
+t_rc "[catalogue] the tree spells Charset.Normalizer, the catalogue charset-normalizer" 1
+t_line "… the hit line" "$(hit_line Charset.Normalizer@3.5.3 "$CAT/a.json")"
+# Part of a name is not the name.
+fresh_cat
+cat_file a.json "$(entry pypi charset 3.5.3)" "$(entry pypi normalizer 3.5.3)" "$(entry pypi requests-x 2.34.2)"
+run_add pip requests
+t_rc "[catalogue] a part of a name is no hit" 0
+
+# A listed name with other versions only: no hit.
+fresh_cat
+cat_file a.json "$(entry pypi requests 2.34.1 2.34.20 2.34)"
+run_add pip requests
+t_rc "[catalogue] version not listed" 0
+t_no "… no hit line" "is in the bumblebee guard's catalogue"
+t_line "… the compared note" "$NOTE_CAT (1 entry for Python in $CAT)"
+check "… installed" yes "$(gmal_installed)"
+t_out "… clean" "✓ checked and clean"
+
+# The same name and version in another ecosystem: no hit.
+fresh_cat
+cat_file a.json "$(entry npm requests 2.34.2)" "$(entry rubygems idna 3.20)" "$(entry go certifi 2026.11.20)"
+run_add pip requests
+t_rc "[catalogue] same name in other ecosystems" 0
+t_line "… 0 entries for Python" "$NOTE_CAT (0 entries for Python in $CAT)"
+check "… installed" yes "$(gmal_installed)"
+
+# The same pair in two files: one hit, the first file.
+fresh_cat
+cat_file a.json "$(entry pypi idna 3.20)"
+cat_file b.json "$(entry pypi idna 3.20)"
+run_add pip requests
+t_rc "[catalogue] the same pair in two files" 1
+t_line "… counted once" "$L_GMAL1"
+t_line "… named with the first file" "$(hit_line idna@3.20 "$CAT/a.json")"
+
+# The catalogue folder is absent: the run goes on, the note says why.
+fresh_cat; export BB_CATALOG="$SB/nope"
+run_add pip requests
+t_rc "[catalogue] folder absent" 0
+t_line "… the note says it was not consulted, and why" "$NOTE_NOCAT (there is no catalogue folder at $SB/nope)$NOTE_TAIL"
+t_no "… no compared note" "compared the checked versions"
+check "… installed" yes "$(gmal_installed)"
+
+# Default place, when BB_CATALOG is unset.
+fresh_cat; unset BB_CATALOG
+mkdir -p "$HOME/bumblebee-src/threat_intel"
+jq -n --argjson e "$(entry pypi certifi 2026.11.20)" '{entries: [$e]}' > "$HOME/bumblebee-src/threat_intel/x.json"
+run_add pip requests
+t_rc "[catalogue] BB_CATALOG unset: ~/bumblebee-src/threat_intel" 1
+t_line "… the hit line" "$(hit_line certifi@2026.11.20 "$HOME/bumblebee-src/threat_intel/x.json")"
+# An empty BB_CATALOG reads as unset, as in the guard.
+fresh_cat; export BB_CATALOG=""
+run_add pip requests
+t_rc "[catalogue] BB_CATALOG empty: the default place" 1
+rm -rf "$HOME/bumblebee-src"
+
+# A file that is not valid JSON: said, not skipped; the catalogue does not count
+# as consulted; the run goes on.
+fresh_cat
+cat_file a.json "$(entry pypi requests 2.0.0)"
+printf '{"entries": [\n' > "$CAT/broken.json"
+run_add pip requests
+t_rc "[catalogue] a broken file, no hit elsewhere" 0
+t_line "… the note names the file" "$NOTE_NOCAT ($CAT/broken.json could not be read: not valid JSON, or not in the catalogue's form)$NOTE_TAIL"
+t_no "… no compared note" "compared the checked versions"
+check "… installed" yes "$(gmal_installed)"
+# A hit in a readable file still stops the run.
+fresh_cat
+cat_file a.json "$(entry pypi requests 2.34.2)"
+printf 'not json\n' > "$CAT/b.json"
+run_add pip requests
+t_rc "[catalogue] a broken file and a hit in another" 1
+t_line "… the hit line" "$(hit_line requests@2.34.2 "$CAT/a.json")"
+t_line "… the note names the broken file" "$NOTE_NOCAT ($CAT/b.json could not be read: not valid JSON, or not in the catalogue's form)$NOTE_TAIL"
+# A Python entry not in the catalogue's form.
+fresh_cat
+printf '{"entries":[{"ecosystem":"pypi","package":5,"versions":["1"]}]}\n' > "$CAT/a.json"
+run_add pip requests
+t_rc "[catalogue] a Python entry of the wrong form" 0
+t_out "… the note names the file" "$CAT/a.json could not be read"
+fresh_cat
+printf '{"entries":{"ecosystem":"pypi"}}\n' > "$CAT/a.json"
+run_add pip requests
+t_out "[catalogue] entries not a list → the file could not be read" "$CAT/a.json could not be read"
+# An unreadable file and an unreadable folder.
+fresh_cat
+cat_file a.json "$(entry pypi requests 2.34.2)"; chmod 000 "$CAT/a.json"
+run_add pip requests
+t_out "[catalogue] an unreadable file → could not be read" "$CAT/a.json could not be read"
+chmod 644 "$CAT/a.json"
+fresh_cat; chmod 000 "$CAT"
+run_add pip requests
+t_rc "[catalogue] an unreadable folder" 0
+t_line "… the note" "$NOTE_NOCAT (the catalogue folder $CAT could not be read)$NOTE_TAIL"
+chmod 755 "$CAT"
+# A folder without catalogue files (the catalogue's README is not one).
+fresh_cat; printf '# readme\n' > "$CAT/README.md"
+run_add pip requests
+t_rc "[catalogue] no *.json in the folder" 0
+t_line "… the note" "$NOTE_NOCAT ($CAT holds no catalogue files, *.json)$NOTE_TAIL"
+
+# --check-only and --force follow the rule for malicious findings.
+fresh_cat
+cat_file a.json "$(entry pypi idna 3.20)"
+run_add --check-only pip requests
+t_rc "[catalogue] hit under --check-only" 1
+t_line "… the hit line" "$(hit_line idna@3.20 "$CAT/a.json")"
+t_line "… check-only line" "--check-only: skipping install"
+check "… nothing installed" no "$(gmal_installed)"
+fresh_cat
+cat_file a.json "$(entry pypi idna 3.20)"
+run_add --force pip requests
+t_rc "[catalogue] hit under --force: installed" 0
+t_line "… the force line" "--force: installing despite the findings above"
+t_line "… the pinned install" "→ installing: $PY -P -X utf8 -m pip install requests --only-binary=:all: $PINS"
+check "… installed" yes "$(gmal_installed)"
+
+# The unchecked path (a refused argument, --allow-unchecked) compares nothing:
+# its note is unchanged.
+fresh_cat
+cat_file a.json "$(entry pypi requests 2.34.2)"
+run_add --allow-unchecked pip ./local
+t_line "[catalogue] unchecked install: the old note" "note: bumblebee guard does not cover 'python -m pip'; an unchecked install is checked by nothing"
+t_no "… no compared note" "compared the checked versions"
+unset BB_CATALOG
 fi
 
 add_done

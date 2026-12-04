@@ -6,7 +6,8 @@
 # checks that tree; a gate decides whether the scanner answered for all of it.
 # Every run ends in exactly one of three outcomes:
 #   checked and clean   no known vulnerabilities in the tree → install
-#   findings            MAL- (malicious) or CVSS ≥ 9 → stop (unless --force);
+#   findings            MAL- (malicious), a package in the bumblebee guard's
+#                       catalogue (pip) or CVSS ≥ 9 → stop (unless --force);
 #                       anything else → warning, install
 #   could not be checked  manager missing, resolver failed, an argument the
 #                       check does not understand, the scanner did not answer
@@ -278,7 +279,7 @@ unset TREE_LOCKS TREE_MIN TREE_BASE TREE_BASE_SUM TREE_NAMES TREE_FOLD TREE_SKIP
       PROJ_NEW_LOCK PROJ_LOCK_NAME PROJ_BASE PROJ_BASE_SUM PROJ_SETTLED \
       PROJ_NOCHANGE PROJ_SUMS PROJ_MIGRATED_FROM GATE_JSON GATE_COUNT GATE_PREEXISTING GATE_STDLIB \
       NOTHING_TEXT USAGE_MSG PKG_LABEL INSTALL_ARGV INSTALL_ARGV_UNCHECKED INSTALL_CWD \
-      INSTALL_FAIL_HINT
+      GUARD_HITS INSTALL_FAIL_HINT
 # INSTALL_CWD: empty → the install runs in the user's folder. Set by the pip
 # resolver to an empty folder directly inside the run's temp folder: the
 # install then runs there (see _hg_install_cwd).
@@ -291,6 +292,11 @@ UNCHECKED_REASON=""
 UNCHECKED_HINT=""
 INSTALL_ARGV=()
 INSTALL_ARGV_UNCHECKED=()
+# GUARD_HITS: packages of the resolved tree that the bumblebee guard's
+# catalogue lists, one "name@version<TAB>catalogue file" each (pip, design
+# 16.6 c). Read only after a resolution that succeeded (_hg_guard_hits).
+GUARD_HITS=()
+_HG_RESOLVED=0
 _V_PKGS=0; _V_TOTAL=0; _V_MAL=0; _V_CRIT=0; _V_HIGH=0
 
 say() { printf '%s\n' "$*"; }
@@ -510,6 +516,7 @@ _hg_check() {
        _HG_STATE=nothing; return 0 ;;
     *) _hg_fail "internal: the resolver failed (exit $rc)"; return 0 ;;
   esac
+  _HG_RESOLVED=1
 
   # Project copy (plan §2.5): verified here, so that no resolver can forget it.
   # These five managers always resolve in a project copy or an empty project,
@@ -566,6 +573,36 @@ _hg_check() {
   return 0
 }
 
+# --- the bumblebee guard's catalogue (pip, design 16.6 c) ----------------------
+# A package of the resolved tree that the guard's catalogue lists is a
+# malicious finding, whatever the scan answered: one line each, then the state
+# is block-mal. When the scan itself could not run, the state is block-mal too
+# (_HG_GUARD_UNCH=1): the finding needs --force and the unchecked rest needs
+# --allow-unchecked (hg_decide). After a tampering step the state stays
+# "could not be checked" — no install command is left.
+_HG_GUARD_N=0
+_HG_GUARD_UNCH=0
+_hg_guard_hits() {
+  local h nv f
+  _HG_GUARD_N=0; _HG_GUARD_UNCH=0
+  [ "$_HG_RESOLVED" = 1 ] || return 0
+  for h in ${GUARD_HITS[@]+"${GUARD_HITS[@]}"}; do
+    nv="${h%%$'\t'*}"; f="${h#*$'\t'}"
+    [ "$f" != "$h" ] || f="file unknown"
+    say "  ${RED}${BLD}✖${NC} ${nv//[[:cntrl:]]/?} is in the bumblebee guard's catalogue of compromised packages (${f//[[:cntrl:]]/?})"
+    _HG_GUARD_N=$((_HG_GUARD_N + 1))
+  done
+  [ "$_HG_GUARD_N" -gt 0 ] || return 0
+  case "$_HG_STATE" in
+    clean|warn|block-critical|block-mal) _HG_STATE=block-mal ;;
+    unchecked)
+      if [ -z "$_HG_TAMPER" ] && [ "${#INSTALL_ARGV[@]}" -gt 0 ]; then
+        _HG_STATE=block-mal; _HG_GUARD_UNCH=1
+      fi ;;
+  esac
+  return 0
+}
+
 # --- the outcome decision (step 5; critical core B) ----------------------------
 # The only place that prints an outcome line, an override line or "Nothing was
 # installed", and the only place that decides to install. In: one state
@@ -598,15 +635,29 @@ hg_decide() {
       else _HG_ACT=checked
       fi ;;
     block-critical|block-mal)
-      if [ "$state" = block-mal ]; then
+      if [ "$state" = block-mal ] && [ "$_HG_GUARD_N" -gt 0 ] && [ "$_V_MAL" -gt 0 ]; then
+        say "${RED}${BLD}✖ findings: MALICIOUS packages (MAL): ${_V_MAL}; in the bumblebee guard's catalogue: ${_HG_GUARD_N} — install stopped. Override deliberately with --force${NC}"
+      elif [ "$state" = block-mal ] && [ "$_HG_GUARD_N" -gt 0 ]; then
+        say "${RED}${BLD}✖ findings: in the bumblebee guard's catalogue of compromised packages: ${_HG_GUARD_N} — install stopped. Override deliberately with --force${NC}"
+      elif [ "$state" = block-mal ]; then
         say "${RED}${BLD}✖ findings: MALICIOUS packages (MAL): ${_V_MAL} — install stopped. Override deliberately with --force${NC}"
       else
         say "${RED}✖ findings: critical (CVSS≥9): ${_V_CRIT} — install stopped. Override deliberately with --force${NC}"
       fi
+      # A catalogue hit when the scan could not run: --force overrides the
+      # finding, never a check that could not run; both flags are needed.
+      if [ "$_HG_GUARD_UNCH" = 1 ]; then
+        say "  the rest of the tree could not be checked: ${UNCHECKED_REASON:-internal: no reason was given}"
+        [ -n "${UNCHECKED_HINT:-}" ] && say "  ${UNCHECKED_HINT}"
+      fi
       _HG_RC=1
       if [ "$_HG_CHECK_ONLY" = 1 ]; then say "${DIM}--check-only: skipping install${NC}"
+      elif [ "$_HG_FORCE" = 1 ] && [ "$_HG_GUARD_UNCH" = 1 ] && [ "$_HG_ALLOW" != 1 ]; then
+        say "--force alone does not apply: the rest of the tree could not be checked; add --allow-unchecked as well to install anyway"
+        say "Nothing was installed."
       elif [ "$_HG_FORCE" = 1 ]; then
         say "${YEL}--force: installing despite the findings above${NC}"
+        [ "$_HG_GUARD_UNCH" = 1 ] && say "${YEL}⚠ --allow-unchecked: installing although the rest of the tree could not be checked${NC}"
         _HG_ACT=checked; _HG_RC=0
       fi ;;
     *)
@@ -743,6 +794,7 @@ readonly _HG_OWN=" $(compgen -A function | tr '\n' ' ')"
 readonly -f $(compgen -A function)
 
 _hg_check
+_hg_guard_hits
 # Once more on every path to the install, whatever step set the commands last.
 _hg_argv_ok || { _hg_fail "internal: the install command does not start with $_HG_MGR"; _hg_no_install; }
 hg_decide "$_HG_STATE"
