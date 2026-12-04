@@ -288,6 +288,21 @@ check "19f not before the limit" "[ $((t1 - t0)) -ge 2 ]"
 check "19f returned within 8s" "[ $((t1 - t0)) -le 8 ]"
 check "19f a TERM-proof command is killed" '! kill -0 "$(cat "$SB/rb.self")" 2>/dev/null'
 check "19f nothing on the shell's stderr" "" "$(cat "$SB/rb.shell")"
+# 19g: the cancel is never lost. A cancel sent as a trapped signal was lost in
+# about 5 of 100 fast calls, and that call then waited its whole limit (23 s
+# here). 300 calls in one shell take well under 1 s; one lost cancel takes 23 s.
+t0="$(date +%s)"
+( PATH="$HG_TEST_PATH"; . "$GATE"; i=0; bad=0
+  while [ "$i" -lt 300 ]; do
+    r=0; run_bounded 23 "$SB/rb.out" "$SB/rb.err" true || r=$?
+    [ "$r" = 0 ] || bad=$((bad + 1)); i=$((i + 1))
+  done
+  echo "$bad" > "$SB/rb.bad" ) 2> "$SB/rb.shell"
+t1="$(date +%s)"
+check "19g 300 fast calls end before one limit (23s)" "[ $((t1 - t0)) -lt 23 ]"
+check "19g every call exit 0" 0 "$(cat "$SB/rb.bad")"
+check "19g nothing on the shell's stderr" "" "$(cat "$SB/rb.shell")"
+check "19g no timer left behind" '! pgrep -f "sleep 23" >/dev/null 2>&1'
 
 # --- 20: a required name counts although unchanged ------------------------------
 new_run; mk_base; TREE_MIN=(1); TREE_NAMES=(A)
