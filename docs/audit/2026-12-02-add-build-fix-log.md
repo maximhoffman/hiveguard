@@ -556,3 +556,23 @@ image with busybox `sleep` and `pgrep`). Measured on an Apple M4 Max:
   exit 4 = not an install, run as typed).
 - `update` takes a `mkdir` lock (stale after 10 minutes); a second run says
   "another update is running" and changes nothing.
+
+## hiveguard's list: the re-review's fix wave, 2026-12-05
+
+- F1 `pip -v install x` ran unchecked: a version or help flag passes only when
+  it is alone; leading flags are read, an unknown one says "not checked".
+- F2 `update`: INT, TERM and HUP release the lock and the temp folder (bash
+  3.2 runs no EXIT trap on a fatal signal); a stale lock is moved aside in one
+  `mv`, so of two runs only one takes it over.
+- F3 check-project read the lockfile of an unrelated project above: the walk
+  stops at the nearest `package.json` and goes above only to a workspace root.
+- F4 an own entry of a control character matched the reader's empty-tree line
+  and every check reported a `?` hit: own files now get `?` for control
+  characters, and the empty-tree line has no tab and is skipped.
+- F5 a `downloaded/` file not named `datadog-<eco>.json` is named by verify
+  and doctor ("not read: unknown dataset name"), never read.
+- F6 no go.mod check after `go install` (it builds outside the project).
+- F7 `yarn global add`, bundled short flags (`-gD`), `go -x get`; npm's
+  `--ignore-scripts` goes before `--`.
+- F8 `HIVEGUARD_GUARD_CONTEXT=add` also needs hiveguard's own safe-add as an
+  ancestor process (resolved path, at most 4 levels, `/proc` or `ps`).

@@ -248,9 +248,12 @@ being checked, is not an error: `hiveguard add` says the list was not consulted 
 (`hiveguard's list has no entries for rubygems`), and goes on; it never says "compared"
 against zero entries. `hiveguard doctor` runs the real reader on every file (yours and
 the downloaded ones) and names any it cannot read; `hiveguard list verify` does the same
-on its own. Only one update runs at a time: a second one says `another update is
-running` and changes nothing (a lock left by a killed run is taken over after 10
-minutes).
+on its own. Under `downloaded/` only `datadog-<ecosystem>.json` is read; any other file
+there is named (`✖ downloaded/<name>: not read: unknown dataset name`). Control
+characters in your own files are read as `?`, as in the downloaded ones. Only one update
+runs at a time: a second one says `another update is running` and changes nothing.
+Ctrl-C, `kill` or a closed terminal release the lock and the temp folder; a lock left by
+a run killed harder is taken over after 10 minutes.
 
 **The downloaded part.** hiveguard downloads the npm and PyPI manifests of Datadog's
 [Malicious Software Packages Dataset](https://github.com/DataDog/malicious-software-packages-dataset)
@@ -308,9 +311,13 @@ straight through; `gem` and `composer` are not wrapped.
   how to check first (`hiveguard add npm <name>`); the install goes on.
 - **After the install** (npm, pnpm, bun and yarn 1: run with `--ignore-scripts`; yarn 2
   and later, which refuse that flag on `add`: with its setting `enableScripts` off) the
-  lockfile is compared. It is looked for in the current folder and then upward (a
-  workspace member, a subfolder), up to the nearest folder with `.git`, your home
-  folder or `/`, and the line names the file it read. Clean: the install scripts run
+  lockfile is compared. It is looked for in the current folder and then upward to the
+  project: the nearest folder with a `package.json` (go: `go.mod`). The walk goes above
+  it only to a workspace root (a `package.json` with `workspaces`, or
+  `pnpm-workspace.yaml`), never above the nearest folder with `.git`, your home folder
+  or `/`, and the line names the file it read. A lockfile of another project above
+  yours is never read: `not checked: there is no package-lock.json in <project> (the
+  folder of the nearest package.json; hiveguard does not look above it)`. Clean: the install scripts run
   (`npm rebuild`, `npm rebuild -g` after a global install, `pnpm rebuild`, `yarn
   rebuild`) and the guard says what it checked against: `✓ hiveguard: checked
   ../package-lock.json (N packages) against its list of compromised packages: none
@@ -319,8 +326,9 @@ straight through; `gem` and `composer` are not wrapped.
   packages are on disk but their install scripts did not run, and the guard says how to
   roll back.
 - **Command shapes.** Flags before the subcommand (`npm --prefix x install …`, `npm -g i
-  …`) and npm's aliases (`it`, `cit`, `isntall`, `install-test`, `install-ci-test`, …)
-  are read; npm's `v1.2.3` and `=1.2.3` are the version 1.2.3. A command whose shape
+  …`, `pip -v install …`, `go -x get …`), bundled short flags (`-gD`), `yarn global
+  add` and npm's aliases (`it`, `cit`, `isntall`, `install-test`, `install-ci-test`, …)
+  are read; `--ignore-scripts` goes before a `--`; npm's `v1.2.3` and `=1.2.3` are the version 1.2.3. A command whose shape
   hiveguard cannot read says `not checked` and runs as typed; it never passes silently.
 - **pip**: the named packages first (stopped when listed; no green line here, as
   versions on the command line are compared as written), then pip's own install plan
@@ -328,7 +336,7 @@ straight through; `gem` and `composer` are not wrapped.
   **builds source distributions, which runs their build code before the plan is
   checked**; for a check before any code runs, use `hiveguard add pip …`. **go**: `go
   get`, `go install`, `go mod tidy` and `go mod download` only (the named modules first,
-  `go.mod` after); `go build` and every other command are untouched. **cargo**: `cargo
+  then `go.mod`, except after `go install`, which builds outside the project); `go build` and every other command are untouched. **cargo**: `cargo
   audit` when it is installed.
 - **A check that cannot run** (no `jq`, an unreadable list, no entries for the
   ecosystem, an older pip) says `⚠ hiveguard: not checked: <reason>` in yellow the first
@@ -337,9 +345,13 @@ straight through; `gem` and `composer` are not wrapped.
   real check against at least one entry.
 - **Inside `hiveguard add`** the guard steps aside: `hiveguard add` sets
   `HIVEGUARD_GUARD_CONTEXT=add` for its own install, which it has already checked. The
-  variable is honoured only in a non-interactive shell; in the shell you type in it is
-  ignored (with one dim line saying so), so a project's environment tooling that
-  exports it cannot switch the guard off.
+  variable alone does not switch the guard off: it is honoured only in a
+  non-interactive shell started by hiveguard's own `safe-add` (the one next to the
+  guard, found by its real path among the shell and up to four processes above it,
+  read from `ps` or `/proc`). Anywhere else, in the shell you type in or in a script a
+  project's tooling runs, it is ignored and the guard checks, with one dim line:
+  `hiveguard: HIVEGUARD_GUARD_CONTEXT=add is ignored: this shell was not started by
+  hiveguard add; the guard checks this command`.
 
 **Moving from bumblebee.** hiveguard no longer uses the bumblebee binary or its
 `~/bumblebee-src` catalogue, and `BB_CATALOG` is no longer read (hiveguard says so once

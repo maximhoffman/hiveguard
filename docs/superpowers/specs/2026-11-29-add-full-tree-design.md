@@ -4317,6 +4317,23 @@ stage.
     - pip's `--dry-run --report` builds source distributions before the plan is
       checked: the guard is not "before any code runs" for pip; `hiveguard add
       pip` is.
+  - **Amended 2026-12-05 (re-review of the list):**
+    - `HIVEGUARD_GUARD_CONTEXT=add` also needs hiveguard's own safe-add (the
+      one next to the guard, by resolved path) as this shell or one of up to
+      four processes above it (`/proc`, else `ps -o ppid=,command=`); otherwise
+      it is ignored with one dim line and the guard checks.
+    - check-project stops at the nearest `package.json` (go: `go.mod`) and goes
+      above it only to a workspace root (`workspaces`, `pnpm-workspace.yaml`);
+      otherwise "not checked", naming where it stopped.
+    - Own files: control characters become `?` (as in the conversion); the
+      reader's empty-tree line has no tab and is skipped, so no entry can match
+      it. `downloaded/`: only `datadog-<eco>.json` is read; verify and doctor
+      name any other file ("not read: unknown dataset name").
+    - `update` releases its lock and temp folder on INT, TERM and HUP; a stale
+      lock is taken over by one atomic `mv`.
+    - Command shapes: leading flags for pip and go, bundled short flags,
+      `yarn global add`; `--ignore-scripts` before `--`; no go.mod check after
+      `go install`; a version or help flag passes only when it is alone.
 
 ### 16.7 Three entries in your Go module cache
 
