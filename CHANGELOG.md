@@ -6,6 +6,8 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-04
+
 ### Added
 - **pip: the checked versions are compared with the bumblebee guard's catalogue.** Before
   a pip install, `hiveguard add` compares every package and version of the checked tree
