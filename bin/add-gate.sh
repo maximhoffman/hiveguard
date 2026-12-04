@@ -27,7 +27,13 @@ _HG_NOISE_ERE='^(Starting filesystem walk|Scanned |End status:)'
 # the parent is signalled. In the verbatim order (kill the parent, then
 # `pkill -P` its children) a child is re-parented the moment its parent dies,
 # `pkill -P` no longer finds it, and it outlives the limit (test 19c).
-# Known limit, kept: a process that detaches before the limit survives, and each call costs at least 1 s.
+# No polling: the caller waits for the command itself, so a command that ends
+# in 10 ms returns in about 10 ms; a watchdog sleeping the limit (whole
+# seconds, never fewer) stops the tree when it is reached: TERM, 1 s, KILL,
+# then 124. bash 3.2 has no `wait -n`, so the watchdog signals the command
+# instead of the caller waiting on either. Nothing is printed and no file is
+# written besides <out> and <err>.
+# Known limit, kept: a process that detaches before the limit survives.
 _hg_tree_pids() {  # pid — the pid and all its descendants, parents first
   local p c
   printf '%s\n' "$1"
@@ -35,27 +41,33 @@ _hg_tree_pids() {  # pid — the pid and all its descendants, parents first
 }
 
 run_bounded() {
-  local secs="$1" out="$2" err="$3" pid t=0 pids p; shift 3
+  local secs="$1" out="$2" err="$3" pid wd rc=0 wrc=0; shift 3
   "$@" > "$out" 2> "$err" &
   pid=$!
-  while kill -0 "$pid" 2>/dev/null; do
-    if [ "$t" -ge "$secs" ]; then
-      pids="$(_hg_tree_pids "$pid")"
-      # The shell's own "Terminated" job notice is printed during this block;
-      # it is not the tool's output and must not reach the user's terminal.
-      {
-        # shellcheck disable=SC2086
-        kill -TERM $pids || :
-        sleep 1
-        # shellcheck disable=SC2086
-        kill -KILL $pids $(for p in $pids; do pgrep -P "$p"; done) || :
-        wait "$pid" || :
-      } 2>/dev/null
-      return 124
-    fi
-    sleep 1; t=$((t + 1))
-  done
-  wait "$pid"
+  # The watchdog: sleeps the limit, then stops the tree and ends with 124.
+  # USR1 (not trapped by safe-add) while it sleeps stops its timer and ends it
+  # with 0; once it fires, USR1 is ignored so the KILL step always runs.
+  (
+    trap 'kill $(jobs -p) 2>/dev/null; exit 0' USR1
+    sleep "$secs" &
+    wait "$!" || :
+    trap '' USR1
+    pids="$(_hg_tree_pids "$pid")"
+    # shellcheck disable=SC2086
+    kill -TERM $pids || :
+    sleep 1
+    # shellcheck disable=SC2086
+    kill -KILL $pids $(for p in $pids; do pgrep -P "$p"; done) || :
+    exit 124
+  ) < /dev/null > /dev/null 2>&1 &
+  wd=$!
+  # The shell's own "Terminated" job notice is printed by these waits; it is
+  # not the tool's output and must not reach the user's terminal.
+  wait "$pid" 2>/dev/null || rc=$?
+  kill -USR1 "$wd" 2>/dev/null || :
+  wait "$wd" 2>/dev/null || wrc=$?
+  [ "$wrc" = 124 ] && return 124
+  return "$rc"
 }
 
 # --- small helpers -------------------------------------------------------------

@@ -261,6 +261,33 @@ check "19c no shell job notice leaks to stderr" "" "$(cat "$SB/rb.shell")"
 check "19c 124 on the limit" 124 "$rc"
 check "19c returned within 6s" "[ $((t1 - t0)) -le 6 ]"
 check "19c child of the child killed" '! kill -0 "$(cat "$SB/rb.child")" 2>/dev/null'
+check "19c not before the limit" "[ $((t1 - t0)) -ge 1 ]"
+# 19d: a command that ends at once costs no whole second. Ten calls took at
+# least 10 s with the one-second poll; the bound is generous for a loaded box.
+t0="$(date +%s)"; i=0; rc=0
+while [ "$i" -lt 10 ]; do rb 4711 "$SB/rb.out" "$SB/rb.err" true || rc=$?; i=$((i + 1)); done
+t1="$(date +%s)"
+check "19d ten fast calls return in well under 10s" "[ $((t1 - t0)) -le 4 ]"
+check "19d exit 0 passed through" 0 "$rc"
+check "19d no timer left behind" '! pgrep -f "sleep 4711" >/dev/null 2>&1'
+# 19e: a command that ends shortly before the limit keeps its own status.
+rc=0; t0="$(date +%s)"
+rb 4 "$SB/rb.out" "$SB/rb.err" sh -c 'sleep 1; echo late; exit 3' 2> "$SB/rb.shell" || rc=$?
+t1="$(date +%s)"
+check "19e exit 3 passed through" 3 "$rc"
+check "19e stdout captured" late "$(cat "$SB/rb.out")"
+check "19e returned before the limit" "[ $((t1 - t0)) -le 3 ]"
+check "19e nothing on the shell's stderr" "" "$(cat "$SB/rb.shell")"
+# 19f: the limit fires at its time, not earlier: 2 s, then 1 s grace before KILL.
+rc=0; t0="$(date +%s)"
+rb 2 "$SB/rb.out" "$SB/rb.err" sh -c "trap '' TERM; echo \$\$ > '$SB/rb.self'; sleep 30 & wait; sleep 30" \
+  2> "$SB/rb.shell" || rc=$?
+t1="$(date +%s)"
+check "19f 124 on the limit" 124 "$rc"
+check "19f not before the limit" "[ $((t1 - t0)) -ge 2 ]"
+check "19f returned within 8s" "[ $((t1 - t0)) -le 8 ]"
+check "19f a TERM-proof command is killed" '! kill -0 "$(cat "$SB/rb.self")" 2>/dev/null'
+check "19f nothing on the shell's stderr" "" "$(cat "$SB/rb.shell")"
 
 # --- 20: a required name counts although unchanged ------------------------------
 new_run; mk_base; TREE_MIN=(1); TREE_NAMES=(A)
