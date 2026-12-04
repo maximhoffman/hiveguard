@@ -1340,7 +1340,7 @@ fresh_cat
 cat_file a.json "$(entry npm requests 2.34.2)" "$(entry rubygems idna 3.20)" "$(entry go certifi 2026.11.20)"
 run_add pip requests
 t_rc "[catalogue] same name in other ecosystems" 0
-t_line "… 0 entries for Python" "$NOTE_CAT (0 entries for Python in $CAT: $SRC1)"
+t_line "… no pypi entries: not consulted, never \"compared\" with zero" "$NOTE_NOCAT (hiveguard's list has no entries for pypi)$NOTE_TAIL"
 check "… installed" yes "$(gmal_installed)"
 
 # The same pair in two files: one hit, the first file.

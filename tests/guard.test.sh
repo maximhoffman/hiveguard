@@ -11,7 +11,7 @@ add_sandbox
 command -v jq >/dev/null || { echo "FAIL jq not installed"; exit 1; }
 ZSH="$(type -P zsh 2>/dev/null || true)"
 
-LIST="$SB/list"; P="$SB/proj"; mkdir -p "$LIST" "$P"
+LIST="$SB/list"; P="$SB/proj"; mkdir -p "$LIST" "$P/.git" "$P/sub"
 export HIVEGUARD_COMPROMISED="$LIST"
 GUARD="$SB/bin/hiveguard-guard.sh"
 
@@ -32,11 +32,17 @@ for m in npm pnpm yarn bun; do
   stub_script "$m" <<'EOF'
 case "$1" in
   root) echo "$GROOT"; exit 0 ;;
+  --version) [ "$_n" = yarn ] && [ -n "${YARNV:-}" ] && { echo "$YARNV"; exit 0; }; echo 1.0.0; exit 0 ;;
 esac
-if grep -qx -- --ignore-scripts "$_d/$_n.argv" && [ -n "${NOLOCK:-}" ]; then exit 0; fi
-if grep -qx -- --ignore-scripts "$_d/$_n.argv" && [ -f "$LOCKSRC" ]; then
-  case "$_n" in npm) cp "$LOCKSRC" package-lock.json ;; esac
+printf '%s\n' "${YARN_ENABLE_SCRIPTS:-unset}" >> "$_d/$_n.scripts"
+quiet=""
+grep -qx -- --ignore-scripts "$_d/$_n.argv" && quiet=1
+[ "${YARN_ENABLE_SCRIPTS:-}" = false ] && quiet=1
+if [ -n "$quiet" ] && [ -n "${NOLOCK:-}" ]; then exit 0; fi
+if [ -n "$quiet" ] && [ -f "$LOCKSRC" ]; then
+  case "$_n" in npm) cp "$LOCKSRC" "${LOCKDIR:-.}/package-lock.json" ;; esac
 fi
+if [ -n "$quiet" ] && [ "$_n" = yarn ] && [ -n "${YARNLOCK:-}" ]; then cp "$YARNLOCK" yarn.lock; fi
 exit 0
 EOF
 done
@@ -59,7 +65,7 @@ stub_script cargo <<'EOF'
 exit 0
 EOF
 
-reset_all() { for m in npm pnpm yarn bun pip go cargo; do rm -f "$STUBS/$m".calls "$STUBS/$m".argv*; done; rm -f "$P"/package-lock.json "$P"/go.mod; }
+reset_all() { for m in npm pnpm yarn bun pip go cargo; do rm -f "$STUBS/$m".calls "$STUBS/$m".argv* "$STUBS/$m".scripts; done; rm -f "$P"/package-lock.json "$P"/go.mod "$P"/yarn.lock "$P"/sub/package-lock.json; }
 
 # gb <shell> <command…> — the command in a fresh shell that sourced the guard,
 # in the project folder → RC, OUT (stdout+stderr).
@@ -67,9 +73,9 @@ gb() {
   local sh="$1"; shift
   reset_all
   if [ "$sh" = zsh ]; then
-    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" "$ZSH" -f -c 'source "$1"; shift; "$@"' zsh "$GUARD" "$@" 2>&1)"; RC=$?
+    OUT="$(cd "${GBDIR:-$P}" && PATH="$HG_TEST_PATH" "$ZSH" -f -c 'source "$1"; shift; "$@"' zsh "$GUARD" "$@" 2>&1)"; RC=$?
   else
-    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash --norc --noprofile -c '. "$1"; shift; "$@"' bash "$GUARD" "$@" 2>&1)"; RC=$?
+    OUT="$(cd "${GBDIR:-$P}" && PATH="$HG_TEST_PATH" bash --norc --noprofile -c '. "$1"; shift; "$@"' bash "$GUARD" "$@" 2>&1)"; RC=$?
   fi
 }
 argv_of() { [ -f "$STUBS/$1.argv.$2" ] && tr '\n' ' ' < "$STUBS/$1.argv.$2" | sed 's/ $//'; }
@@ -139,7 +145,7 @@ export NOLOCK=1
 gb bash npm install left-pad
 unset NOLOCK
 check "no lockfile after the install: not checked, scripts not run" "0|1" "$RC|$(stub_calls npm)"
-check "… says why" 'has "⚠ hiveguard: not checked: there is no package-lock.json here ($P)"'
+check "… says why" 'has "⚠ hiveguard: not checked: there is no package-lock.json in $P"'
 check "… and how to run the scripts" 'has "the install scripts were NOT run, as the installed packages were not checked; when you trust them: npm rebuild"'
 
 export GROOT="$SB/groot"; mkdir -p "$GROOT"; cp "$SB/lock.json" "$GROOT/.package-lock.json"
@@ -147,6 +153,9 @@ lock evil@1.0.0; cp "$SB/lock.json" "$GROOT/.package-lock.json"; rm -f "$SB/lock
 gb bash npm install -g left-pad
 check "global install: the global lockfile is checked" "2" "$RC"
 check "… names it" 'has "found in .package-lock.json after npm installed:"'
+lock left-pad@1.3.0; cp "$SB/lock.json" "$GROOT/.package-lock.json"; rm -f "$SB/lock.json"
+gb bash npm install -g left-pad
+check "global, clean: the scripts run with the global flag" "0|install -g left-pad --ignore-scripts|root -g|rebuild -g" "$RC|$(argv_of npm 1)|$(argv_of npm 2)|$(argv_of npm 3)"
 rm -rf "$GROOT"
 gb bash npm install -g left-pad
 check "global, nothing to read: not checked" 'has "⚠ hiveguard: not checked: the packages of a global npm install (there is no lockfile to read)"'
@@ -160,12 +169,62 @@ gb bash yarn add @bad/pkg
 check "yarn: every version listed stops" "2|0" "$RC|$(stub_calls yarn)"
 gb bash bun add left-pad
 check "bun: no lockfile it can read → not checked, no rebuild" "0|1|add left-pad --ignore-scripts" "$RC|$(stub_calls bun)|$(argv_of bun 1)"
-check "… says it" 'has "⚠ hiveguard: not checked: there is no bun lockfile here"'
+check "… says it" 'has "⚠ hiveguard: not checked: there is no bun lockfile in $P"'
 
 export HIVEGUARD_GUARD_CONTEXT=add
 gb bash npm install evil@1.0.0
 unset HIVEGUARD_GUARD_CONTEXT
 check "inside hiveguard add: steps aside with one line" "0|install evil@1.0.0|hiveguard: the shell guard steps aside: hiveguard add checks this install itself" "$RC|$(argv_of npm 1)|$OUT"
+
+for sh in bash zsh; do
+  [ "$sh" = zsh ] && [ -z "$ZSH" ] && continue
+  reset_all
+  if [ "$sh" = zsh ]; then
+    OUT="$(cd "$P" && HIVEGUARD_GUARD_CONTEXT=add PATH="$HG_TEST_PATH" "$ZSH" -f -i -c 'source "$1"; shift; "$@"' zsh "$GUARD" npm install evil@1.0.0 2>&1 </dev/null)"; RC=$?
+  else
+    OUT="$(cd "$P" && HIVEGUARD_GUARD_CONTEXT=add PATH="$HG_TEST_PATH" bash --norc --noprofile -i -c '. "$1"; shift; "$@"' bash "$GUARD" npm install evil@1.0.0 2>&1 </dev/null)"; RC=$?
+  fi
+  check "$sh interactive: HIVEGUARD_GUARD_CONTEXT=add is ignored, the guard still stops" "2|0" "$RC|$(stub_calls npm)"
+  check "… and says why once" 'has "hiveguard: HIVEGUARD_GUARD_CONTEXT=add is ignored in an interactive shell"'
+done
+
+# command shapes: flags before the command, aliases
+gb bash npm --prefix "$P" install evil@1.0.0
+check "npm --prefix x install <listed>: stops" "2|0" "$RC|$(stub_calls npm)"
+gb bash npm -g i evil@1.0.0
+check "npm -g i <listed>: stops" "2|0" "$RC|$(stub_calls npm)"
+gb bash npm isntall evil@1.0.0
+check "npm isntall <listed>: stops" "2|0" "$RC|$(stub_calls npm)"
+lock left-pad@1.3.0
+gb bash npm it
+check "npm it: installed without scripts, checked, rebuilt" "0|it --ignore-scripts|rebuild" "$RC|$(argv_of npm 1)|$(argv_of npm 2)"
+gb bash npm cit
+check "npm cit: the same" "0|cit --ignore-scripts|rebuild" "$RC|$(argv_of npm 1)|$(argv_of npm 2)"
+gb bash npm --version
+check "npm --version: untouched" "0|1|--version|1.0.0" "$RC|$(stub_calls npm)|$(argv_of npm 1)|$OUT"
+gb bash npm --weird install left-pad
+check "an unknown flag before an install: not checked, runs as typed" "0|1|--weird install left-pad" "$RC|$(stub_calls npm)|$(argv_of npm 1)"
+check "… never silently" 'has "⚠ hiveguard: not checked: hiveguard could not tell which npm command this is (--weird before it)"'
+
+# the lockfile of the folder above (a workspace member, a subfolder)
+export LOCKDIR="$P"
+GBDIR="$P/sub" gb bash npm install left-pad
+unset LOCKDIR
+check "install from a subfolder: the project's lockfile above is checked" "0|rebuild" "$RC|$(argv_of npm 2)"
+check "… and named" 'has "✓ hiveguard: checked ../package-lock.json (1 package) against its list of compromised packages: none listed"'
+
+# yarn: classic has --ignore-scripts but no rebuild; berry has rebuild but not the flag
+printf '# yarn lockfile v1\n\n\nleft-pad@^1.3.0:\n  version "1.3.0"\n  resolved "https://registry.yarnpkg.com/left-pad/-/left-pad-1.3.0.tgz"\n' > "$SB/yarn.lock"
+export YARNLOCK="$SB/yarn.lock"
+YARNV=1.22.22 gb bash yarn add left-pad
+check "yarn 1: installed without scripts, checked, no rebuild" "0|2|add left-pad --ignore-scripts" "$RC|$(stub_calls yarn)|$(argv_of yarn 2)"
+check "… says how to run the scripts" 'has "⚠ hiveguard: yarn 1 cannot run install scripts afterwards: they did NOT run; when you trust the packages: yarn install --force"'
+YARNV=4.5.0 gb bash yarn add left-pad
+check "yarn 2+: scripts switched off by its setting, then yarn rebuild" "0|add left-pad|false|rebuild" "$RC|$(argv_of yarn 2)|$(cat "$STUBS/yarn.scripts" 2>/dev/null | head -n1)|$(argv_of yarn 3)"
+YARNV=garbage gb bash yarn add left-pad
+check "yarn of an unknown version: not checked, runs as typed" "0|add left-pad" "$RC|$(argv_of yarn 2)"
+check "… says why" 'has "⚠ hiveguard: not checked: the yarn version could not be read (garbage); yarn installs as typed"'
+unset YARNLOCK
 
 # no jq: not checked
 OUT="$(cd "$P" && PATH="$HG_TEST_PATH_NOJQ" bash --norc --noprofile -c '. "$1"; shift; "$@"' bash "$GUARD" npm install evil@1.0.0 2>&1)"; RC=$?
@@ -185,6 +244,7 @@ check "… says so" 'has "pip install stopped before anything was installed:" &&
 printf '{"install":[{"metadata":{"name":"requests","version":"2.0"}}]}' > "$PIPREPORT"
 gb bash pip install requests
 check "pip: a clean plan → the install" "0|2|install requests" "$RC|$(stub_calls pip)|$(argv_of pip 2)"
+check "… no green line from the command line (the plan decides)" '! has "✓ hiveguard: checked requests"'
 check "… the green plan line" 'has "✓ hiveguard: checked pip'"'"'s plan (1 package) against its list of compromised packages: none listed (2 entries for pypi: 1 own file, the Datadog dataset not downloaded)"'
 export PIPFAIL=1
 gb bash pip install requests
@@ -198,6 +258,10 @@ check "go: a listed module version stops before go runs" "2|0" "$RC|$(stub_calls
 printf 'module x\n\ngo 1.22\n\nrequire (\n\texample.com/evil v1.2.3\n\texample.com/fine v0.1.0\n)\n' > "$SB/go.mod.bad"
 export GOMOD="$SB/go.mod.bad"
 gb bash go build ./...
+check "go build: untouched" "0|1|build ./...|" "$RC|$(stub_calls go)|$(argv_of go 1)|$OUT"
+gb bash go mod graph
+check "go mod graph: untouched" "0|1|" "$RC|$(stub_calls go)|$OUT"
+gb bash go mod tidy
 check "go: a listed module in go.mod after the command" "2|1" "$RC|$(stub_calls go)"
 check "… found in go.mod" 'has "found in go.mod after go installed:" && has "example.com/evil@v1.2.3"'
 printf 'module x\n\ngo 1.22\n\nrequire example.com/fine v0.1.0\n' > "$SB/go.mod.ok"
@@ -206,6 +270,22 @@ gb bash go get example.com/fine@v0.1.0
 check "go: clean" "0" "$RC"
 check "… green, against what" 'has "✓ hiveguard: checked go.mod (1 package) against its list of compromised packages: none listed (1 entry for go: 1 own file)"'
 unset GOMOD
+
+# a list with no go entries: not checked; yellow once per shell, then one dim line
+mkdir -p "$SB/list-npm"; printf '{"entries":[{"ecosystem":"npm","package":"x","versions":["1"]}]}' > "$SB/list-npm/a.json"
+for sh in bash zsh; do
+  [ "$sh" = zsh ] && [ -z "$ZSH" ] && continue
+  reset_all
+  if [ "$sh" = zsh ]; then
+    OUT="$(cd "$P" && HIVEGUARD_COMPROMISED="$SB/list-npm" PATH="$HG_TEST_PATH" "$ZSH" -f -c 'source "$1"; go get a@v1.0.0; go get b@v1.0.0; go get c@v1.0.0' zsh "$GUARD" 2>&1)"; RC=$?
+  else
+    OUT="$(cd "$P" && HIVEGUARD_COMPROMISED="$SB/list-npm" PATH="$HG_TEST_PATH" bash --norc --noprofile -c '. "$1"; go get a@v1.0.0; go get b@v1.0.0; for f in $(compgen -A function _hg_guard_); do unset -f "$f"; done; go get c@v1.0.0' bash "$GUARD" 2>&1)"; RC=$?
+  fi
+  check "$sh: no go entries: every go get runs" "0|3" "$RC|$(stub_calls go)"
+  check "$sh: … the yellow line once" "1" "$(printf '%s\n' "$OUT" | grep -c "^⚠ hiveguard: not checked: hiveguard's list has no entries for go$")"
+  check "$sh: … then the short dim line (also after a helpers reload)" "2" "$(printf '%s\n' "$OUT" | grep -c "^hiveguard: not checked (as before): hiveguard's list has no entries for go$")"
+  check "$sh: … never green" '! has "✓"'
+done
 
 # --- cargo ----------------------------------------------------------------------
 gb bash cargo build
@@ -226,7 +306,7 @@ if [ -n "$ZSH" ]; then
   # the former file name, through a symlink in ~/bin, as an old ~/.zshrc has it
   mkdir -p "$HOME/bin"; ln -sf "$SB/bin/bumblebee-guard.sh" "$HOME/bin/bumblebee-guard.sh"
   reset_all
-  OUT="$(cd "$P" && PATH="$HG_TEST_PATH" "$ZSH" -f -c 'source "$1"; shift; "$@"' zsh "$HOME/bin/bumblebee-guard.sh" npm install evil@1.0.0 2>&1)"; RC=$?
+  OUT="$(cd "${GBDIR:-$P}" && PATH="$HG_TEST_PATH" "$ZSH" -f -c 'source "$1"; shift; "$@"' zsh "$HOME/bin/bumblebee-guard.sh" npm install evil@1.0.0 2>&1)"; RC=$?
   check "zsh: an old ~/.zshrc line (former file name, via a link) still guards" "2|0" "$RC|$(stub_calls npm)"
 else
   echo "skip zsh (not installed)"

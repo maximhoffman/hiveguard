@@ -136,7 +136,7 @@ check "a fresh copy: no extra note" 0 "${#HG_CAT_EXTRA[@]}"
 hg_cat_extra rubygems
 check "no dataset for rubygems: no extra note" 0 "${#HG_CAT_EXTRA[@]}"
 run rubygems; hg_cat_note RubyGems
-check "rubygems note: own files only" "note: hiveguard compared the checked versions with its list of compromised packages (0 entries for RubyGems in $CAT: 1 own file)" "$HG_CAT_NOTE"
+check "rubygems, no entries: not consulted, never \"compared\" (no false green)" "note: hiveguard's list of compromised packages was not consulted (hiveguard's list has no entries for rubygems)|0" "$HG_CAT_NOTE|$HG_CAT_OK"
 
 # a name asked for without a version ("*" in the tree): only every-version entries hit
 tree "@bad/pkg *" "some *" "evil *"

@@ -365,6 +365,25 @@ else
   bad "canary failed — the list reader does not work: ${canary_out//[[:cntrl:]]/?}"
   remedy "reinstall hiveguard (hiveguard update)"
 fi
+# The real reader on every real file (own files and downloaded datasets), with
+# an empty tree: the canary proves the reader, this proves the files.
+if [ -d "$LDIR" ] && command -v jq >/dev/null 2>&1; then
+  verify_rc=0; verify_out="$("$BINDIR/compromised-list" verify 2>/dev/null)" || verify_rc=$?
+  if [ "$verify_rc" = 2 ]; then
+    warn "the list's files were not read: ${verify_out//[[:cntrl:]]/?}"
+  else
+    while IFS= read -r vl; do
+      [ -n "$vl" ] || continue
+      case "$vl" in
+        "ok  "*) ok "read by the reader: ${vl#ok  }" ;;
+        *) bad "${vl#✖ }" ;;
+      esac
+    done <<EOF
+$verify_out
+EOF
+    [ "$verify_rc" = 0 ] || remedy "fix or remove the file (a downloaded one: hiveguard list update); while it cannot be read, the checks say \"not checked\""
+  fi
+fi
 
 # ── 6. folder markers ───────────────────────────────────────────────────────
 sec "Folder markers"

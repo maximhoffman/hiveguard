@@ -188,6 +188,101 @@ check "hiveguard scan --no-refresh: no download" "0|$N0" "$RC|$(stub_calls curl)
 CURL_MODE=exit:7 OUT="$(cd "$SB/work" && PATH="$HG_TEST_PATH" CURL_MODE=exit:7 "$SB/bin/hiveguard" scan "$SB/work" 2>&1)"; RC=$?
 check "hiveguard scan offline: not fatal" "0" "$RC"
 
+# --- one update at a time (a mkdir lock with a stale timeout) ---------------------
+mkdir "$D/.update.lock"; date +%s > "$D/.update.lock/since"
+N0="$(stub_calls curl)"; SUM="$(shasum "$D/datadog-npm.json")"
+hl update
+check "a running update: the second one says so and stops, rc 1" "1|$N0|$SUM" "$RC|$(stub_calls curl)|$(shasum "$D/datadog-npm.json")"
+check "… the line" 'has "hiveguard list: another update is running (since today); nothing was changed"'
+for e in npm pypi; do sed -i.bak "s/^fetched=.*/fetched=1/" "$D/datadog-$e.state"; done; rm -f "$D"/*.bak
+hl update --auto --quiet
+check "a running update: --auto --quiet steps back silently" "0||$N0" "$RC|$OUT|$(stub_calls curl)"
+touch -t 202001010000 "$D/.update.lock"
+hl update
+check "a stale lock (older than 10 minutes) is taken over" "0|$((N0 + 2))" "$RC|$(stub_calls curl)"
+check "… and removed afterwards" "no" "$([ -e "$D/.update.lock" ] && echo yes || echo no)"
+
+# --- the checks: shapes and versions (own list in a separate folder) -------------
+L2="$SB/list2"; mkdir -p "$L2"
+printf '{"entries":[{"ecosystem":"npm","package":"evil","versions":["1.2.3"]},{"ecosystem":"npm","package":"some","versions":["1.0.0"]}]}\n' > "$L2/a.json"
+cl() { OUT="$(cd "${CLDIR:-$SB/work}" && HIVEGUARD_COMPROMISED="$L2" PATH="$HG_TEST_PATH" "$SB/bin/compromised-list" "$@" 2>&1)"; RC=$?; }
+cl check-command npm install evil@v1.2.3
+check "npm: a leading v is the same version (no false green)" "1" "$RC"
+check "… the hit names the version npm reads" 'has "✖ evil@1.2.3 is on hiveguard'"'"'s list"'
+cl check-command npm install evil@=1.2.3
+check "npm: a leading = is the same version" "1" "$RC"
+cl check-command go get example.com/x@v1.0.0
+check "no entries for go: not checked, never green" "2|⚠ hiveguard: not checked: hiveguard's list has no entries for go" "$RC|$OUT"
+cl check-command pip install foo==1.0
+check "no entries for pypi: not checked" "2|⚠ hiveguard: not checked: hiveguard's list has no entries for pypi" "$RC|$OUT"
+printf '{"entries":[{"ecosystem":"pypi","package":"evil-py","versions":["1.0.0"]}]}\n' > "$L2/p.json"
+cl check-command pip install requests==2.0
+check "pip on the command line: no green line (the plan gives the verdict)" "0|" "$RC|$OUT"
+cl check-command pip install evil_py==1.0.0
+check "pip: an exact listed version still stops" "1" "$RC"
+rm -f "$L2/p.json"
+HG_SEEN_TEST="hiveguard's list has no entries for go"
+OUT="$(cd "$SB/work" && HIVEGUARD_GUARD_SEEN="$HG_SEEN_TEST" HIVEGUARD_COMPROMISED="$L2" PATH="$HG_TEST_PATH" "$SB/bin/compromised-list" check-command go get x@v1.0.0 2>&1)"; RC=$?
+check "a reason already shown in this shell: one dim line" "2|hiveguard: not checked (as before): hiveguard's list has no entries for go" "$RC|$OUT"
+OUT="$(cd "$SB/work" && HIVEGUARD_GUARD_NOTES=3 HIVEGUARD_COMPROMISED="$L2" PATH="$HG_TEST_PATH" "$SB/bin/compromised-list" check-command go get x@v1.0.0 3>&1 2>/dev/null)"
+check "… a new reason is handed back to the guard on fd 3" "hiveguard's list has no entries for go" "$OUT"
+
+# command shapes
+cl check-command npm --prefix /x install evil@1.2.3
+check "npm: a flag with a value before the command" "1" "$RC"
+cl check-command npm -g i evil@1.2.3
+check "npm: -g before the command" "1" "$RC"
+for s in it cit isntall install-test install-ci-test clean-install ins; do
+  cl check-command npm "$s" evil@1.2.3
+  check "npm alias $s is an install" "1" "$RC"
+done
+cl check-command npm install --location global left-pad
+check "--location global: global is not a package name" 'has "checked left-pad against" && ! has "global,"'
+cl check-command npm --weird install evil@1.2.3
+check "an unknown flag before the command: not checked, never silent" "2" "$RC"
+check "… says why" 'has "⚠ hiveguard: not checked: hiveguard could not tell which npm command this is (--weird before it)"'
+cl check-command npm --weird run build
+check "an unknown flag, no install word: not an install" "4|" "$RC|$OUT"
+cl check-command npm run build
+check "not an install: rc 4, silent" "4|" "$RC|$OUT"
+cl check-command go mod graph
+check "go mod graph: not checked as an install" "4" "$RC"
+
+# zero entries in check-project; the lockfile found from a subfolder
+mkdir -p "$SB/ws/.git" "$SB/ws/packages/app"
+printf '{"name":"ws","lockfileVersion":3,"packages":{"":{"name":"ws"},"node_modules/left-pad":{"version":"1.3.0"}}}\n' > "$SB/ws/package-lock.json"
+CLDIR="$SB/ws/packages/app" cl check-project npm
+check "check-project from a workspace member: the root's lockfile" "0" "$RC"
+check "… says which file" 'has "✓ hiveguard: checked ../../package-lock.json (1 package) against its list of compromised packages: none listed"'
+mkdir -p "$SB/ws2/.git" "$SB/ws2/sub"; printf '{}' > "$SB/package-lock.json"
+CLDIR="$SB/ws2/sub" cl check-project npm
+check "never above the .git root" 'has "⚠ hiveguard: not checked: there is no package-lock.json in $SB/ws2/sub or a folder above it (up to $SB/ws2)"'
+rm -f "$SB/package-lock.json"
+printf '{"entries":[{"ecosystem":"pypi","package":"p","versions":["*"]}]}\n' > "$L2/a.json"
+CLDIR="$SB/ws" cl check-project npm
+check "check-project with no npm entries: not checked" "2|⚠ hiveguard: not checked: hiveguard's list has no entries for npm" "$RC|$OUT"
+
+# --- verify: the real reader on the real folder, file by file ----------------------
+hl verify
+check "verify: every file read by the real reader" "0" "$RC"
+check "… one line per file" 'has "ok  downloaded/datadog-npm.json: 3 entries for npm" && has "ok  mine.json: 1 entry for npm, 1 entry for pypi"'
+cp "$D/datadog-npm.json" "$SB/dd.keep"
+printf '{"entries":[{"ecosystem":"npm","package":1,"versions":["1"]}]}' > "$D/datadog-npm.json"
+hl verify
+check "verify: a downloaded file the reader refuses fails" "1" "$RC"
+check "… names it" 'has "✖ downloaded/datadog-npm.json: the reader could not read it (not valid JSON, or not in the list'"'"'s form)"'
+# doctor (read-only, never --fix; a test label, so no real launchd job is read)
+hd() { OUT="$(cd "$SB/work" && HIVEGUARD_TEST_LABEL=com.hiveguard.test.cl PATH="$HG_TEST_PATH:/usr/bin:/bin:/usr/sbin:/sbin" "$SB/bin/hiveguard" doctor 2>&1)"; RC=$?; }
+hd
+check "doctor: a downloaded file the real reader refuses is a failure" 'has "downloaded/datadog-npm.json: the reader could not read it" && [ "$RC" != 0 ]'
+check "… the canary still runs" 'has "canary: the reader found exactly the one planted entry"'
+printf '{"entries":[]}' > "$D/datadog-npm.json"
+hl verify
+check "verify: a dataset with no entries fails" 'has "✖ downloaded/datadog-npm.json: no entries for npm"'
+cp "$SB/dd.keep" "$D/datadog-npm.json"
+hd
+check "doctor: every file read by the real reader, one line each" 'has "read by the reader: downloaded/datadog-npm.json: 3 entries for npm" && has "read by the reader: mine.json: 1 entry for npm, 1 entry for pypi"'
+
 check "no network tool but the stub was reached" '[ "$(stub_calls curl)" -gt 0 ]'
 check "nothing written outside the sandbox home" '[ ! -e "$SB/home/bin" ]'
 

@@ -251,17 +251,22 @@ def flat: gsub("[\\t\\n\\r]"; " ");
 # the tree that a file lists (name and version as the tree has them), with
 # the first such file (a downloaded dataset by its name, an own file by its
 # path) — and:
-#   HG_CAT_OK     1 when every file could be read (the list counts as
-#                 consulted), 0 when not;
+#   HG_CAT_OK     1 when every file could be read and the list has at least
+#                 one entry for the ecosystem (the list counts as consulted),
+#                 0 when not (a list with no entries for it checks nothing);
 #   HG_CAT_WHY    when not: the reason, to be put in parentheses;
 #   HG_CAT_N      the entries of the ecosystem in the files that could be read;
 #   HG_CAT_SHOWN  the list folder as it may be printed;
 #   HG_CAT_ECO    the ecosystem.
 # A list that cannot be read never stops the run and never counts as
-# consulted; a hit from a file that could be read still counts. Always 0.
+# consulted; a hit from a file that could be read still counts. A downloaded
+# dataset of another ecosystem (downloaded/datadog-<other>.json) is not read:
+# it has no entries for this one, and the npm file is large. What jq read is
+# kept (_HG_CAT_OUT) for hg_cat_lookup, so one guard step reads each file
+# once. Always 0.
 hg_cat_check() {
-  local eco="$1" tree="$2" d="$3" f n=0 k v bad="" seen=" " rules nf vf
-  GUARD_HITS=()
+  local eco="$1" tree="$2" d="$3" f n=0 k v bad="" seen=" " rules nf vf i=0
+  GUARD_HITS=(); _HG_CAT_OUT=(); _HG_CAT_OUT_ECO=""
   HG_CAT_OK=0; HG_CAT_WHY=""; HG_CAT_N=0; HG_CAT_SHOWN=""; HG_CAT_ECO="$eco"
   _hg_cat_files || return 0
   rules="$(_hg_cat_rules "$eco")" || { HG_CAT_WHY="internal: no list ecosystem $eco"; return 0; }
@@ -275,18 +280,26 @@ hg_cat_check() {
                       print k "\t" v "\t" $1 "@" $2 }' "$tree" > "$d/cat-tree.tsv" 2>/dev/null; then
     HG_CAT_WHY="internal: the checked versions could not be listed"; return 0
   fi
+  # One line that matches nothing, so that an empty tree never makes awk
+  # (NR == FNR) take the list's lines for the tree's.
+  printf '\001\t\001\t\001\n' >> "$d/cat-tree.tsv"
   for f in "${_HG_CAT_FILES[@]}"; do
-    if ! jq -n -r --arg eco "$eco" --arg nf "$nf" --arg vf "$vf" "$(_hg_cat_jq)" "$f" > "$d/cat-one.txt" 2>/dev/null \
+    case "$f" in
+      "$HG_CAT_DIR"/downloaded/datadog-*.json) [ "${f##*/}" = "datadog-$eco.json" ] || continue ;;
+    esac
+    i=$((i + 1))
+    if ! jq -n -r --arg eco "$eco" --arg nf "$nf" --arg vf "$vf" "$(_hg_cat_jq)" "$f" > "$d/cat-one.$i.txt" 2>/dev/null \
        || ! LC_ALL=C awk -F'\t' '
               NR == FNR { p[$1 SUBSEP $2] = ($1 SUBSEP $2) in p ? p[$1 SUBSEP $2] "\n" $3 : $3
                           a[$1] = ($1 in a) ? a[$1] "\n" $3 : $3; next }
               $1 == "E" { e++; next }
               $1 == "V" && (($2 SUBSEP $3) in p) { m = split(p[$2 SUBSEP $3], h, "\n"); for (i = 1; i <= m; i++) print "H\t" h[i]; next }
               $1 == "A" && ($2 in a) { m = split(a[$2], h, "\n"); for (i = 1; i <= m; i++) print "H\t" h[i]; next }
-              END { print "N\t" (e + 0) }' "$d/cat-tree.tsv" "$d/cat-one.txt" > "$d/cat-hits.txt" 2>/dev/null; then
+              END { print "N\t" (e + 0) }' "$d/cat-tree.tsv" "$d/cat-one.$i.txt" > "$d/cat-hits.txt" 2>/dev/null; then
       [ -n "$bad" ] || bad="${f//[[:cntrl:]]/?}"
       continue
     fi
+    _HG_CAT_OUT+=("$d/cat-one.$i.txt")
     while IFS=$'\t' read -r k v; do
       case "$k" in
         N) case "$v" in ''|*[!0-9]*) ;; *) n=$((n + v)) ;; esac ;;
@@ -297,8 +310,12 @@ hg_cat_check() {
     done < "$d/cat-hits.txt"
   done
   HG_CAT_N="$n"
+  _HG_CAT_OUT_ECO="$eco"
   if [ -n "$bad" ]; then
     HG_CAT_WHY="$bad could not be read: not valid JSON, or not in the list's form"; return 0
+  fi
+  if [ "$n" = 0 ]; then
+    HG_CAT_WHY="hiveguard's list has no entries for $eco"; return 0
   fi
   HG_CAT_OK=1
   return 0
@@ -324,17 +341,15 @@ hg_cat_note() {
 # <names>: one name per line. After a hg_cat_check that read the list. Sets
 # HG_CAT_SOME — one "name<TAB>version, version, …" per name of which some
 # versions are listed (name as asked; at most 5 versions shown, then "…").
-# Always 0; a file that cannot be read adds nothing.
+# Reuses what the hg_cat_check of the same ecosystem read (no second jq
+# pass). Always 0; a file that cannot be read adds nothing.
 hg_cat_lookup() {
-  local eco="$1" names="$2" d="$3" f rules nf vf k v
+  local eco="$1" names="$2" d="$3" rules nf k v
   HG_CAT_SOME=()
   rules="$(_hg_cat_rules "$eco")" || return 0
-  nf="${rules% *}"; vf="${rules#* }"
-  [ -f "$names" ] || return 0
-  : > "$d/cat-look.txt" || return 0
-  for f in ${_HG_CAT_FILES[@]+"${_HG_CAT_FILES[@]}"}; do
-    jq -n -r --arg eco "$eco" --arg nf "$nf" --arg vf "$vf" "$(_hg_cat_jq)" "$f" >> "$d/cat-look.txt" 2>/dev/null || :
-  done
+  nf="${rules% *}"
+  [ -s "$names" ] || return 0
+  [ "${_HG_CAT_OUT_ECO:-}" = "$eco" ] && [ "${#_HG_CAT_OUT[@]}" -gt 0 ] || return 0
   LC_ALL=C awk -F'\t' -v nf="$nf" '
     NR == FNR { if ($0 == "") next; k = $0
                 if (nf != "exact") { k = tolower(k); if (nf == "pep503") gsub(/[-_.]+/, "-", k) }
@@ -343,7 +358,7 @@ hg_cat_lookup() {
       dup[$2 SUBSEP $3] = 1; c[$2]++
       if (c[$2] <= 5) l[$2] = ($2 in l) ? l[$2] ", " $3 : $3
       else if (c[$2] == 6) l[$2] = l[$2] ", …" }
-    END { for (k in l) print want[k] "\t" l[k] }' "$names" "$d/cat-look.txt" > "$d/cat-some.txt" 2>/dev/null || return 0
+    END { for (k in l) print want[k] "\t" l[k] }' "$names" "${_HG_CAT_OUT[@]}" > "$d/cat-some.txt" 2>/dev/null || return 0
   while IFS=$'\t' read -r k v; do
     [ -n "$k" ] && HG_CAT_SOME+=("${k//[[:cntrl:]]/?}"$'\t'"${v//[[:cntrl:]]/?}")
   done < "$d/cat-some.txt"
