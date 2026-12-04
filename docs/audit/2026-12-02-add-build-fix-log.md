@@ -467,3 +467,24 @@ removed or set to false; (2) a root constraint outside the pin, which Flex lets
 through with a warning, fails the check's resolve and stops; (3) Flex without a
 pin also sets `COMPOSER_PREFER_DEV_OVER_PRERELEASE`, which the check does not;
 it only matters when a dev and a prerelease version compete.
+
+## Owner decisions of 2026-12-04 (not built yet)
+
+1. **Composer plugins the check does not know (Symfony skeleton,
+   `php-http/discovery`): configurable, agreed.** The developer lists the
+   plugins they trust in hiveguard's settings. For a listed plugin the check
+   runs instead of stopping, the output says the plugin may add packages
+   beyond the checked tree, and the comparison after the install (16.11 b)
+   reports and scans whatever it added. Nothing in the developer's project is
+   switched off: the install runs with the project's plugins as before. To do
+   first: a live probe of what `php-http/discovery` does at install. Cost if a
+   trusted plugin is bad: the extra packages are seen after the install, not
+   before.
+2. **The bumblebee catalogue is not hiveguard's list.** It is the
+   `threat_intel` folder of the open project
+   https://github.com/perplexityai/bumblebee, one file per known campaign,
+   kept by that project. Seen on 2026-12-04: code commits up to 2026-12-02, the
+   last catalogue entry added on 2026-10-08, one catalogue branch of
+   2026-11-17 not merged. It is a curated list of specific campaigns, not a
+   feed of fresh advisories. Extending the catalogue check to gem and Composer
+   is open, not decided.
