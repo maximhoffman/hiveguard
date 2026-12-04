@@ -7,6 +7,12 @@ adhere to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **pip: the checked versions are compared with the bumblebee guard's catalogue.** Before
+  a pip install, `hiveguard add` compares every package and version of the checked tree
+  with the guard's catalogue of known-compromised packages (`BB_CATALOG`, default
+  `~/bumblebee-src/threat_intel`). A listed package is treated as malicious: nothing is
+  installed, and the line names package@version and its catalogue file. A missing,
+  unreadable or broken catalogue does not stop the run and is reported as not consulted.
 - **`hiveguard add` compares what was installed with what was checked.** After an install
   with npm, pnpm, Yarn, bun, Composer or `uv add`, the lockfile the manager wrote in the
   project is compared with the checked tree. Equal trees get one confirming line. Packages

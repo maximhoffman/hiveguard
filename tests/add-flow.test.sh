@@ -30,6 +30,7 @@ add_sandbox
 # SR_BASE=1     a valid baseline under $TMP/<mgr>/before
 # SR_NAMES / SR_SKIP    TREE_NAMES / TREE_SKIP words
 # SR_WHERE / SR_NOTES / SR_NOLOCK / SR_GOVER   the dim lines
+# SR_GUARD      GUARD_HITS: words "name@version", each listed in /cat/x.json
 # SR_PROJ_MODE  none (default for node/composer): the real hg_project_empty
 #               and hg_project_settle; project: PROJ_MODE only; "" = unset
 #               (default for the other families)
@@ -86,7 +87,13 @@ hg_plan_@FAM@() {
 }
 hg_resolve_@FAM@() {
   _sr_rec resolve
-  local lock b mode
+  local lock b mode h
+  # Packages found in the bumblebee guard's catalogue (pip, design 16.6):
+  # SR_GUARD words, each "name@version", all from one catalogue file.
+  if [ -n "${SR_GUARD:-}" ]; then
+    GUARD_HITS=()
+    for h in $SR_GUARD; do GUARD_HITS+=("$h"$'\t'"/cat/x.json"); done
+  fi
   if [ -n "${SR_FAIL_HINT:-}" ]; then INSTALL_FAIL_HINT="$SR_FAIL_HINT"; fi
   if [ "${SR_RO:-0}" = 1 ]; then
     mkdir -p "$TMP/go/mod/cache/x"; : > "$TMP/go/mod/cache/x/f"; chmod -R a-w "$TMP/go/mod"
@@ -972,7 +979,95 @@ nr_out="$(no_real -p "/usr/bin" sh; echo "rc=$?")"
 t "no_real: a host tool outside the sandbox fails loudly" cond 'case "$nr_out" in *"FAIL no_real: sh would run the REAL"*rc=1) true ;; *) false ;; esac'
 FAILED="$FAILED_BEFORE"
 
-# --- 21. the installed tree compared with the checked tree (16.11 b) -----------------
+# --- 21. packages in the bumblebee guard's catalogue (pip, design 16.6) ---------------
+# A hit is a malicious finding: exit 1, nothing installed; --force installs
+# (the rule for MAL); --check-only exit 1. When the scan could not run, --force
+# alone does not apply (it never covers "could not be checked"); with
+# --allow-unchecked as well the install runs.
+L_HIT="  ✖ evil-pkg@1.0.0 is in the bumblebee guard's catalogue of compromised packages (/cat/x.json)"
+L_GMAL="✖ findings: in the bumblebee guard's catalogue of compromised packages: 1 — install stopped. Override deliberately with --force"
+fresh; osv clean; export SR_GUARD="evil-pkg@1.0.0"
+run_add pip requests
+check "catalogue hit, clean scan → exit 1" 1 "$ADD_RC"
+t "… the hit line names package@version and the file" out_line "$L_HIT"
+t "… the outcome line" out_line "$L_GMAL"
+t "… no clean line" no_text "checked and clean"
+t "… install not run" installed_not
+t "… the hit line comes before the outcome line" cond '[ "$(line_no "$L_HIT")" -lt "$(line_no "$L_GMAL")" ]'
+
+fresh; osv clean; export SR_GUARD="evil-pkg@1.0.0 bad-two@2.0"
+run_add pip requests
+check "two hits → exit 1" 1 "$ADD_RC"
+t "… the count is 2" out_line "✖ findings: in the bumblebee guard's catalogue of compromised packages: 2 — install stopped. Override deliberately with --force"
+t "… the second hit line" out_line "  ✖ bad-two@2.0 is in the bumblebee guard's catalogue of compromised packages (/cat/x.json)"
+
+fresh; osv mal; export SR_GUARD="evil-pkg@1.0.0"
+run_add pip requests
+check "catalogue hit and a MAL finding → exit 1" 1 "$ADD_RC"
+t "… both counted in the outcome line" out_line "✖ findings: MALICIOUS packages (MAL): 1; in the bumblebee guard's catalogue: 1 — install stopped. Override deliberately with --force"
+
+fresh; osv warn; export SR_GUARD="evil-pkg@1.0.0"
+run_add pip requests
+check "catalogue hit and a warning → exit 1" 1 "$ADD_RC"
+t "… no proceeding line" no_text "proceeding"
+
+fresh; osv clean; export SR_GUARD="evil-pkg@1.0.0"
+run_add --force pip requests
+check "catalogue hit, --force → installed, exit 0" 0 "$ADD_RC"
+t "… the force line" out_line "$L_FORCE"
+check "… the checked command ran" "install left-pad " "$(npm_argv)"
+
+fresh; osv clean; export SR_GUARD="evil-pkg@1.0.0"
+run_add --check-only --force pip requests
+check "catalogue hit, --check-only --force → exit 1" 1 "$ADD_RC"
+t "… install not run" installed_not
+t "… the check-only line" out_line "$L_CO"
+
+fresh; osv clean; export SR_GUARD="evil-pkg@1.0.0"
+run_add --allow-unchecked pip requests
+check "catalogue hit, --allow-unchecked → exit 1 (no effect on findings)" 1 "$ADD_RC"
+t "… install not run" installed_not
+
+fresh; stub_osv 2 "$SPECS/empty"; export SR_GUARD="evil-pkg@1.0.0" SR_INSTALL_UNCHECKED="npm install left-pad-unchecked"
+run_add pip requests
+check "catalogue hit, the scan could not run → exit 1" 1 "$ADD_RC"
+t "… the hit line" out_line "$L_HIT"
+t "… the outcome line" out_line "$L_GMAL"
+t "… says the rest could not be checked" any_has "  the rest of the tree could not be checked: "
+t "… install not run" installed_not
+fresh; stub_osv 2 "$SPECS/empty"; export SR_GUARD="evil-pkg@1.0.0" SR_INSTALL_UNCHECKED="npm install left-pad-unchecked"
+run_add --force pip requests
+check "catalogue hit, scan could not run, --force alone → exit 1" 1 "$ADD_RC"
+t "… --force alone does not apply" out_line "--force alone does not apply: the rest of the tree could not be checked; add --allow-unchecked as well to install anyway"
+t "… nothing installed line" out_line "Nothing was installed."
+t "… install not run" installed_not
+fresh; stub_osv 2 "$SPECS/empty"; export SR_GUARD="evil-pkg@1.0.0" SR_INSTALL_UNCHECKED="npm install left-pad-unchecked"
+run_add --allow-unchecked pip requests
+check "catalogue hit, scan could not run, --allow-unchecked alone → exit 1" 1 "$ADD_RC"
+t "… install not run" installed_not
+fresh; stub_osv 2 "$SPECS/empty"; export SR_GUARD="evil-pkg@1.0.0" SR_INSTALL_UNCHECKED="npm install left-pad-unchecked"
+run_add --force --allow-unchecked pip requests
+check "catalogue hit, scan could not run, --force --allow-unchecked → installed, exit 0" 0 "$ADD_RC"
+t "… the force line" out_line "$L_FORCE"
+t "… the unchecked-rest line" out_line "⚠ --allow-unchecked: installing although the rest of the tree could not be checked"
+check "… the checked (pinned) command ran" "install left-pad " "$(npm_argv)"
+
+fresh; osv clean; export SR_GUARD="evil-pkg@1.0.0" SR_RESOLVE=1
+run_add pip requests
+check "hits from a resolver that refused do not count → exit 3" 3 "$ADD_RC"
+t "… no hit line" no_text "bumblebee guard's catalogue"
+
+fresh; osv clean
+run_add pip requests
+check "no hits → clean, exit 0" 0 "$ADD_RC"
+t "… no hit line" no_text "bumblebee guard's catalogue"
+
+# A value from the caller's environment is not a hit.
+fresh; osv clean
+GUARD_HITS="evil-pkg@1.0.0" run_add pip requests
+check "GUARD_HITS from the environment is ignored → exit 0" 0 "$ADD_RC"
+
+# --- 22. the installed tree compared with the checked tree (16.11 b) -----------------
 # A real project folder; the resolve writes $SR_CHECKED into the copy, the
 # install stub writes $STUBS/inst.lock into the project (none: writes nothing).
 PJ="$SB/pj"; mkdir -p "$PJ/.git"

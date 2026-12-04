@@ -979,9 +979,12 @@ below). It goes through the bumblebee guard where the guard file is found;
 hiveguard says `bumblebee guard not found — installing without it` when it is not. The
 check itself never goes through the guard. The guard's install-time layer is confirmed
 for npm, pnpm and bun only. A `pip` install runs as `python -m pip`, which goes around
-the guard's `pip` wrapper, and the run says so on every path, including "nothing to
-check" and `--allow-unchecked` (`bumblebee guard does not cover 'python -m pip'; this
-install is checked by hiveguard only`, or `… an unchecked install is checked by nothing`).
+the guard's `pip` wrapper; hiveguard compares the checked versions with the guard's
+catalogue itself instead (see the pip block below), and the run says on every path
+whether that comparison was made (`… hiveguard compared the checked versions with its
+catalogue instead (N entries for Python in <folder>)`, `… its catalogue was not
+consulted (<why>); this install is checked by hiveguard only`, or `… an unchecked
+install is checked by nothing`).
 For the other managers hiveguard's own check is the only one. Notes print once per run.
 
 ---
@@ -1114,6 +1117,21 @@ manager to open it.
   --break-system-packages --no-cache-dir -q -v`, `-i` / `--index-url`,
   `--extra-index-url`, `--trusted-host`, `--only-binary :all:`, `-t` / `--target`,
   `--prefix`, `--upgrade-strategy`.
+- **The bumblebee catalogue.** The install runs as `python -m pip`, which goes around the
+  guard's `pip` wrapper. So hiveguard compares every checked `name==version` with the
+  guard's catalogue itself, before the install: the folder `BB_CATALOG` names (default
+  `~/bumblebee-src/threat_intel`), every `*.json` in it, the entries for Python. Names
+  are compared in PyPI's normal form (`Charset_Normalizer` is `charset-normalizer`),
+  versions as written. A listed package counts as a malicious finding: the line
+  `✖ <name>@<version> is in the bumblebee guard's catalogue of compromised packages
+  (<file>)`, nothing installed, exit 1; `--force` overrides it like any malicious
+  finding (if the scan itself could not run as well, `--allow-unchecked` is needed
+  too). A clean comparison says `hiveguard compared the checked versions with its
+  catalogue instead (N entries for Python in <folder>)`. When the folder is missing or
+  unreadable, holds no `*.json`, or a file in it is not valid JSON, the run goes on and
+  says the catalogue was not consulted and why; a listed package found in the files
+  that could be read still stops the run. An install after a refused argument
+  (`--allow-unchecked`) compares nothing.
 - **Usual reasons for "could not be checked".** A source-only package; a local path,
   archive, URL, `-e` or `@` reference; Python older than 3.7; pip older than 22.2 (it
   has no `--dry-run`; a virtual environment made by macOS's own Python 3.9 starts with
@@ -1126,9 +1144,7 @@ manager to open it.
 - **What a clean answer leaves open.** Packages that are already installed (the output
   says *already installed packages were not checked*); when everything named is already
   satisfied the run installs nothing, so `-U` on a satisfied package does not upgrade. A
-  requirements file that changes between the check and the install. The bumblebee
-  catalogue: the install runs as `python -m pip`, which goes around the guard's `pip`
-  wrapper, and the run says so. An absolute `PYTHONPATH` that points into a project, and
+  requirements file that changes between the check and the install. An absolute `PYTHONPATH` that points into a project, and
   `.pth` files in site-packages. After a refused argument, `--allow-unchecked` installs
   from your own folder with the words as typed; below Python 3.11 with a shadowing file
   in the folder that override does not apply.

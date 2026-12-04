@@ -261,6 +261,14 @@ on a globally installed plugin; pnpm's line names the exact version it saves.
    cargo counting only the published tree with `--locked` (16.5 c); Composer
    Flex pin (16.3); installing node managers from the checked lockfile (16.8 b,
    its own stage).
+   **16.6 c built, 2026-12-04:** pip's checked `name==version` pairs are compared
+   with the guard's catalogue (`BB_CATALOG`, default `~/bumblebee-src/threat_intel`;
+   11 Python entries on that day) before the install; a hit is a malicious
+   finding (exit 1, `--force` overrides it; when the scan also could not run,
+   `--allow-unchecked` is needed as well). A missing, unreadable or broken
+   catalogue never stops the run; the note says it was not consulted and why.
+   Open: versions are compared as written, not in PEP 440's normal form (`1.0`
+   and `1.0.0` differ), as the guard does; gem, Composer and go are not compared.
 9. **macOS live run:** not done yet. tart was stopped at the owner's word; the
    owner's Parallels macOS machine has no disk files on this Mac (missing since
    2026-03-13) and is being copied over from the old Mac.
