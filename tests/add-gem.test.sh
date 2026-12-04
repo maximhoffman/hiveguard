@@ -680,6 +680,44 @@ check "--allow-unchecked install fails: exit 4, no hint (the check did not pass)
 chmod 755 "$SB/ro-ruby" "$SB/ro-ruby/Gems" "$RO"
 assert_tree_unchanged "$SB/work" "$SB/work.before"
 
+# --- 7c. the guard's catalogue (design 16.6 c) ----------------------------------------
+# Ecosystem rubygems: names in lower case, versions as written; the pairs of
+# the Gemfile.lock the scanner reads. A hit stops the install (exit 1).
+GCAT="$SB/gcat"; mkdir -p "$GCAT"; export BB_CATALOG="$GCAT"
+gcat() {  # package version…
+  local p="$1"; shift
+  jq -n --arg p "$p" '{schema_version: "0.2.0", entries: [{id: "x", ecosystem: "rubygems", package: $p, versions: $ARGS.positional}]}' --args "$@" > "$GCAT/a.json"
+}
+G_NOTE="note: hiveguard compared the checked versions with the bumblebee guard's catalogue of compromised packages (1 entry for RubyGems in $GCAT)"
+gcat Rack 2.2.26
+gem_stub "$HG_FIX/gem-explain-sinatra.txt" 0
+osv_copy "$SB/spec-sinatra"
+run_add gem sinatra
+check "7c catalogue hit (Rack, a dependency): exit 1" 1 "$ADD_RC"
+check "7c the hit line" "has \"  ✖ rack@2.2.26 is in the bumblebee guard's catalogue of compromised packages ($GCAT/a.json)\" \"\$ADD_OUT\""
+check "7c the note" "has \"\$G_NOTE\" \"\$ADD_OUT\""
+check "7c the resolves-again note stays" "has 'gem resolves again at install; a release published since the check would not have been checked' \"\$ADD_OUT\""
+check "7c gem ran once (no install)" 1 "$(stub_calls gem)"
+gcat rack v2.2.26 2.2.25
+gem_stub "$HG_FIX/gem-explain-sinatra.txt" 0
+osv_copy "$SB/spec-sinatra"
+run_add gem sinatra
+check "7c v2.2.26 is not 2.2.26 for gems: exit 0" 0 "$ADD_RC"
+check "7c … the note" "has \"\$G_NOTE\" \"\$ADD_OUT\""
+gcat sinatra '*'
+gem_stub "$HG_FIX/gem-explain-sinatra.txt" 0
+osv_copy "$SB/spec-sinatra"
+run_add --force gem sinatra
+check "7c \"*\" with --force: installed, exit 0" 0 "$ADD_RC"
+check "7c … the hit line" "has \"  ✖ sinatra@2.0.0 is in the bumblebee guard's catalogue\" \"\$ADD_OUT\""
+export BB_CATALOG="$SB/nocat"
+gem_stub "$HG_FIX/gem-explain-sinatra.txt" 0
+osv_copy "$SB/spec-sinatra"
+run_add gem sinatra
+check "7c no catalogue: exit 0" 0 "$ADD_RC"
+check "7c … the not-consulted note" "has \"note: the bumblebee guard's catalogue of compromised packages was not consulted (there is no catalogue folder at $SB/nocat)\" \"\$ADD_OUT\""
+unset BB_CATALOG
+
 # --- 8. the file itself: names and state (§2.2 rules 2, 3) -----------------------
 sed 's/^[[:space:]]*#.*//' "$RESOLVER" > "$SB/resolver.nocomment"
 bad_fn="$(grep -E '^[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\(\)' "$SB/resolver.nocomment" | sed 's/[[:space:]]*().*//' \

@@ -1440,6 +1440,21 @@ cat_file a.json "$(entry pypi requests 2.34.2)"
 run_add --allow-unchecked pip ./local
 t_line "[catalogue] unchecked install: the old note" "note: bumblebee guard does not cover 'python -m pip'; an unchecked install is checked by nothing"
 t_no "… no compared note" "compared the checked versions"
+
+# A catalogue version "*" (schema 0.2.0: any version) hits every version of
+# the name (fix of 2026-12-04: it used to be compared as the version "*").
+fresh_cat
+cat_file a.json "$(entry pypi Charset_Normalizer '*')"
+run_add pip requests
+t_rc "[catalogue] version \"*\" hits any version" 1
+t_line "… the hit line" "$(hit_line charset-normalizer@3.5.3 "$CAT/a.json")"
+t_line "… 1 entry for Python" "$NOTE_CAT (1 entry for Python in $CAT)"
+check "… nothing installed" no "$(gmal_installed)"
+# "*" of another name: no hit.
+fresh_cat
+cat_file a.json "$(entry pypi charset '*')"
+run_add pip requests
+t_rc "[catalogue] \"*\" of another name: no hit" 0
 unset BB_CATALOG
 fi
 

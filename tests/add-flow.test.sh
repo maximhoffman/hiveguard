@@ -388,7 +388,7 @@ t "merged run: guard line present" [ -n "$gate_ln" ]
 t "guard line never before the installing line" [ "${gate_ln:-0}" -gt "${inst_ln:-999999}" ]
 
 # --- 3. loading: missing files, an empty tree, a resolver missing a function ---------
-for f in add-resolve-node.sh add-gate.sh add-project.sh add-compare.sh; do
+for f in add-resolve-node.sh add-gate.sh add-project.sh add-compare.sh add-catalogue.sh; do
   fresh; osv clean
   mv "$SB/bin/$f" "$SB/bin/$f.away"
   run_add npm left-pad
@@ -1157,6 +1157,64 @@ cmp_setup extra; osv2 x-mal
 run_pj npm left-pad
 check "[cmp extra mal] exit 1" 1 "$ADD_RC"
 t "[cmp extra mal] malicious line" out_line "✖ findings in the packages added at install: MALICIOUS packages (MAL): 1 — they are installed; remove them"
+
+# The guard's catalogue (design 16.6 c, every manager): the checked tree before
+# the install, the packages added at install after it.
+FCAT="$SB/flowcat"; mkdir -p "$FCAT"
+printf 'Error: network unreachable\n' > "$SPECS/x-err"
+fcat() {  # npm-package version… → the only catalogue file
+  local p="$1"; shift
+  jq -n --arg p "$p" '{schema_version: "0.2.0", entries: [{id: "x", ecosystem: "npm", package: $p, versions: $ARGS.positional}]}' --args "$@" > "$FCAT/a.json"
+}
+L_CAT_NOTE="note: hiveguard compared the checked versions with the bumblebee guard's catalogue of compromised packages (1 entry for npm in $FCAT)"
+L_CAT_X="✖ findings in the packages added at install: in the bumblebee guard's catalogue of compromised packages: 1 — they are installed; remove them"
+
+cmp_setup equal; osv clean; export BB_CATALOG="$FCAT"; fcat left-pad 1.3.0
+run_pj npm left-pad
+check "[cat before] a checked package in the catalogue → exit 1" 1 "$ADD_RC"
+t "[cat before] the hit line" out_line "  ✖ left-pad@1.3.0 is in the bumblebee guard's catalogue of compromised packages ($FCAT/a.json)"
+t "[cat before] the outcome line" out_line "✖ findings: in the bumblebee guard's catalogue of compromised packages: 1 — install stopped. Override deliberately with --force"
+t "[cat before] the note" out_line "$L_CAT_NOTE"
+t "[cat before] nothing installed" cond '[ ! -f "$PJ/package-lock.json" ]'
+cmp_setup equal; osv clean; export BB_CATALOG="$FCAT"; fcat left-pad '*'
+run_pj --force npm left-pad
+check "[cat before] \"*\", --force → installed, exit 0" 0 "$ADD_RC"
+cmp_setup equal; osv clean; export BB_CATALOG="$FCAT"; fcat left-pad 1.3.1
+run_pj npm left-pad
+check "[cat before] another version → exit 0" 0 "$ADD_RC"
+t "[cat before] the note" out_line "$L_CAT_NOTE"
+cmp_setup equal; osv clean; export BB_CATALOG="$SB/nocat"
+run_pj npm left-pad
+check "[cat before] no catalogue → exit 0" 0 "$ADD_RC"
+t "[cat before] the not-consulted note" out_line "note: the bumblebee guard's catalogue of compromised packages was not consulted (there is no catalogue folder at $SB/nocat)"
+
+cmp_setup extra; osv2 x-clean; export BB_CATALOG="$FCAT"; fcat evil 1.0.0
+run_pj npm left-pad
+check "[cat after] an added package in the catalogue → exit 1" 1 "$ADD_RC"
+t "[cat after] the hit line" out_line "  ✖ evil@1.0.0 is in the bumblebee guard's catalogue of compromised packages ($FCAT/a.json)"
+t "[cat after] the outcome line" out_line "$L_CAT_X"
+t "[cat after] no clean line" no_text "are clean"
+t "[cat after] the hit before the count line" cond '[ "$(line_no "  ✖ evil@1.0.0 is in the bumblebee guard'"'"'s catalogue of compromised packages ($FCAT/a.json)")" -lt "$(line_no "checked after the install: 1 packages (npm)")" ]'
+cmp_setup extra; osv2 x-mal; export BB_CATALOG="$FCAT"; fcat evil 1.0.0
+run_pj npm left-pad
+check "[cat after] and MAL → exit 1" 1 "$ADD_RC"
+t "[cat after] both counted" out_line "✖ findings in the packages added at install: MALICIOUS packages (MAL): 1; in the bumblebee guard's catalogue: 1 — they are installed; remove them"
+cmp_setup extra; osv2 x-clean; export BB_CATALOG="$FCAT"; fcat evil 1.0.0
+run_pj --force npm left-pad
+check "[cat after] --force → exit 0" 0 "$ADD_RC"
+t "[cat after] accepting line" out_line "--force: accepting the findings above"
+cmp_setup extra; stub_osv_seq 0 "$SPECS/clean" "" 128 "$SPECS/x-clean" "$SPECS/x-err"; export BB_CATALOG="$FCAT"; fcat evil 1.0.0
+run_pj npm left-pad
+check "[cat after] scan fails → exit 1 (the hit decides)" 1 "$ADD_RC"
+t "[cat after] scan fails: the outcome line" out_line "$L_CAT_X"
+cmp_setup extra; stub_osv_seq 0 "$SPECS/clean" "" 128 "$SPECS/x-clean" "$SPECS/x-err"; export BB_CATALOG="$FCAT"; fcat evil 1.0.0
+run_pj --force npm left-pad
+check "[cat after] scan fails, --force → exit 3" 3 "$ADD_RC"
+cmp_setup extra; osv2 x-clean; export BB_CATALOG="$FCAT"; fcat evil 2.0.0
+run_pj npm left-pad
+check "[cat after] another version → exit 0" 0 "$ADD_RC"
+t "[cat after] the note" out_line "$L_CAT_NOTE"
+unset BB_CATALOG
 
 printf 'Error: network unreachable\n' > "$SPECS/x-err"
 cmp_setup extra; stub_osv_seq 0 "$SPECS/clean" "" 128 "$SPECS/x-clean" "$SPECS/x-err"

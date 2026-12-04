@@ -307,8 +307,9 @@ UNCHECKED_HINT=""
 INSTALL_ARGV=()
 INSTALL_ARGV_UNCHECKED=()
 # GUARD_HITS: packages of the resolved tree that the bumblebee guard's
-# catalogue lists, one "name@version<TAB>catalogue file" each (pip, design
-# 16.6 c). Read only after a resolution that succeeded (_hg_guard_hits).
+# catalogue lists, one "name@version<TAB>catalogue file" each (every manager
+# the catalogue has an ecosystem for, design 16.6 c; add-catalogue.sh). Read
+# only after a resolution that succeeded (_hg_guard_hits).
 GUARD_HITS=()
 _HG_RESOLVED=0
 _V_PKGS=0; _V_TOTAL=0; _V_MAL=0; _V_CRIT=0; _V_HIGH=0
@@ -317,7 +318,8 @@ say() { printf '%s\n' "$*"; }
 
 # --- loading (step 4, plan §2.1) ------------------------------------------------
 # The gate, the project helper, the comparison after the install
-# (add-compare.sh) and exactly one resolver file. Any of them
+# (add-compare.sh), the guard's catalogue (add-catalogue.sh) and exactly one
+# resolver file. Any of them
 # missing, failing to load, or a function missing → "could not be checked".
 # The gate's and the project helper's functions are made read-only right after
 # their files are sourced, and their text is recorded: the resolver, sourced
@@ -332,7 +334,7 @@ _hg_fn_sum() {  # the text of the helper functions, as one checksum
 _hg_load() {
   local f fn before
   before=" $(compgen -A function | tr '\n' ' ') "
-  for f in add-gate.sh add-project.sh add-compare.sh; do
+  for f in add-gate.sh add-project.sh add-compare.sh add-catalogue.sh; do
     [ -f "$HG_BIN/$f" ] || return 1
     # shellcheck disable=SC1090
     . "$HG_BIN/$f" || return 1
@@ -349,7 +351,7 @@ _hg_load() {
   # shellcheck disable=SC1090
   . "$HG_BIN/$f" || return 1
   for fn in hg_gate_scan hg_project_verify hg_cmp_read hg_cmp_diff hg_cmp_tree \
-            "hg_plan_$_HG_FAM" "hg_resolve_$_HG_FAM"; do
+            hg_cat_check hg_cat_note "hg_plan_$_HG_FAM" "hg_resolve_$_HG_FAM"; do
     declare -F "$fn" >/dev/null 2>&1 || return 1
   done
   return 0
@@ -550,6 +552,7 @@ _hg_check() {
     [ "$rc" = 0 ] || { _hg_fail; return 0; }
   fi
 
+  _hg_cat_tree
   [ -n "${TREE_WHERE:-}" ] && say "${DIM}${TREE_WHERE}${NC}"
   _hg_notes
   [ -n "${TREE_NOLOCK:-}" ] \
@@ -592,7 +595,26 @@ _hg_check() {
   return 0
 }
 
-# --- the bumblebee guard's catalogue (pip, design 16.6 c) ----------------------
+# --- the bumblebee guard's catalogue (design 16.6 c) ----------------------------
+# pip's resolver compares its tree itself (its note speaks of `python -m
+# pip`). For gem, Composer, Go, uv and the npm family, safe-add does it here,
+# on the files the gate is about to scan (TREE_LOCKS), never on a fresh
+# resolution: GUARD_HITS is set from the catalogue alone (whatever a resolver
+# left there does not count), and the note joins the resolver's notes.
+# cargo: the catalogue has no crates ecosystem; nothing is compared.
+_hg_cat_tree() {
+  local e t="" d="$TMP/catalogue"
+  e="$(hg_cat_eco "$_HG_MGR")" || return 0
+  GUARD_HITS=()
+  mkdir -p "$d" 2>/dev/null || d="$TMP"
+  hg_cat_tree "$d/pairs.tsv" && t="$d/pairs.tsv"
+  hg_cat_check "${e%% *}" "$t" "$d"
+  hg_cat_note "${e#* }"
+  TREE_NOTES+=("$HG_CAT_NOTE")
+  return 0
+}
+
+# --- the bumblebee guard's catalogue: the hits ---------------------------------
 # A package of the resolved tree that the guard's catalogue lists is a
 # malicious finding, whatever the scan answered: one line each, then the state
 # is block-mal. When the scan itself could not run, the state is block-mal too
@@ -696,9 +718,19 @@ _hg_cmp_inline_ids() {  # file cap
   printf '%s' "$out"
 }
 # The extra pairs' scan could not run: the install stays in place, exit 3.
+# A package added at install that the guard's catalogue lists is a malicious
+# finding even when the scan could not run: exit 1 (--force: the scan's 3).
+_HG_CMP_CATN=0
+_hg_cmp_cat_line() {
+  say "${RED}${BLD}✖ findings in the packages added at install: in the bumblebee guard's catalogue of compromised packages: ${_HG_CMP_CATN} — they are installed; remove them${NC}"
+}
 _hg_cmp_unchecked() {  # reason
   say "${RED}✖ NOT CHECKED after install: ${1:-internal: no reason was given}${NC}"
   say "the install is in place; the packages listed above were not checked"
+  if [ "$_HG_CMP_CATN" -gt 0 ]; then
+    _hg_cmp_cat_line
+    [ "$_HG_FORCE" = 1 ] || hg_exit 1
+  fi
   hg_exit 3
 }
 _hg_cmp_cannot() {  # reason
@@ -778,6 +810,20 @@ _hg_compare() {
   _hg_cmp_say_list "$d/extra" 10
   say "${YEL}the install has ALREADY happened: install scripts of these packages may have run${NC}"
   say "${DIM}checking the ${nl} new packages now…${NC}"
+  # The new packages against the guard's catalogue first (design 16.6 c):
+  # each one listed is a malicious finding.
+  local ce h
+  _HG_CMP_CATN=0
+  if ce="$(hg_cat_eco "$_HG_MGR")"; then
+    GUARD_HITS=()
+    hg_cat_check "${ce%% *}" "$d/extra" "$d"
+    for h in ${GUARD_HITS[@]+"${GUARD_HITS[@]}"}; do
+      say "  ${RED}${BLD}✖${NC} ${h%%$'\t'*} is in the bumblebee guard's catalogue of compromised packages (${h#*$'\t'})"
+      _HG_CMP_CATN=$((_HG_CMP_CATN + 1))
+    done
+    hg_cat_note "${ce#* }"
+    say "${DIM}${HG_CAT_NOTE}${NC}"
+  fi
   hg_cmp_tree "$_HG_CMP_NAME" "$d/extra" "$d/scan" \
     || _hg_cmp_unchecked "internal: the new packages could not be handed to the scanner"
   UNCHECKED_REASON=""; UNCHECKED_HINT=""; GATE_JSON=""; GATE_COUNT=""
@@ -790,13 +836,18 @@ _hg_compare() {
   [ "$((10#$GATE_COUNT))" -ge 1 ] || _hg_cmp_unchecked "internal: the gate counted no packages"
   say "checked after the install: $GATE_COUNT packages ($_HG_MGR)"
   _hg_verdict || _hg_cmp_unchecked "internal: the gate's answer could not be read"
+  [ "$_HG_CMP_CATN" -gt 0 ] && _HG_VERDICT=block-mal
   case "$_HG_VERDICT" in
     clean)
       say "${GRN}✓ the packages added at install are clean — no known vulnerabilities${NC}" ;;
     warn)
       say "${YEL}⚠ findings in the packages added at install: ${_V_TOTAL} known vulnerabilities in ${_V_PKGS} packages (high: ${_V_HIGH}), none critical${NC}" ;;
     block-mal|block-critical)
-      if [ "$_HG_VERDICT" = block-mal ]; then
+      if [ "$_HG_CMP_CATN" -gt 0 ] && [ "$_V_MAL" -gt 0 ]; then
+        say "${RED}${BLD}✖ findings in the packages added at install: MALICIOUS packages (MAL): ${_V_MAL}; in the bumblebee guard's catalogue: ${_HG_CMP_CATN} — they are installed; remove them${NC}"
+      elif [ "$_HG_CMP_CATN" -gt 0 ]; then
+        _hg_cmp_cat_line
+      elif [ "$_HG_VERDICT" = block-mal ]; then
         say "${RED}${BLD}✖ findings in the packages added at install: MALICIOUS packages (MAL): ${_V_MAL} — they are installed; remove them${NC}"
       else
         say "${RED}✖ findings in the packages added at install: critical (CVSS≥9): ${_V_CRIT} — they are installed; remove or update them${NC}"
