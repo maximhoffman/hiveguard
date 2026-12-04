@@ -467,3 +467,22 @@ removed or set to false; (2) a root constraint outside the pin, which Flex lets
 through with a warning, fails the check's resolve and stops; (3) Flex without a
 pin also sets `COMPOSER_PREFER_DEV_OVER_PRERELEASE`, which the check does not;
 it only matters when a dev and a prerelease version compete.
+
+## The guard's catalogue for every manager it covers (16.6 c), 2026-12-04
+
+OSV, which the scan reads, knows 0 of 700 Packagist, 0 of 155 RubyGems and 0 of
+2 Go entries of the bumblebee guard's catalogue, and 63% of the npm ones; until
+now only pip compared its tree with the catalogue. The reader moved out of the
+pip resolver into a shared file (`bin/add-catalogue.sh`), loaded, made
+read-only and checksummed with the gate; pip calls it and keeps its own lines.
+gem, Composer, Go, uv and npm, pnpm, Yarn, bun now compare the files the gate
+scans, with one note line, and the packages that only the install brought
+(16.11 b) are compared before their scan verdict. Name and version rules per
+ecosystem are in the spec, 16.6. Fix found on the way: a catalogue version `*`
+(schema 0.2.0: any version) was compared as the literal version `*`, so pip
+never matched it; it now matches every version (test in add-pip, section 8).
+cargo is left out: the schema has no crates ecosystem. Tests: a new
+`tests/add-catalogue.test.sh` for the rules, and end-to-end cases in add-flow,
+add-pip, add-gem, add-composer, add-go, add-node, add-node-yarn-bun and add-uv.
+No live run: the comparison only reads JSON files and the checked lockfiles,
+which the suites cover with the managers' own lockfile fixtures.

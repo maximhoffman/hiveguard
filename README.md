@@ -985,7 +985,10 @@ whether that comparison was made (`… hiveguard compared the checked versions w
 catalogue instead (N entries for Python in <folder>)`, `… its catalogue was not
 consulted (<why>); this install is checked by hiveguard only`, or `… an unchecked
 install is checked by nothing`).
-For the other managers hiveguard's own check is the only one. Notes print once per run.
+For gem, Composer, Go, uv and the npm family hiveguard compares the checked tree with the
+guard's catalogue too (OSV, which the scan reads, knows few of the catalogue's Packagist,
+RubyGems and Go entries); each manager's block below has the rules. cargo is not
+compared: the catalogue has no ecosystem for crates. Notes print once per run.
 
 ---
 
@@ -1014,6 +1017,20 @@ manager to open it.
 - **Flags the check understands.** `-D --save-dev -E --save-exact -S --save -P
   --save-prod -O --save-optional --save-peer --no-save --legacy-peer-deps`,
   `--registry <url>`, `-w` / `--workspace <name>`, `-g` / `--global`.
+- **The bumblebee catalogue.** Before the install, every package of the checked tree
+  (the registry packages of the checked lockfile) is compared with the guard's catalogue of compromised packages: the folder
+  `BB_CATALOG` names (default `~/bumblebee-src/threat_intel`), every `*.json`, the
+  entries of ecosystem `npm`; names exactly (a scope and the case count), versions as written; a catalogue version `*` matches
+  every version. A listed package is a malicious finding, as for pip: `✖ <name>@<version>
+  is in the bumblebee guard's catalogue of compromised packages (<file>)`, nothing
+  installed, exit 1, `--force` overrides it. The run says `note: hiveguard compared the
+  checked versions with the bumblebee guard's catalogue of compromised packages (N
+  entries for npm in <folder>)`, or `… was not consulted (<why>)`; a catalogue
+  that cannot be read never stops the run.
+  After the install, the packages the install added are compared too: a listed one
+  ends the run with `✖ findings in the packages added at install: in the bumblebee
+  guard's catalogue of compromised packages: N — they are installed; remove them`
+  (exit 1; `--force` accepts it).
 - **Usual reasons for "could not be checked".** A git, URL, file or alias spec — named,
   or anywhere in the project's dependencies, overrides or the resulting lockfile; a flag
   the check does not know; `npm_config_*`-style variables set; installed packages but no
@@ -1044,6 +1061,20 @@ manager to open it.
   copy, with scripts off, and the run says so in a note line; the copy is deleted
   afterwards and nothing is left outside the run's folder (listed on Linux and on
   macOS). pnpm 12 only writes the lockfile.
+- **The bumblebee catalogue.** Before the install, every package of the checked tree
+  (the registry packages of the checked lockfile) is compared with the guard's catalogue of compromised packages: the folder
+  `BB_CATALOG` names (default `~/bumblebee-src/threat_intel`), every `*.json`, the
+  entries of ecosystem `npm`; names exactly (a scope and the case count), versions as written; a catalogue version `*` matches
+  every version. A listed package is a malicious finding, as for pip: `✖ <name>@<version>
+  is in the bumblebee guard's catalogue of compromised packages (<file>)`, nothing
+  installed, exit 1, `--force` overrides it. The run says `note: hiveguard compared the
+  checked versions with the bumblebee guard's catalogue of compromised packages (N
+  entries for npm in <folder>)`, or `… was not consulted (<why>)`; a catalogue
+  that cannot be read never stops the run.
+  After the install, the packages the install added are compared too: a listed one
+  ends the run with `✖ findings in the packages added at install: in the bumblebee
+  guard's catalogue of compromised packages: N — they are installed; remove them`
+  (exit 1; `--force` accepts it).
 - **Usual reasons for "could not be checked".** A `pnpmfile` or hook file;
   `modulesDir` or `virtualStoreDir` settings; git, URL or file specs, also in catalogs
   and `pnpm-workspace.yaml`; `npm:` alias keys in the lock.
@@ -1068,6 +1099,20 @@ manager to open it.
   checked tree.
 - **Flags the check understands.** `-D --dev -P --peer -O --optional -E --exact -T
   --tilde -W --ignore-workspace-root-check`.
+- **The bumblebee catalogue.** Before the install, every package of the checked tree
+  (the registry packages of the checked lockfile) is compared with the guard's catalogue of compromised packages: the folder
+  `BB_CATALOG` names (default `~/bumblebee-src/threat_intel`), every `*.json`, the
+  entries of ecosystem `npm`; names exactly (a scope and the case count), versions as written; a catalogue version `*` matches
+  every version. A listed package is a malicious finding, as for pip: `✖ <name>@<version>
+  is in the bumblebee guard's catalogue of compromised packages (<file>)`, nothing
+  installed, exit 1, `--force` overrides it. The run says `note: hiveguard compared the
+  checked versions with the bumblebee guard's catalogue of compromised packages (N
+  entries for npm in <folder>)`, or `… was not consulted (<why>)`; a catalogue
+  that cannot be read never stops the run.
+  After the install, the packages the install added are compared too: a listed one
+  ends the run with `✖ findings in the packages added at install: in the bumblebee
+  guard's catalogue of compromised packages: N — they are installed; remove them`
+  (exit 1; `--force` accepts it).
 - **Usual reasons for "could not be checked".** Yarn 2, or 5 and later; a Yarn plugin or
   `packageExtensions`; a `yarnPath` outside the project, or settings that move reads or
   writes; `YARN_*` variables; `yarn global add` (not covered at all); git, URL or file
@@ -1088,6 +1133,20 @@ manager to open it.
   with the checked tree.
 - **Flags the check understands.** `-d --dev --optional --peer -E --exact`,
   `--registry <url>`, `-g` / `--global`.
+- **The bumblebee catalogue.** Before the install, every package of the checked tree
+  (the registry packages of the checked lockfile) is compared with the guard's catalogue of compromised packages: the folder
+  `BB_CATALOG` names (default `~/bumblebee-src/threat_intel`), every `*.json`, the
+  entries of ecosystem `npm`; names exactly (a scope and the case count), versions as written; a catalogue version `*` matches
+  every version. A listed package is a malicious finding, as for pip: `✖ <name>@<version>
+  is in the bumblebee guard's catalogue of compromised packages (<file>)`, nothing
+  installed, exit 1, `--force` overrides it. The run says `note: hiveguard compared the
+  checked versions with the bumblebee guard's catalogue of compromised packages (N
+  entries for npm in <folder>)`, or `… was not consulted (<why>)`; a catalogue
+  that cannot be read never stops the run.
+  After the install, the packages the install added are compared too: a listed one
+  ends the run with `✖ findings in the packages added at install: in the bumblebee
+  guard's catalogue of compromised packages: N — they are installed; remove them`
+  (exit 1; `--force` accepts it).
 - **Usual reasons for "could not be checked".** `BUN_*` variables; `bun.lockb` (the
   binary lockfile); a `.env` file with a line the check cannot read as a setting (a
   multi-line quoted value stops every `bun add` in that folder), or one that sets
@@ -1122,7 +1181,7 @@ manager to open it.
   guard's catalogue itself, before the install: the folder `BB_CATALOG` names (default
   `~/bumblebee-src/threat_intel`), every `*.json` in it, the entries for Python. Names
   are compared in PyPI's normal form (`Charset_Normalizer` is `charset-normalizer`),
-  versions as written. A listed package counts as a malicious finding: the line
+  versions as written; a catalogue version `*` matches every version. A listed package counts as a malicious finding: the line
   `✖ <name>@<version> is in the bumblebee guard's catalogue of compromised packages
   (<file>)`, nothing installed, exit 1; `--force` overrides it like any malicious
   finding (if the scan itself could not run as well, `--allow-unchecked` is needed
@@ -1172,6 +1231,18 @@ manager to open it.
 - **Flags the check understands.** Tool form: `--with <pkg>` (one tool per run;
   `--with a,b` is split, and any piece that is not a plain spec is refused). Project
   form: `--dev`, `--group`, `--optional`, `--package`, `--index <https url>`.
+- **The bumblebee catalogue.** Before the install, every package of the checked tree
+  (`uv add`: the checked `uv.lock`; the tool form: the checked requirements list) is compared with the guard's catalogue of compromised packages: the folder
+  `BB_CATALOG` names (default `~/bumblebee-src/threat_intel`), every `*.json`, the
+  entries of ecosystem `pypi`; names in PyPI's normal form, versions as written; a catalogue version `*` matches
+  every version. A listed package is a malicious finding, as for pip: `✖ <name>@<version>
+  is in the bumblebee guard's catalogue of compromised packages (<file>)`, nothing
+  installed, exit 1, `--force` overrides it. The run says `note: hiveguard compared the
+  checked versions with the bumblebee guard's catalogue of compromised packages (N
+  entries for Python in <folder>)`, or `… was not consulted (<why>)`; a catalogue
+  that cannot be read never stops the run.
+  After a `uv add`, the packages the install added are compared too (exit 1 on a hit;
+  `--force` accepts it).
 - **Usual reasons for "could not be checked".** Source-only packages (`--no-build`); uv
   environment variables and user or system config; the project form with no
   `pyproject.toml`; a constraints flag of your own on the command line; `uv pip …` and
@@ -1196,6 +1267,16 @@ manager to open it.
 - **Flags the check understands.** The long and short options of `gem install` in a
   table the check holds. `--ignore-dependencies`, `--local`, `--both`, `--file`,
   `--source`, `--clear-sources` and `--no-explain` are refused.
+- **The bumblebee catalogue.** Before the install, every package of the checked tree
+  (the gems of the explain list) is compared with the guard's catalogue of compromised packages: the folder
+  `BB_CATALOG` names (default `~/bumblebee-src/threat_intel`), every `*.json`, the
+  entries of ecosystem `rubygems`; names in lower case, versions as written; a catalogue version `*` matches
+  every version. A listed package is a malicious finding, as for pip: `✖ <name>@<version>
+  is in the bumblebee guard's catalogue of compromised packages (<file>)`, nothing
+  installed, exit 1, `--force` overrides it. The run says `note: hiveguard compared the
+  checked versions with the bumblebee guard's catalogue of compromised packages (N
+  entries for RubyGems in <folder>)`, or `… was not consulted (<why>)`; a catalogue
+  that cannot be read never stops the run.
 - **Usual reasons for "could not be checked".** An option the table does not hold;
   `--local`, `--source`, `-g`; `RUBYGEMS_GEMDEPS` set; a gemrc with another source or
   default arguments; `.gem` files in the folder.
@@ -1251,6 +1332,16 @@ manager to open it.
   versions, as checked.
 - **Flags the check understands.** `-v -x -trimpath`, `-ldflags`, `-gcflags`, `-tags`.
   Name a version on every package or on none.
+- **The bumblebee catalogue.** Before the install, every package of the checked tree
+  (the `require` lines of the checked `go.mod`) is compared with the guard's catalogue of compromised packages: the folder
+  `BB_CATALOG` names (default `~/bumblebee-src/threat_intel`), every `*.json`, the
+  entries of ecosystem `go`; module paths exactly, a leading `v` dropped on both sides (`v1.3.3` and `1.3.3` match); a catalogue version `*` matches
+  every version. A listed package is a malicious finding, as for pip: `✖ <name>@<version>
+  is in the bumblebee guard's catalogue of compromised packages (<file>)`, nothing
+  installed, exit 1, `--force` overrides it. The run says `note: hiveguard compared the
+  checked versions with the bumblebee guard's catalogue of compromised packages (N
+  entries for Go in <folder>)`, or `… was not consulted (<why>)`; a catalogue
+  that cannot be read never stops the run.
 - **Usual reasons for "could not be checked".** `go.work`; a local `replace` (also
   `replace => ./dir`); a `GOFLAGS` that changes the build; a mix of versioned and
   unversioned targets; a module that needs a newer Go than the one installed.
@@ -1275,6 +1366,20 @@ manager to open it.
 - **Flags the check understands.** `--dev -w --update-with-dependencies -W
   --update-with-all-dependencies --prefer-stable --prefer-lowest --ignore-platform-reqs
   --ignore-platform-req=<x> --sort-packages`.
+- **The bumblebee catalogue.** Before the install, every package of the checked tree
+  (the checked `composer.lock`) is compared with the guard's catalogue of compromised packages: the folder
+  `BB_CATALOG` names (default `~/bumblebee-src/threat_intel`), every `*.json`, the
+  entries of ecosystem `packagist`; names in lower case, a leading `v` dropped on both sides (Composer writes a tag as `v3.4.5` or `3.4.5`); a catalogue version `*` matches
+  every version. A listed package is a malicious finding, as for pip: `✖ <name>@<version>
+  is in the bumblebee guard's catalogue of compromised packages (<file>)`, nothing
+  installed, exit 1, `--force` overrides it. The run says `note: hiveguard compared the
+  checked versions with the bumblebee guard's catalogue of compromised packages (N
+  entries for Packagist in <folder>)`, or `… was not consulted (<why>)`; a catalogue
+  that cannot be read never stops the run.
+  After the install, the packages the install added are compared too: a listed one
+  ends the run with `✖ findings in the packages added at install: in the bumblebee
+  guard's catalogue of compromised packages: N — they are installed; remove them`
+  (exit 1; `--force` accepts it).
 - **Usual reasons for "could not be checked".** A git, URL or file spec, `dev-` branches
   and aliases; global Composer config that can change resolution; **a
   globally installed Composer plugin** (other global packages do not stop the check; a

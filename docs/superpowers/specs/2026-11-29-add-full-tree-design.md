@@ -4211,6 +4211,36 @@ stage.
   never stops the run and is never called consulted: the note says why; a hit in
   the files that could be read still counts. The unchecked install after a
   refused argument compares nothing and keeps its note.
+- **Extended to every manager the catalogue covers, 2026-12-04 (owner).** Why:
+  OSV, which the scan reads, knows 0 of 700 Packagist, 0 of 155 RubyGems and 0
+  of 2 Go catalogue entries, and 63% of the npm ones. One shared reader
+  (`bin/add-catalogue.sh`, loaded with the gate and made read-only like it)
+  serves pip and the others; pip's lines are unchanged. For gem (`rubygems`),
+  Composer (`packagist`), Go (`go`), uv (`pypi`) and npm, pnpm, Yarn, bun
+  (`npm`), safe-add compares the files the gate is about to scan (the checked
+  lockfile, requirements list, `Gemfile.lock` or `go.mod`; never a fresh
+  resolution) and adds a note: `note: hiveguard compared the checked versions
+  with the bumblebee guard's catalogue of compromised packages (N entries for
+  <npm|Python|RubyGems|Packagist|Go> in <folder>)` or `note: the bumblebee
+  guard's catalogue of compromised packages was not consulted (<why>)`. A hit
+  has the same meaning, line and flags as for pip. Matching per ecosystem:
+  `pypi` PEP 503 names, versions as written; `npm` names exactly, versions as
+  written; `rubygems` names in lower case (rubygems.org refuses names that
+  differ only in case; the guard folds them too), versions as written;
+  `packagist` names in lower case, one leading `v` of a version dropped on both
+  sides (the catalogue holds both `v3.4.5` and `3.12.1` for one package); `go`
+  module paths exactly, one leading `v` dropped on both sides. A catalogue
+  version `*` matches every version of the name, pip included (before, pip
+  compared it as the literal version `*`). cargo is not compared: schema 0.2.0
+  has no crates ecosystem (the catalogue keeps its crates outside `.entries`).
+  After the install (16.11 b: npm, pnpm, Yarn, bun, Composer, `uv add`), the
+  packages only the install brought are compared before their scan verdict: a
+  hit prints its line and `✖ findings in the packages added at install: in the
+  bumblebee guard's catalogue of compromised packages: N — they are installed;
+  remove them` (with a MAL finding as well: `MALICIOUS packages (MAL): X; in
+  the bumblebee guard's catalogue: N — …`); exit 1, `--force` accepts it. If
+  the second scan cannot run, a hit still ends the run with 1 (with `--force`:
+  the scan's 3).
 
 ### 16.7 Three entries in your Go module cache
 
