@@ -472,12 +472,26 @@ it only matters when a dev and a prerelease version compete.
 
 `run_bounded` started its command in the background and checked once a second
 whether it had ended, so every bounded call took at least 1 s, even one that
-ended in 10 ms; one `hiveguard add` makes several. It now waits for the
-command itself, and a watchdog that sleeps the limit stops the process tree
-when the limit is reached (TERM, 1 s, KILL, then 124, as before). The limit is
-never shortened and is late only by the start of the watchdog; the exit status,
-the two output files and the silence on the terminal are unchanged. No
-fractional `sleep` is needed (checked on macOS bash 3.2 and in the `bash:3.2`
-image with busybox `sleep` and `pgrep`). Measured on an Apple M4 Max:
-`tests/add-go.test.sh` 586 s before, 116 s after; checks over 2 s 104 before,
-3 after (the time-limit test and load noise).
+ended in 10 ms; one `hiveguard add` makes several. Now a runner writes the
+command's pid and, when it ends, its exit status on a pipe; the watchdog
+reads that pipe with `read -t <limit>`. The status line ends the wait at once;
+when the limit passes first the watchdog stops the process tree (TERM, 1 s,
+KILL, then 124, as before). The limit is never shortened; the exit status, the
+two output files and the silence on the terminal are unchanged. No fractional
+`sleep` and no timer process are needed.
+
+The first version of this fix (commit 1ecf430) cancelled a sleeping watchdog
+with a trapped signal. A signal that arrived just before the watchdog blocked
+in `wait` ran its trap only after the whole limit: 38 of 1000 fast calls with a
+3 s limit waited the full 3 s, and 15 of 300 with a 23 s limit (3 of them also
+returned a false non-zero status). A coordinator's run of the gate suite hit
+it once and waited 4711 s. A second attempt (STOP, then kill the timer, then
+CONT) left 31 orphan timers in 1000 calls on Linux: STOP takes effect
+asynchronously. The pipe version: 0 hangs in 5000 calls on macOS and 3000 in
+the `bash:3.2` image (busybox `sleep`, `pgrep`); 20 rounds of a TERM-proof
+command at a 1 s limit and of a command ending 1 s before a 2 s limit gave the
+right status every time, on both. Test 19g guards it.
+
+Measured on an Apple M4 Max: `tests/add-go.test.sh` 586 s before, 116 s
+after; checks over 2 s 104 before, 3 after (the time-limit test and load
+noise).
