@@ -3917,7 +3917,10 @@ bun's own.
   conditional entries: `symfony/flex` only when the project has no
   `extra.symfony.require`, `bamarni/composer-bin-plugin` only without
   `extra.bamarni-bin`. With the Flex pin the check applies the pin itself since
-  2026-12-04 (16.3, built), or stops with the reason why it cannot. Also `this project merges other composer.json
+  2026-12-04 (16.3, built), or stops with the reason why it cannot. Since
+  2026-12-04 (16.3, variant 2) an allowed plugin installed nowhere and absent
+  from the resolved tree no longer stops; one arriving with the add stops after
+  the resolve. Also `this project merges other composer.json
   files through the merge plugin (extra.merge-plugin); …`.
 - Rule, global: `<file> may install global Composer plugins, which the check runs
   without; not covered` when the global `composer.json` requires any package or has
@@ -4139,6 +4142,42 @@ stage.
   a locked version outside the pin, or an index that cannot be fetched or read
   stops with a reason. A root constraint outside the pin (Flex lets it through
   with a warning) fails the resolve and stops.
+- **Decided by the owner and built, 2026-12-04 (allowed plugin installed
+  nowhere, variant 2).** The skeleton also pre-allows `php-http/discovery`
+  without installing it. Probe (Composer 2.11.3, discovery 1.21.0): the plugin
+  acts only when installed; it hooks `post-update-cmd` and, after a `require`,
+  writes missing HTTP client / PSR-17 factory packages into composer.json and
+  runs a second install (5 extra packages for `openai-php/client`). Rule now:
+  an allowed plugin outside the inert list (name compared case-insensitively)
+  - found in the project's `composer.lock` (`packages`, `packages-dev`) or in
+    `vendor/composer/installed.json` (Composer loads plugins from there) → stops
+    before Composer, as before (`plugin '<name>' is allowed in this project; …`);
+  - found nowhere, but present in the resolved lockfile → stops after the
+    resolve: `plugin '<name>' arrives with this install (one of the <n> packages
+    of the checked tree) and this project allows it in allow-plugins; it runs at
+    install and may add packages the check cannot see; not covered`, with a hint
+    (set it to false; for discovery: or require the HTTP client and PSR-17
+    factory packages explicitly). Nothing is installed; `--allow-unchecked`
+    applies as for any other stop;
+  - found nowhere and absent from the resolved lockfile → the check goes on, with
+    the dim note `plugin '<name>' is allowed by the project but not installed and
+    not part of this install; it cannot act` (several: one line, `plugins … are
+    …; they cannot act`).
+  Fail closed: without a `composer.lock`, with `config.vendor-dir` or
+  `COMPOSER_VENDOR_DIR` (the installed list may lie elsewhere), or when the
+  project's own `type` is `composer-plugin` / `composer-installer`, every such
+  plugin stops before Composer as before. Wildcards (`"*": true`, `vendor/*`,
+  `allow-plugins: true` or not a table) count as allowing every plugin (a
+  pattern is not narrowed to its vendor): any package of type `composer-plugin`
+  or `composer-installer` outside the inert list (`bamarni/composer-bin-plugin`
+  excluded with `extra.bamarni-bin`) in the lock or the installed list stops
+  before, in the resolved tree stops after; otherwise the note `Composer plugins
+  are allowed in this project by '<pattern>', but none outside the known
+  harmless ones is installed or part of this install; none can act`. Live
+  (Docker, 8.1.* skeleton): `add composer monolog/monolog` passed the gate with
+  the note, came out clean and installed (installed tree equal to the checked
+  one, 33 packages); `add composer openai-php/client` stopped with the new
+  reason, nothing installed. Not in scope: a "trusted plugins" setting.
 
 ### 16.4 uv tool form: the stop inside projects — lifted, to confirm
 

@@ -467,3 +467,28 @@ removed or set to false; (2) a root constraint outside the pin, which Flex lets
 through with a warning, fails the check's resolve and stops; (3) Flex without a
 pin also sets `COMPOSER_PREFER_DEV_OVER_PRERELEASE`, which the check does not;
 it only matters when a dev and a prerelease version compete.
+
+## Composer: an allowed plugin that is installed nowhere (16.3, variant 2), 2026-12-04
+
+Open point (1) above is closed. The skeleton allows `php-http/discovery`
+without installing it, so every fresh Symfony project stopped. Probe (Composer
+2.11.3, discovery 1.21.0): the plugin acts only when installed; after a
+`require` it adds HTTP client / PSR-17 factory packages and runs a second
+install. Owner decision (variant 2): an allowed plugin outside the inert list
+that is in neither the project's `composer.lock` nor the resolved tree cannot
+act and no longer stops (dim note); one in the lock, or in
+`vendor/composer/installed.json` (where Composer loads plugins from), stops as
+before; one arriving with the add stops after the resolve with its own reason
+and a hint. Fail closed: no lockfile, a custom `vendor-dir` /
+`COMPOSER_VENDOR_DIR`, or a project that is itself a plugin keep the old stop;
+wildcards count as allowing every plugin and are judged by package type
+(`composer-plugin`, `composer-installer`). Tests: `tests/add-composer.test.sh`
+section 7c. Live in Docker (8.1.* skeleton, discovery allowed and not
+installed): `monolog/monolog` passed with the note, checked clean, installed,
+installed tree equal to the checked one (33 packages); `openai-php/client`
+stopped after the resolve ("arrives with this install (one of the 37 packages
+of the checked tree)"), nothing installed.
+
+Open: (1) the check sees only the tree it resolved; a plugin that a release
+published between the check and the install brings in is covered only by the
+"resolves again" caveat; (2) a "trusted plugins" setting was not built.
