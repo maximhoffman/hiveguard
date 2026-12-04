@@ -520,3 +520,21 @@ it only matters when a dev and a prerelease version compete.
    added. In both cases the output says how to make the result predictable
    (require the HTTP client explicitly). Where the trusted list is written is
    still open.
+5. **The shell guard reports "clean" without checking (found 2026-12-04).**
+   Fact: the guard (`bin/bumblebee-guard.sh`, hiveguard's own file) calls the
+   upstream `bumblebee` binary and discards its stderr. The owner's binary is
+   v0.1.1; every catalogue file in `~/bumblebee-src/threat_intel` has
+   `schema_version` 0.2.0. A run on an empty folder ends with
+   `unsupported exposure catalog schema_version "0.2.0" (supported: "0.1.0")`,
+   exit 2. `_bb_scan_dir` counts zero findings and the guard prints
+   `bumblebee: clean` for npm, pnpm and bun installs. The pip catalogue check
+   of 1.11.0 reads the files itself and is not affected. Since when: not
+   established (schema 0.2.0 merged upstream on 2026-07-16).
+   Research the same day (`docs/research/2026-12-04-*.md`): the catalogue is a
+   hand-kept retelling of public vendor write-ups; the binary is an endpoint
+   inventory scanner, not an install gate.
+   **Decision:** remove the upstream binary from the guard. The guard reads
+   the catalogue files itself, as the pip check does; a check that cannot run
+   is said as such, never as "clean". hiveguard stops advising to install the
+   binary; the catalogue stays an optional source. Built after the catalogue
+   check for all managers lands, since it reuses that reader.
