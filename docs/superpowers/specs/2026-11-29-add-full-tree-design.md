@@ -4291,6 +4291,32 @@ stage.
     last error, the opt-out, `jq`, and a canary (a built-in fixture list that
     must give exactly one hit). install.sh links `hiveguard-guard.sh`, keeps an
     existing old link, never edits `~/.zshrc`.
+  - **Amended 2026-12-05 (review of the list):**
+    - No entries for the ecosystem = not checked (exit 2, "hiveguard's list has
+      no entries for <eco>"; add: "not consulted"), never "compared" with zero.
+      The guard says a given "not checked" reason in yellow once per shell, then
+      one dim line (`HG_GUARD_SEEN`, kept across a helpers-only reload; lost
+      only with the shell's variables, which makes it yellow again).
+    - check-command reads flags before the subcommand and npm's aliases; exit 4
+      = not an install (run as typed); an unknown flag before an install word =
+      not checked. npm `v1.2.3` and `=1.2.3` are 1.2.3. pip: no green line from
+      the command line (versions compared as written); the plan gives the
+      verdict. go: only `get`, `install`, `mod tidy|download`.
+    - check-project walks up from the current folder to the lockfile (pnpm: also
+      stops at `pnpm-workspace.yaml`), never above a `.git` folder, `$HOME` or
+      `/`, and names the file it read.
+    - After the install: `npm|pnpm rebuild` (`-g` for a global install); yarn
+      2+ installs with `YARN_ENABLE_SCRIPTS=false` and runs `yarn rebuild`; yarn
+      1 uses `--ignore-scripts` and says its scripts did not run (`yarn install
+      --force`); an unreadable yarn version = not checked.
+    - `HIVEGUARD_GUARD_CONTEXT=add` is honoured only in a non-interactive shell.
+    - `hiveguard list verify` (and doctor) runs the real reader on each real
+      file; a downloaded dataset must have entries. The canary stays.
+    - The reader skips `downloaded/datadog-<other>.json`; the lookup reuses the
+      check's jq output. `update` takes a `mkdir` lock (stale after 10 min).
+    - pip's `--dry-run --report` builds source distributions before the plan is
+      checked: the guard is not "before any code runs" for pip; `hiveguard add
+      pip` is.
 
 ### 16.7 Three entries in your Go module cache
 

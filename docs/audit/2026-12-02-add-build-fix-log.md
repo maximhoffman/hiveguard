@@ -523,3 +523,36 @@ fractional `sleep` is needed (checked on macOS bash 3.2 and in the `bash:3.2`
 image with busybox `sleep` and `pgrep`). Measured on an Apple M4 Max:
 `tests/add-go.test.sh` 586 s before, 116 s after; checks over 2 s 104 before,
 3 after (the time-limit test and load noise).
+
+## hiveguard's list: the review's fix wave, 2026-12-05
+
+- npm `v1.2.3` and `=1.2.3` were not normalised, so a listed 1.2.3 asked as
+  `v1.2.3` printed "not listed"; both are now 1.2.3 before matching.
+- An ecosystem with no entries was reported as "compared (0 entries)": a false
+  green. It is now "not checked: hiveguard's list has no entries for <eco>"
+  (exit 2) in the guard and `check-project`, and "not consulted" in add's note.
+  The guard says a given reason in yellow once per shell, then one dim line.
+- go: only `get`, `install`, `mod tidy`, `mod download` are checked; `go build`
+  and the other `mod` subcommands pass untouched.
+- `HIVEGUARD_GUARD_CONTEXT=add` is honoured only in a non-interactive shell.
+- `hiveguard list verify` (and doctor) runs the real reader on every real file,
+  downloaded ones included; a dataset with no entries fails. Canary kept.
+  The reader also no longer read an empty tree as the list (awk `NR == FNR`):
+  a line that matches nothing is added to the tree.
+- `check-project` walks up to the nearest lockfile (stops at `.git`, `$HOME`,
+  `/`, and for pnpm at `pnpm-workspace.yaml`) and names the file it read.
+- After a global npm install: `npm rebuild -g`. yarn 2+: `YARN_ENABLE_SCRIPTS=false`
+  then `yarn rebuild`; yarn 1: `--ignore-scripts` and a line that its scripts did
+  not run; an unreadable yarn version: not checked, runs as typed.
+- The reader skips `datadog-<other>.json`; the lookup reuses the check's jq
+  output. 50k-entry list, 500-package lockfile, best of 3 on an Apple M4 Max:
+  `check-command npm install foo` 755 ms before, 427 ms after; `check-project
+  npm` 419 ms before, 422 ms after (one pass already).
+- pip: no green line from the command line; the plan check gives the verdict.
+  Docs: pip's `--dry-run --report` builds source distributions before the plan
+  is checked; `hiveguard add pip` is the check before any code runs.
+- Flags before the subcommand and npm's aliases are read; `--location global`
+  is not a package name; an unreadable shape says "not checked" (check-command
+  exit 4 = not an install, run as typed).
+- `update` takes a `mkdir` lock (stale after 10 minutes); a second run says
+  "another update is running" and changes nothing.

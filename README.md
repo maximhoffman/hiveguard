@@ -243,8 +243,14 @@ PyPI in its normal form; RubyGems and Packagist in lower case; Go module paths e
 versions as written, with a leading `v` dropped for Packagist and Go. Files in the older
 catalogue layout (one `entries` list with `id`, `ecosystem`, `package`, `versions`) are
 read the same way. A file that is not valid JSON is named in the run's note; the files
-that could be read are still compared. An empty folder is not an error: `hiveguard add`
-says the list was not consulted and why, and goes on.
+that could be read are still compared. An empty folder, or no entries for the ecosystem
+being checked, is not an error: `hiveguard add` says the list was not consulted and why
+(`hiveguard's list has no entries for rubygems`), and goes on; it never says "compared"
+against zero entries. `hiveguard doctor` runs the real reader on every file (yours and
+the downloaded ones) and names any it cannot read; `hiveguard list verify` does the same
+on its own. Only one update runs at a time: a second one says `another update is
+running` and changes nothing (a lock left by a killed run is taken over after 10
+minutes).
 
 **The downloaded part.** hiveguard downloads the npm and PyPI manifests of Datadog's
 [Malicious Software Packages Dataset](https://github.com/DataDog/malicious-software-packages-dataset)
@@ -273,6 +279,7 @@ set `HIVEGUARD_COMPROMISED_DOWNLOAD=0`); your own files are still read.
 ```bash
 hiveguard list            # where the list is, what is in it, how old the download is
 hiveguard list update     # download the Datadog dataset now
+hiveguard list verify     # read every file of the list with the real reader
 ```
 
 **Attribution.** The downloaded data is Datadog's Malicious Software Packages Dataset,
@@ -299,18 +306,40 @@ straight through; `gem` and `composer` are not wrapped.
   ```
 - **Only some versions listed, and no version asked for** — a warning naming them and
   how to check first (`hiveguard add npm <name>`); the install goes on.
-- **After the install** (npm, pnpm, yarn, bun: run with `--ignore-scripts`) the lockfile
-  is compared. Clean: the install scripts run (`<mgr> rebuild`) and the guard says what
-  it checked against: `✓ hiveguard: checked package-lock.json (N packages) against its
-  list of compromised packages: none listed (N entries for npm: …)`. A hit: the
+- **After the install** (npm, pnpm, bun and yarn 1: run with `--ignore-scripts`; yarn 2
+  and later, which refuse that flag on `add`: with its setting `enableScripts` off) the
+  lockfile is compared. It is looked for in the current folder and then upward (a
+  workspace member, a subfolder), up to the nearest folder with `.git`, your home
+  folder or `/`, and the line names the file it read. Clean: the install scripts run
+  (`npm rebuild`, `npm rebuild -g` after a global install, `pnpm rebuild`, `yarn
+  rebuild`) and the guard says what it checked against: `✓ hiveguard: checked
+  ../package-lock.json (N packages) against its list of compromised packages: none
+  listed (N entries for npm: …)`. yarn 1 has no `rebuild`: its scripts did not run, and
+  the guard says to run `yarn install --force` once you trust the packages. A hit: the
   packages are on disk but their install scripts did not run, and the guard says how to
   roll back.
-- **pip**: the named packages first, then pip's own install plan (`--dry-run
-  --report`, pip 23 or newer) before anything is installed. **go**: the named modules
-  first, `go.mod` after. **cargo**: `cargo audit` when it is installed.
-- **A check that cannot run** (no `jq`, an unreadable list, an older pip) says
-  `⚠ hiveguard: not checked: <reason>` in yellow; a green line appears only after a real
-  check.
+- **Command shapes.** Flags before the subcommand (`npm --prefix x install …`, `npm -g i
+  …`) and npm's aliases (`it`, `cit`, `isntall`, `install-test`, `install-ci-test`, …)
+  are read; npm's `v1.2.3` and `=1.2.3` are the version 1.2.3. A command whose shape
+  hiveguard cannot read says `not checked` and runs as typed; it never passes silently.
+- **pip**: the named packages first (stopped when listed; no green line here, as
+  versions on the command line are compared as written), then pip's own install plan
+  (`--dry-run --report`, pip 23 or newer), which gives the verdict. Computing that plan
+  **builds source distributions, which runs their build code before the plan is
+  checked**; for a check before any code runs, use `hiveguard add pip …`. **go**: `go
+  get`, `go install`, `go mod tidy` and `go mod download` only (the named modules first,
+  `go.mod` after); `go build` and every other command are untouched. **cargo**: `cargo
+  audit` when it is installed.
+- **A check that cannot run** (no `jq`, an unreadable list, no entries for the
+  ecosystem, an older pip) says `⚠ hiveguard: not checked: <reason>` in yellow the first
+  time in a shell, then one dim line for the same reason (`hiveguard: not checked (as
+  before): hiveguard's list has no entries for go`). A green line appears only after a
+  real check against at least one entry.
+- **Inside `hiveguard add`** the guard steps aside: `hiveguard add` sets
+  `HIVEGUARD_GUARD_CONTEXT=add` for its own install, which it has already checked. The
+  variable is honoured only in a non-interactive shell; in the shell you type in it is
+  ignored (with one dim line saying so), so a project's environment tooling that
+  exports it cannot switch the guard off.
 
 **Moving from bumblebee.** hiveguard no longer uses the bumblebee binary or its
 `~/bumblebee-src` catalogue, and `BB_CATALOG` is no longer read (hiveguard says so once
@@ -1595,7 +1624,13 @@ Known limits of the check itself:
 - The shell guard knows only what is on the list, and only installs typed as `npm`,
   `pnpm`, `yarn`, `bun`, `pip`, `go` or `cargo` (not `python -m pip`, `uv`, `gem`,
   `composer`, `npx`, or an absolute path to a binary); the full-tree check of
-  `hiveguard add` is what covers the rest.
+  `hiveguard add` is what covers the rest. The guard's `pip install` builds source
+  distributions while computing its plan, before that plan is checked; `hiveguard add
+  pip` checks before any code runs.
+- The downloaded dataset can only add entries, so a tampered upstream could at worst
+  stop installs (a false alarm), never let a listed package through; the download is
+  not signed, and a poisoned copy that names popular packages would block them until
+  the next good update.
 
 ---
 
