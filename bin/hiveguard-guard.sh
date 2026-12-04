@@ -121,6 +121,7 @@ _hg_guard_is_install() {
 _hg_guard_maybe() {
   local mgr="$1"; shift
   [ "$mgr" = yarn ] && [ $# = 0 ] && return 0
+  [ "$mgr" = yarn ] && [ "${1:-}" = global ] && return 0     # yarn 1: yarn global add
   case "${1:-}" in
     -v|-V|--version|-h|--help) [ $# = 1 ] && return 1; return 0 ;;
     -*) return 0 ;;
@@ -128,9 +129,53 @@ _hg_guard_maybe() {
   _hg_guard_is_install "$mgr" "${1:-}"
 }
 
-# Inside `hiveguard add` (HIVEGUARD_GUARD_CONTEXT=add) the guard steps aside:
-# add checked the whole resolved tree before this install and compares the
-# installed one after it.
+# _hg_guard_real <path> — the path with symlinks followed and the folder
+# resolved (cd -P); empty when it does not exist.
+_hg_guard_real() {
+  local p="$1" t n=0 dir
+  case "$p" in /*) ;; *) return 1 ;; esac
+  while [ -L "$p" ] && [ "$n" -lt 10 ]; do
+    t="$(readlink "$p")"
+    case "$t" in /*) p="$t" ;; *) p="${p%/*}/$t" ;; esac
+    n=$((n + 1))
+  done
+  [ -f "$p" ] || return 1
+  dir="$(cd -P "${p%/*}" 2>/dev/null && pwd -P)" || return 1
+  printf '%s/%s\n' "$dir" "${p##*/}"
+}
+
+# _hg_guard_by_add — 0 when this shell, or a process at most 4 levels above
+# it, runs hiveguard's own safe-add (the one next to this guard, by its
+# resolved path). The process tree comes from /proc (Linux) or `ps -o
+# ppid=,command=` (macOS); a script path with spaces is not recognised.
+_hg_guard_by_add() {
+  local want pid="$$" depth=0 line ppid cmd w1 w2 r
+  want="$(_hg_guard_real "$HG_GUARD_DIR/safe-add")" || return 1
+  while [ "$depth" -le 4 ] && [ -n "$pid" ] && [ "$pid" -gt 1 ] 2>/dev/null; do
+    if [ -r "/proc/$pid/cmdline" ]; then
+      cmd="$(tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null)"
+      ppid="$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$pid/status" 2>/dev/null)"
+    else
+      line="$(ps -o ppid=,command= -p "$pid" 2>/dev/null)" || return 1
+      line="${line#"${line%%[! ]*}"}"
+      ppid="${line%% *}"; cmd="${line#* }"
+    fi
+    w1="${cmd%% *}"; w2="${cmd#* }"; w2="${w2%% *}"
+    r="$(_hg_guard_real "$w1" 2>/dev/null)" && [ "$r" = "$want" ] && return 0
+    case "$w2" in
+      -*|"$cmd") ;;
+      *) r="$(_hg_guard_real "$w2" 2>/dev/null)" && [ "$r" = "$want" ] && return 0 ;;
+    esac
+    pid="$ppid"; depth=$((depth + 1))
+  done
+  return 1
+}
+
+# Inside `hiveguard add` the guard steps aside: add checked the whole resolved
+# tree before this install and compares the installed one after it. add says
+# so with HIVEGUARD_GUARD_CONTEXT=add, but the variable alone is not enough (a
+# project's env tooling could export it): the shell must not be interactive,
+# and hiveguard's own safe-add must have started it (_hg_guard_by_add).
 _hg_guard_in_add() {
   [ "${HIVEGUARD_GUARD_CONTEXT:-}" = add ] || return 1
   case $- in
@@ -142,8 +187,33 @@ _hg_guard_in_add() {
       }
       return 1 ;;
   esac
+  if ! _hg_guard_by_add; then
+    _hg_guard_seen "context-add-not-add" || {
+      _hg_guard_dim "HIVEGUARD_GUARD_CONTEXT=add is ignored: this shell was not started by hiveguard add; the guard checks this command"
+      HG_GUARD_SEEN="${HG_GUARD_SEEN-}context-add-not-add
+"
+    }
+    return 1
+  fi
   _hg_guard_dim "the shell guard steps aside: hiveguard add checks this install itself"
   return 0
+}
+
+# _hg_guard_run_extra <program> <n> <extra…> <args…> — the program with its
+# arguments and the n extra ones inserted before a `--` (a name after `--`
+# would be a package name), or at the end.
+_hg_guard_run_extra() {
+  local prog="$1" n="$2" a put=""
+  shift 2
+  local -a hg_ex hg_out
+  hg_ex=(); hg_out=()
+  while [ "$n" -gt 0 ]; do hg_ex+=("$1"); shift; n=$((n - 1)); done
+  for a in "$@"; do
+    if [ -z "$put" ] && [ "$a" = -- ]; then hg_out+=("${hg_ex[@]}"); put=1; fi
+    hg_out+=("$a")
+  done
+  [ -n "$put" ] || hg_out+=("${hg_ex[@]}")
+  command "$prog" "${hg_out[@]}"
 }
 
 # --- npm, pnpm, yarn, bun ----------------------------------------------------
@@ -162,8 +232,15 @@ _hg_guard_node() {
     1) return 2 ;;
     2|4) command "$mgr" "$@"; return $? ;;
   esac
+  [ "$mgr" = yarn ] && [ "${1:-}" = global ] && g=-g
   for a in "$@"; do
-    case "$a" in -g|--global|--location=global) g=-g ;; global) [ "$prev" = --location ] && g=-g ;; esac
+    [ "$a" = -- ] && break
+    case "$a" in
+      -g|--global|--location=global) g=-g ;;
+      global) [ "$prev" = --location ] && g=-g ;;
+      --*) ;;
+      -*g*) g=-g ;;                      # bundled short flags: -gD, -Dg
+    esac
     prev="$a"
   done
   if [ "$mgr" = yarn ]; then
@@ -180,7 +257,7 @@ _hg_guard_node() {
   if [ "$ykind" = 2 ]; then
     env YARN_ENABLE_SCRIPTS=false yarn "$@" || { rc=$?; _hg_guard_say 31 "$mgr: install failed (exit $rc)"; return "$rc"; }
   else
-    command "$mgr" "$@" --ignore-scripts || { rc=$?; _hg_guard_say 31 "$mgr: install failed (exit $rc)"; return "$rc"; }
+    _hg_guard_run_extra "$mgr" 1 --ignore-scripts "$@" || { rc=$?; _hg_guard_say 31 "$mgr: install failed (exit $rc)"; return "$rc"; }
   fi
   if [ -n "$g" ]; then _hg_guard_list check-project "$mgr" --global; rc=$?
   else _hg_guard_list check-project "$mgr"; rc=$?
@@ -206,7 +283,8 @@ _hg_guard_node() {
     *)
       case "$mgr:$ykind" in
         bun:*) : ;;
-        yarn:1) _hg_guard_warn "the install scripts were NOT run, as the installed packages were not checked; when you trust them: yarn install --force" ;;
+        yarn:1) if [ -n "$g" ]; then _hg_guard_warn "the install scripts were NOT run (a global yarn install cannot be checked afterwards); when you trust the packages, install again: command yarn $*"
+                else _hg_guard_warn "the install scripts were NOT run, as the installed packages were not checked; when you trust them: yarn install --force"; fi ;;
         *) _hg_guard_warn "the install scripts were NOT run, as the installed packages were not checked; when you trust them: $mgr rebuild${g:+ $g}" ;;
       esac ;;
   esac
@@ -221,8 +299,8 @@ _hg_guard_pip() {
   shift
   case "${1:-}" in
     install) ;;
-    -v|-V|--version|-h|--help) command "$mgr" "$@"; return $? ;;
-    -*) ;;
+    -V|--version|-h|--help) [ $# = 1 ] && { command "$mgr" "$@"; return $?; } ;;
+    -*) ;;    # flags before the subcommand (pip -v install …): the check reads them
     *) command "$mgr" "$@"; return $? ;;
   esac
   if _hg_guard_in_add; then command "$mgr" "$@"; return $?; fi
@@ -236,7 +314,7 @@ _hg_guard_pip() {
     command "$mgr" "$@"; return $?
   }
   _hg_guard_info "computing pip's install plan (--dry-run) and checking it against hiveguard's list..."
-  if ! command "$mgr" "$@" --dry-run --quiet --report "$report" >/dev/null 2>&1; then
+  if ! _hg_guard_run_extra "$mgr" 4 --dry-run --quiet --report "$report" "$@" >/dev/null 2>&1; then
     rm -f "$report"
     _hg_guard_nchk "pip could not compute an install plan (--dry-run --report needs pip 23 or later); $mgr installs as typed"
     command "$mgr" "$@"; return $?
@@ -251,11 +329,23 @@ _hg_guard_pip() {
 # the downloads) ---------------------------------------------------------------
 # Only the commands that change the module list: get, install, mod tidy,
 # mod download (go build and the other mod subcommands are untouched).
+# `go install pkg@version` builds outside the project: go.mod is not checked
+# after it. Flags before the subcommand (`go -C dir get`, `go -x get`) are
+# read by the check; an unreadable shape says "not checked".
 _hg_guard_go() {
-  local rc prc
-  case "${1:-}" in
-    get|install|-C) ;;
-    mod) case "${2:-}" in tidy|download) ;; *) command go "$@"; return $? ;; esac ;;
+  local rc prc a sub="" sub2="" skip="" cdir=""
+  for a in "$@"; do
+    if [ -n "$skip" ]; then cdir="$a"; skip=""; continue; fi
+    case "$a" in
+      -C) skip=1 ;;
+      -C=*) cdir="${a#-C=}" ;;
+      -*) ;;
+      *) if [ -z "$sub" ]; then sub="$a"; else sub2="$a"; break; fi ;;
+    esac
+  done
+  case "$sub" in
+    get|install) ;;
+    mod) case "$sub2" in tidy|download) ;; *) command go "$@"; return $? ;; esac ;;
     *) command go "$@"; return $? ;;
   esac
   if _hg_guard_in_add; then command go "$@"; return $?; fi
@@ -264,7 +354,12 @@ _hg_guard_go() {
   [ "$rc" = 4 ] && { command go "$@"; return $?; }
   command go "$@"; rc=$?
   [ "$rc" = 0 ] || return "$rc"
-  _hg_guard_list check-project go; prc=$?
+  [ "$sub" = install ] && return 0
+  if [ -n "$cdir" ]; then
+    (cd "$cdir" 2>/dev/null || exit 2; _hg_guard_list check-project go); prc=$?
+  else
+    _hg_guard_list check-project go; prc=$?
+  fi
   if [ "$prc" = 1 ]; then
     printf '%s\n' "Roll back:  git checkout -- go.mod go.sum" >&2
     return 2

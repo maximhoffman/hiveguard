@@ -91,7 +91,13 @@ banner() {
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/hiveguard-list.XXXXXX")" || { echo "hiveguard list: no temporary folder" >&2; exit 2; }
 LOCK=""; LOCK_OWNED=""
-trap 'rm -rf "$WORK"; [ -z "$LOCK_OWNED" ] || rm -rf "$LOCK"' EXIT
+_cleanup() { rm -rf "$WORK"; [ -z "$LOCK_OWNED" ] || rm -rf "$LOCK"; LOCK_OWNED=""; }
+trap _cleanup EXIT
+# bash 3.2 runs no EXIT trap when a signal ends it: Ctrl-C, kill and a closed
+# terminal release the lock and the temp folder here.
+trap '_cleanup; trap - EXIT; exit 130' INT
+trap '_cleanup; trap - EXIT; exit 143' TERM
+trap '_cleanup; trap - EXIT; exit 129' HUP
 
 now() { date +%s; }
 fmt_time() {  # epoch → "YYYY-MM-DD HH:MM" (BSD or GNU date); "?" when not a time
@@ -178,6 +184,18 @@ _bflag() {
   esac
   return 1
 }
+# _bundle <eco> <flag> — 0 for a bundle of short boolean flags (-gD, -Dg):
+# every letter a known one.
+_bundle() {
+  local b="${2#-}" c
+  case "$2" in --*|-) return 1 ;; esac
+  [ "${#b}" -ge 2 ] || return 1
+  while [ -n "$b" ]; do
+    c="${b%"${b#?}"}"; b="${b#?}"
+    _bflag "$1" "-$c" || return 1
+  done
+  return 0
+}
 # _canon <manager> <word> — the install command a word means, or 1.
 _canon() {
   case "$1:$2" in
@@ -208,13 +226,22 @@ _find_sub() {
     case "$a" in
       -*=*) continue ;;
       -*) if _vflag "$mgr" "$eco" "$a"; then skip=1
-          elif ! _bflag "$eco" "$a"; then [ -n "$unk" ] || unk="$a"; fi
+          elif ! _bflag "$eco" "$a" && ! _bundle "$eco" "$a"; then [ -n "$unk" ] || unk="$a"; fi
           continue ;;
     esac
     SUB="$a"; SUBI="$i"; break
   done
   SUBC="$(_canon "$mgr" "$SUB")" || SUBC=""
   if [ "$mgr" = yarn ] && [ -z "$SUB" ]; then SUBC=install; fi    # a bare `yarn` installs
+  if [ "$mgr" = yarn ] && [ "$SUB" = global ]; then               # yarn 1: yarn global add x
+    i=0
+    for a in "$@"; do
+      i=$((i + 1)); [ "$i" -gt "$SUBI" ] || continue
+      case "$a" in -*) continue ;; esac
+      if [ "$a" = add ]; then SUB="global add"; SUBI="$i"; SUBC=install; fi
+      break
+    done
+  fi
   if [ "$mgr" = go ] && [ "$SUB" = mod ]; then
     i=0
     for a in "$@"; do
@@ -324,36 +351,61 @@ check_command() {
 # =============================================================================
 # The project's lockfile (npm: also the hidden node_modules/.package-lock.json,
 # and the global one with --global; go: go.mod), read with the comparison's
-# lockfile readers. It is looked for in the current folder and then in the
-# folders above (a workspace member, a subfolder), up to the nearest folder
-# with .git, the home folder or /, never above; a pnpm-workspace.yaml ends the
-# walk too. The line names the file checked.
+# lockfile readers. It is looked for in the current folder and upward to the
+# project: the first folder with the manager's manifest (package.json; go:
+# go.mod is both). There the walk stops, unless a folder above declares
+# workspaces (a package.json with "workspaces", a pnpm-workspace.yaml): then
+# the lockfile is the workspace root's. Never above the nearest folder with
+# .git, the home folder or /. The line names the file checked.
 # _find_lock <manager> — sets LOCKF (absolute), LOCKK (its kind), LOCKS (as
-# printed: relative to the current folder) and LOCKSTOP (the last folder
-# looked at). 0 found, 1 not, 2 a binary bun.lockb.
+# printed: relative to the current folder), LOCKSTOP (the last folder looked
+# at) and LOCKWHY (why the walk stopped: limit, project, workspace). 0 found,
+# 1 not, 2 a binary bun.lockb.
+_lock_in() {  # <manager> <folder> <ups> — 0 found (sets LOCK*), 1 not, 2 bun.lockb
+  local mgr="$1" d="$2" ups="$3" a
+  case "$mgr" in
+    npm)
+      for a in npm-shrinkwrap.json package-lock.json node_modules/.package-lock.json; do
+        if [ -f "$d/$a" ]; then
+          LOCKF="$d/$a"; LOCKK=package-lock.json; [ "$a" = npm-shrinkwrap.json ] && LOCKK=npm-shrinkwrap.json
+          LOCKS="$ups$a"; return 0
+        fi
+      done ;;
+    pnpm) [ -f "$d/pnpm-lock.yaml" ] && { LOCKF="$d/pnpm-lock.yaml"; LOCKK=pnpm-lock.yaml; LOCKS="${ups}pnpm-lock.yaml"; return 0; } ;;
+    yarn) [ -f "$d/yarn.lock" ] && { LOCKF="$d/yarn.lock"; LOCKK=yarn.lock; LOCKS="${ups}yarn.lock"; return 0; } ;;
+    bun)  [ -f "$d/bun.lock" ] && { LOCKF="$d/bun.lock"; LOCKK=bun.lock; LOCKS="${ups}bun.lock"; return 0; }
+          [ -f "$d/bun.lockb" ] && return 2 ;;
+    go)   [ -f "$d/go.mod" ] && { LOCKF="$d/go.mod"; LOCKK=go.mod; LOCKS="${ups}go.mod"; return 0; } ;;
+  esac
+  return 1
+}
+_workspace_root() {  # <folder> — 0 when it declares workspaces
+  [ -f "$1/pnpm-workspace.yaml" ] && return 0
+  [ -f "$1/package.json" ] && jq -e 'type == "object" and has("workspaces")' "$1/package.json" >/dev/null 2>&1
+}
 _find_lock() {
-  local mgr="$1" d="$PWD" ups="" a
-  LOCKF=""; LOCKK=""; LOCKS=""; LOCKSTOP="$PWD"
+  local mgr="$1" d="$PWD" ups="" proj="" r
+  LOCKF=""; LOCKK=""; LOCKS=""; LOCKSTOP="$PWD"; LOCKWHY=limit
   while :; do
     LOCKSTOP="$d"
-    case "$mgr" in
-      npm)
-        for a in npm-shrinkwrap.json package-lock.json node_modules/.package-lock.json; do
-          if [ -f "$d/$a" ]; then
-            LOCKF="$d/$a"; LOCKK=package-lock.json; [ "$a" = npm-shrinkwrap.json ] && LOCKK=npm-shrinkwrap.json
-            LOCKS="$ups$a"; return 0
-          fi
-        done ;;
-      pnpm) [ -f "$d/pnpm-lock.yaml" ] && { LOCKF="$d/pnpm-lock.yaml"; LOCKK=pnpm-lock.yaml; LOCKS="${ups}pnpm-lock.yaml"; return 0; }
-            [ -f "$d/pnpm-workspace.yaml" ] && return 1 ;;
-      yarn) [ -f "$d/yarn.lock" ] && { LOCKF="$d/yarn.lock"; LOCKK=yarn.lock; LOCKS="${ups}yarn.lock"; return 0; } ;;
-      bun)  [ -f "$d/bun.lock" ] && { LOCKF="$d/bun.lock"; LOCKK=bun.lock; LOCKS="${ups}bun.lock"; return 0; }
-            [ -f "$d/bun.lockb" ] && return 2 ;;
-      go)   [ -f "$d/go.mod" ] && { LOCKF="$d/go.mod"; LOCKK=go.mod; LOCKS="${ups}go.mod"; return 0; } ;;
-    esac
-    [ -e "$d/.git" ] && return 1
-    [ "$d" = "${HOME:-/nonexistent}" ] && return 1
-    [ "$d" = / ] && return 1
+    if [ -z "$proj" ]; then
+      _lock_in "$mgr" "$d" "$ups"; r=$?
+      [ "$r" = 1 ] || return "$r"
+      # the project's folder: the walk goes on only to a workspace root
+      if [ "$mgr" != go ]; then
+        if _workspace_root "$d"; then LOCKWHY=workspace; return 1; fi
+        [ -f "$d/package.json" ] && { proj="$d"; LOCKWHY=project; }
+      fi
+    elif _workspace_root "$d"; then
+      LOCKWHY=workspace
+      _lock_in "$mgr" "$d" "$ups"; return $?
+    elif [ -f "$d/package.json" ]; then
+      LOCKSTOP="$proj"; return 1          # another project above: not ours
+    fi
+    if [ -e "$d/.git" ] || [ "$d" = "${HOME:-/nonexistent}" ] || [ "$d" = / ]; then
+      [ -z "$proj" ] || LOCKSTOP="$proj"
+      return 1
+    fi
     d="${d%/*}"; [ -n "$d" ] || d=/
     ups="../$ups"
   done
@@ -379,8 +431,15 @@ check_project() {
           go) what="go.mod" ;;
           *) what="$mgr lockfile" ;;
         esac
-        where="$(clean "$PWD")"
-        [ "$LOCKSTOP" = "$PWD" ] || where="$where or a folder above it (up to $(clean "$LOCKSTOP"))"
+        case "$LOCKWHY" in
+          project)
+            where="$(clean "$LOCKSTOP")"
+            [ "$LOCKSTOP" = "$PWD" ] || where="$where (the folder of the nearest package.json; hiveguard does not look above it)" ;;
+          workspace) where="the workspace root $(clean "$LOCKSTOP")" ;;
+          *)
+            where="$(clean "$PWD")"
+            [ "$LOCKSTOP" = "$PWD" ] || where="$where or a folder above it (up to $(clean "$LOCKSTOP"))" ;;
+        esac
         nchk "there is no $what in $where"
         return 2 ;;
     esac
@@ -549,10 +608,21 @@ cmd_update() {
   if ! command -v curl >/dev/null 2>&1; then err "hiveguard list: curl is not installed; nothing was downloaded"; return 1; fi
   ( umask 022; mkdir -p "$dl" ) 2>/dev/null || { err "hiveguard list: the folder $(clean "$dl") could not be made"; return 1; }
   # One update at a time (the daily scan and a manual one): a mkdir lock; a
-  # lock older than DD_LOCK_MIN minutes is left from a killed run and taken over.
+  # lock older than DD_LOCK_MIN minutes is left from a killed run and taken
+  # over: moved aside in one rename (of two runs that both saw it stale, only
+  # one can move it), checked again once moved (a fresh lock moved by mistake
+  # goes back), then removed.
   LOCK="$dl/.update.lock"
   if ! mkdir "$LOCK" 2>/dev/null; then
-    if [ -n "$(find "$LOCK" -maxdepth 0 -mmin +"$DD_LOCK_MIN" 2>/dev/null)" ] && rm -rf "$LOCK" && mkdir "$LOCK" 2>/dev/null; then
+    local aside="$LOCK.stale.$$"
+    if [ -n "$(find "$LOCK" -maxdepth 0 -mmin +"$DD_LOCK_MIN" 2>/dev/null)" ] && mv "$LOCK" "$aside" 2>/dev/null; then
+      if [ -n "$(find "$aside" -maxdepth 0 -mmin +"$DD_LOCK_MIN" 2>/dev/null)" ]; then
+        rm -rf "$aside"
+      else
+        mv "$aside" "$LOCK" 2>/dev/null || rm -rf "$aside"
+      fi
+    fi
+    if mkdir "$LOCK" 2>/dev/null; then
       :
     else
       t="$(cat "$LOCK/since" 2>/dev/null)"
@@ -653,13 +723,18 @@ cmd_verify() {
   for f in "${files[@]}"; do
     rel="${f#"$dir"/}"
     t="$WORK/verify"; rm -rf "$t"; mkdir -p "$t/list/downloaded" || return 2
-    printf 'hiveguard-verify-placeholder\t0.0.0-none\n' > "$t/empty"   # awk needs one line (NR == FNR)
+    : > "$t/empty"
     case "$rel" in
-      downloaded/datadog-*.json)
-        e="${rel#downloaded/datadog-}"; ecos="${e%.json}"
+      downloaded/*)
+        # the checks read only downloaded/datadog-<ecosystem>.json
+        e="${rel#downloaded/datadog-}"; e="${e%.json}"
+        if [ "$rel" != "downloaded/datadog-$e.json" ] || ! _hg_cat_rules "$e" >/dev/null 2>&1; then
+          printf '✖ %s: not read: unknown dataset name\n' "$(clean "$rel")"; fail=1; continue
+        fi
+        ecos="$e"
         ln -s "$f" "$t/list/downloaded/${f##*/}" ;;
       *)
-        case "$rel" in downloaded/*) ln -s "$f" "$t/list/downloaded/${f##*/}" ;; *) ln -s "$f" "$t/list/${f##*/}" ;; esac
+        ln -s "$f" "$t/list/${f##*/}"
         ecos="$(jq -r '[.entries[]? | .ecosystem? | strings | ascii_downcase] | unique | .[]' "$f" 2>/dev/null | tr -d '\r' | tr '\n' ' ')"
         [ -n "${ecos// /}" ] || ecos=npm ;;
     esac

@@ -30,6 +30,7 @@ case "${CURL_MODE:-ok}" in
   exit:*) echo "curl: (${CURL_MODE#exit:}) simulated" >&2; exit "${CURL_MODE#exit:}" ;;
   http:*) printf 'Moved' > "$out"; printf '%s' "${CURL_MODE#http:}"; exit 0 ;;
   file:*) cp "${CURL_MODE#file:}" "$out"; printf 200; exit 0 ;;
+  slow) sleep 4 ;;
 esac
 case "$url" in
   https://raw.githubusercontent.com/DataDog/malicious-software-packages-dataset/main/samples/npm/manifest.json) cp "$FXDIR/npm.json" "$out" ;;
@@ -201,6 +202,25 @@ touch -t 202001010000 "$D/.update.lock"
 hl update
 check "a stale lock (older than 10 minutes) is taken over" "0|$((N0 + 2))" "$RC|$(stub_calls curl)"
 check "… and removed afterwards" "no" "$([ -e "$D/.update.lock" ] && echo yes || echo no)"
+check "… no moved-aside lock left" "" "$(cd "$D" && ls -a | grep '^\.update\.lock' || true)"
+# Ctrl-C / kill during an update: the lock and the temp folder are released
+for sig in TERM INT HUP; do
+  for e in npm pypi; do sed -i.bak "s/^fetched=.*/fetched=1/" "$D/datadog-$e.state"; done; rm -f "$D"/*.bak
+  TW="$SB/tmpw-$sig"; mkdir -p "$TW"
+  # job control on: a background job of a script otherwise starts with SIGINT
+  # ignored, which no trap can undo (Ctrl-C in a terminal is not ignored)
+  set -m
+  ( cd "$SB/work" && export CURL_MODE=slow TMPDIR="$TW" PATH="$HG_TEST_PATH"; exec "$SB/bin/compromised-list" update ) >/dev/null 2>&1 &
+  BGP=$!
+  set +m
+  n=0; while [ ! -d "$D/.update.lock" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
+  sleep 0.3
+  kill -"$sig" "$BGP" 2>/dev/null; wait "$BGP" 2>/dev/null; SRC=$?
+  check "$sig during an update: it ends (not 0)" '[ "$SRC" != 0 ]'
+  check "… the lock is released" "no" "$([ -e "$D/.update.lock" ] && echo yes || echo no)"
+  check "… the temp folder is removed" "" "$(ls "$TW")"
+done
+sleep 4   # the stubbed curl children finish
 
 # --- the checks: shapes and versions (own list in a separate folder) -------------
 L2="$SB/list2"; mkdir -p "$L2"
@@ -262,6 +282,52 @@ printf '{"entries":[{"ecosystem":"pypi","package":"p","versions":["*"]}]}\n' > "
 CLDIR="$SB/ws" cl check-project npm
 check "check-project with no npm entries: not checked" "2|⚠ hiveguard: not checked: hiveguard's list has no entries for npm" "$RC|$OUT"
 
+# The walk up stops at the project: the nearest package.json, unless an
+# ancestor declares workspaces (package.json "workspaces", pnpm-workspace.yaml)
+printf '{}' > "$L2/x.json"
+printf '{"entries":[{"ecosystem":"npm","package":"evil","versions":["1.2.3"]}]}\n' > "$L2/a.json"
+mkdir -p "$SB/u/proj/sub"
+printf '{"name":"u","lockfileVersion":3,"packages":{"":{"name":"u"},"node_modules/evil":{"version":"1.2.3"}}}\n' > "$SB/u/package-lock.json"
+printf '{"name":"proj"}\n' > "$SB/u/proj/package.json"
+CLDIR="$SB/u/proj/sub" cl check-project npm
+check "an unrelated lockfile above the project is never read" "2" "$RC"
+check "… says where it stopped" 'has "⚠ hiveguard: not checked: there is no package-lock.json in $SB/u/proj (the folder of the nearest package.json; hiveguard does not look above it)"'
+mkdir -p "$SB/w/packages/a"
+printf '{"name":"w","workspaces":["packages/*"]}\n' > "$SB/w/package.json"
+printf '{"name":"a"}\n' > "$SB/w/packages/a/package.json"
+printf '{"name":"w","lockfileVersion":3,"packages":{"":{"name":"w"},"node_modules/left-pad":{"version":"1.3.0"}}}\n' > "$SB/w/package-lock.json"
+CLDIR="$SB/w/packages/a" cl check-project npm
+check "a workspace member: the workspace root's lockfile" "0" "$RC"
+check "… named" 'has "✓ hiveguard: checked ../../package-lock.json (1 package)"'
+mkdir -p "$SB/pw/packages/a"
+printf 'packages:\n  - packages/*\n' > "$SB/pw/pnpm-workspace.yaml"
+printf '{"name":"a"}\n' > "$SB/pw/packages/a/package.json"
+CLDIR="$SB/pw/packages/a" cl check-project pnpm
+check "a pnpm workspace root without a lockfile: not checked, named" 'has "⚠ hiveguard: not checked: there is no pnpm lockfile in the workspace root $SB/pw"'
+# own entries with control characters: cleaned, never a hit on everything
+printf '{"entries":[{"ecosystem":"npm","package":"\\u0001","versions":["\\u0001"]},{"ecosystem":"npm","package":"\\u0001","versions":["*"]}]}\n' > "$L2/a.json"
+cl check-command npm install left-pad@1.3.0
+check "an own entry made of a control character: no false hit" "0" "$RC"
+CLDIR="$SB/w" cl check-project npm
+check "… nor in the lockfile check" "0" "$RC"
+check "… and never a ? hit" '! has "✖ ?"'
+printf '{"entries":[{"ecosystem":"npm","package":"evil","versions":["1.2.3"]}]}\n' > "$L2/a.json"
+# more shapes: yarn global add, bundled short flags, go flags first
+cl check-command yarn global add evil@1.2.3
+check "yarn global add <listed>: stops" "1" "$RC"
+cl check-command npm -gD i evil@1.2.3
+check "npm -gD i <listed>: bundled flags are read" "1" "$RC"
+cl check-command npm i -Dg evil@1.2.3
+check "npm i -Dg <listed>: stops" "1" "$RC"
+cl check-command npm -Zq i evil@1.2.3
+check "an unknown bundle before the command: not checked" "2" "$RC"
+cl check-command npm i -- evil@1.2.3
+check "npm i -- <listed>: a name after -- is read" "1" "$RC"
+printf '{"entries":[{"ecosystem":"go","package":"example.com/evil","versions":["v1.2.3"]}]}\n' > "$L2/g.json"
+cl check-command go -x get example.com/evil@v1.2.3
+check "go -x get <listed>: a flag before the subcommand is read" "1" "$RC"
+rm -f "$L2/g.json"
+
 # --- verify: the real reader on the real folder, file by file ----------------------
 hl verify
 check "verify: every file read by the real reader" "0" "$RC"
@@ -280,6 +346,13 @@ printf '{"entries":[]}' > "$D/datadog-npm.json"
 hl verify
 check "verify: a dataset with no entries fails" 'has "✖ downloaded/datadog-npm.json: no entries for npm"'
 cp "$SB/dd.keep" "$D/datadog-npm.json"
+cp "$SB/dd.keep" "$D/datadog-npm-old.json"
+hl verify
+check "verify: a downloaded file of an unknown name fails" "1" "$RC"
+check "… names it" 'has "✖ downloaded/datadog-npm-old.json: not read: unknown dataset name"'
+hd
+check "doctor: the same line" 'has "downloaded/datadog-npm-old.json: not read: unknown dataset name"'
+rm -f "$D/datadog-npm-old.json"
 hd
 check "doctor: every file read by the real reader, one line each" 'has "read by the reader: downloaded/datadog-npm.json: 3 entries for npm" && has "read by the reader: mine.json: 1 entry for npm, 1 entry for pypi"'
 

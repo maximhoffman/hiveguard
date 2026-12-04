@@ -171,10 +171,33 @@ gb bash bun add left-pad
 check "bun: no lockfile it can read → not checked, no rebuild" "0|1|add left-pad --ignore-scripts" "$RC|$(stub_calls bun)|$(argv_of bun 1)"
 check "… says it" 'has "⚠ hiveguard: not checked: there is no bun lockfile in $P"'
 
+# HIVEGUARD_GUARD_CONTEXT=add: honoured only when hiveguard's own safe-add (next
+# to the guard) started this shell; the variable alone is ignored
 export HIVEGUARD_GUARD_CONTEXT=add
 gb bash npm install evil@1.0.0
 unset HIVEGUARD_GUARD_CONTEXT
-check "inside hiveguard add: steps aside with one line" "0|install evil@1.0.0|hiveguard: the shell guard steps aside: hiveguard add checks this install itself" "$RC|$(argv_of npm 1)|$OUT"
+check "the variable alone (a non-interactive shell, no hiveguard add): the guard still stops" "2|0" "$RC|$(stub_calls npm)"
+check "… and says the variable was ignored" 'has "hiveguard: HIVEGUARD_GUARD_CONTEXT=add is ignored: this shell was not started by hiveguard add; the guard checks this command"'
+# hiveguard's own safe-add as the parent: a copy of bin/ whose safe-add hands over
+rm -rf "$SB/bin2"; cp -R "$SB/bin" "$SB/bin2"
+cat > "$SB/bin2/safe-add" <<'EOF'
+#!/usr/bin/env bash
+. "$(dirname "$0")/hiveguard-guard.sh"
+export HIVEGUARD_GUARD_CONTEXT=add
+npm "$@"
+EOF
+mkdir -p "$SB/fake"; cp "$SB/bin2/safe-add" "$SB/fake/safe-add"
+sed -i.bak "s|\$(dirname \"\$0\")/hiveguard-guard.sh|$SB/bin2/hiveguard-guard.sh|" "$SB/fake/safe-add"; rm -f "$SB/fake/safe-add.bak"
+reset_all
+OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash "$SB/bin2/safe-add" install evil@1.0.0 2>&1)"; RC=$?
+check "hiveguard add's own safe-add as the parent: steps aside with one line" "0|install evil@1.0.0|hiveguard: the shell guard steps aside: hiveguard add checks this install itself" "$RC|$(argv_of npm 1)|$OUT"
+reset_all
+OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash "$SB/fake/safe-add" install evil@1.0.0 2>&1)"; RC=$?
+check "a parent named safe-add elsewhere: the guard still stops" "2|0" "$RC|$(stub_calls npm)"
+check "… says the variable was ignored" 'has "HIVEGUARD_GUARD_CONTEXT=add is ignored: this shell was not started by hiveguard add"'
+reset_all
+OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash -c 'bash "$1" install evil@1.0.0' x "$SB/bin2/safe-add" 2>&1)"; RC=$?
+check "the real safe-add one level up: still steps aside" "0|install evil@1.0.0" "$RC|$(argv_of npm 1)"
 
 for sh in bash zsh; do
   [ "$sh" = zsh ] && [ -z "$ZSH" ] && continue
@@ -230,7 +253,32 @@ unset YARNLOCK
 OUT="$(cd "$P" && PATH="$HG_TEST_PATH_NOJQ" bash --norc --noprofile -c '. "$1"; shift; "$@"' bash "$GUARD" npm install evil@1.0.0 2>&1)"; RC=$?
 check "no jq: not checked, runs as typed" "0|⚠ hiveguard: not checked: jq is not installed (brew install jq)" "$RC|$OUT"
 
+# --- more command shapes ------------------------------------------------------
+gb bash yarn global add evil@1.0.0
+check "yarn global add <listed>: stops" "2|0" "$RC|$(stub_calls yarn)"
+gb bash npm -gD i evil@1.0.0
+check "npm -gD i <listed>: stops" "2|0" "$RC|$(stub_calls npm)"
+export GROOT="$SB/groot"; mkdir -p "$GROOT"; lock left-pad@1.3.0; cp "$SB/lock.json" "$GROOT/.package-lock.json"
+gb bash npm i -Dg left-pad
+check "npm i -Dg: a global install, rebuilt with -g" "0|i -Dg left-pad --ignore-scripts|rebuild -g" "$RC|$(argv_of npm 1)|$(argv_of npm 3)"
+rm -rf "$GROOT"; unset GROOT
+gb bash npm i -- left-pad
+check "npm i -- x: --ignore-scripts goes before --" "0|i --ignore-scripts -- left-pad" "$RC|$(argv_of npm 1)"
+gb bash npm -Zq i left-pad
+check "an unknown bundle of short flags: not checked, runs as typed" "0|-Zq i left-pad" "$RC|$(argv_of npm 1)"
+check "… says so" 'has "⚠ hiveguard: not checked: hiveguard could not tell which npm command this is (-Zq before it)"'
+
 # --- pip ------------------------------------------------------------------------
+gb bash pip -v install evil.py==1.0
+check "pip -v install <listed>: the flag is read, stops" "2|0" "$RC|$(stub_calls pip)"
+gb bash pip -q install bad-all
+check "pip -q install <listed>: stops" "2|0" "$RC|$(stub_calls pip)"
+gb bash pip --version
+check "pip --version alone: untouched" "0|1|--version|" "$RC|$(stub_calls pip)|$(argv_of pip 1)|$OUT"
+gb bash pip -v list
+check "pip -v list: not an install, untouched" "0|1|-v list|" "$RC|$(stub_calls pip)|$(argv_of pip 1)|$OUT"
+gb bash pip --weird install bad-all
+check "pip: an unknown flag before install: not checked, never silent" 'has "⚠ hiveguard: not checked: hiveguard could not tell which pip command this is (--weird before it)"'
 gb bash pip install evil.py==1.0
 check "pip: a listed exact version (PEP 503) stops before pip runs" "2|0" "$RC|$(stub_calls pip)"
 check "… the hit" 'has "  ✖ evil.py@1.0 is on hiveguard'"'"'s list"'
@@ -255,10 +303,15 @@ check "… says why" 'has "⚠ hiveguard: not checked: pip could not compute an 
 # --- go -------------------------------------------------------------------------
 gb bash go get example.com/evil@v1.2.3
 check "go: a listed module version stops before go runs" "2|0" "$RC|$(stub_calls go)"
+gb bash go -x get example.com/evil@v1.2.3
+check "go -x get <listed>: a flag before the subcommand is read" "2|0" "$RC|$(stub_calls go)"
 printf 'module x\n\ngo 1.22\n\nrequire (\n\texample.com/evil v1.2.3\n\texample.com/fine v0.1.0\n)\n' > "$SB/go.mod.bad"
 export GOMOD="$SB/go.mod.bad"
 gb bash go build ./...
 check "go build: untouched" "0|1|build ./...|" "$RC|$(stub_calls go)|$(argv_of go 1)|$OUT"
+gb bash go install example.com/fine@v0.1.0
+check "go install pkg@v: no go.mod check after it (go.mod is not its project)" "0|1" "$RC|$(stub_calls go)"
+check "… nothing said about go.mod" '! has "go.mod"'
 gb bash go mod graph
 check "go mod graph: untouched" "0|1|" "$RC|$(stub_calls go)|$OUT"
 gb bash go mod tidy

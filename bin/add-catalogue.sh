@@ -228,7 +228,7 @@ _hg_cat_jq() {
 def nfold: if $nf == "exact" then . elif $nf == "lower" then ascii_downcase
            else ascii_downcase | gsub("[-_.]+"; "-") end;
 def vfold: if $vf == "v" then sub("^[vV]"; "") else . end;
-def flat: gsub("[\\t\\n\\r]"; " ");
+def flat: gsub("[\u0000-\u001f\u007f]"; "?");
 [inputs] | if length != 1 then error("not one value") else .[0] end
   | if ((.entries // []) | type) != "array" then error("entries") else . end
   | (.entries // [])[]
@@ -277,20 +277,25 @@ hg_cat_check() {
             NF >= 2 { k = $1; v = $2
                       if (nf != "exact") { k = tolower(k); if (nf == "pep503") gsub(/[-_.]+/, "-", k) }
                       if (vf == "v") sub(/^[vV]/, "", v)
+                      gsub(/[\001-\037\177]/, "?", k); gsub(/[\001-\037\177]/, "?", v)
                       print k "\t" v "\t" $1 "@" $2 }' "$tree" > "$d/cat-tree.tsv" 2>/dev/null; then
     HG_CAT_WHY="internal: the checked versions could not be listed"; return 0
   fi
-  # One line that matches nothing, so that an empty tree never makes awk
-  # (NR == FNR) take the list's lines for the tree's.
-  printf '\001\t\001\t\001\n' >> "$d/cat-tree.tsv"
+  # A first line without tabs, which the matching skips: an empty tree never
+  # makes awk (NR == FNR) take the list's lines for the tree's, and no entry
+  # can match it (the tree's lines always have three fields).
+  { printf 'hiveguard-tree\n'; cat "$d/cat-tree.tsv"; } > "$d/cat-tree2.tsv" && mv "$d/cat-tree2.tsv" "$d/cat-tree.tsv" \
+    || { HG_CAT_WHY="internal: the checked versions could not be listed"; return 0; }
   for f in "${_HG_CAT_FILES[@]}"; do
+    # downloaded/: only the dataset of this ecosystem (datadog-<eco>.json)
     case "$f" in
-      "$HG_CAT_DIR"/downloaded/datadog-*.json) [ "${f##*/}" = "datadog-$eco.json" ] || continue ;;
+      "$HG_CAT_DIR"/downloaded/*) [ "${f##*/}" = "datadog-$eco.json" ] || continue ;;
     esac
     i=$((i + 1))
     if ! jq -n -r --arg eco "$eco" --arg nf "$nf" --arg vf "$vf" "$(_hg_cat_jq)" "$f" > "$d/cat-one.$i.txt" 2>/dev/null \
        || ! LC_ALL=C awk -F'\t' '
-              NR == FNR { p[$1 SUBSEP $2] = ($1 SUBSEP $2) in p ? p[$1 SUBSEP $2] "\n" $3 : $3
+              NR == FNR { if (NF < 3) next
+                          p[$1 SUBSEP $2] = ($1 SUBSEP $2) in p ? p[$1 SUBSEP $2] "\n" $3 : $3
                           a[$1] = ($1 in a) ? a[$1] "\n" $3 : $3; next }
               $1 == "E" { e++; next }
               $1 == "V" && (($2 SUBSEP $3) in p) { m = split(p[$2 SUBSEP $3], h, "\n"); for (i = 1; i <= m; i++) print "H\t" h[i]; next }
