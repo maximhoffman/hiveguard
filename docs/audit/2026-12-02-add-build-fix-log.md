@@ -488,3 +488,35 @@ it only matters when a dev and a prerelease version compete.
    2026-11-17 not merged. It is a curated list of specific campaigns, not a
    feed of fresh advisories. Extending the catalogue check to gem and Composer
    is open, not decided.
+
+### Later the same day: two probes and what the owner decided
+
+3. **Catalogue against OSV (measured 2026-12-04).** 2570 package and version
+   pairs of the bumblebee catalogue were queried at api.osv.dev: OSV knows
+   1088 (42%). npm 1072 of 1697, PyPI 16 of 16, Packagist 0 of 700 (four
+   `laravel-lang` packages), RubyGems 0 of 155, Go 0 of 2; controls with
+   known-vulnerable packages confirmed the three ecosystems answer. Another
+   382 entries are editor extensions, which OSV does not hold. For 625 npm
+   misses "OSV knows nothing of the package" was shown on a sample of 15 only.
+   **Decision: the catalogue check is extended from pip to the other
+   managers** (gem, Composer, Go, the npm family, uv), for the whole checked
+   tree.
+4. **`php-http/discovery` probed live** (Docker, Composer 2.11.3, PHP 8.5.13,
+   discovery 1.21.0, skeletons 7.4.* and 8.1.*). The stock skeleton only
+   pre-allows the plugin; it is not installed. Libraries such as
+   `openai-php/client` bring it in; then, after the install, it picks a
+   missing HTTP client or message factory, writes it into composer.json and
+   runs a second install: `require openai-php/client` gave 5 packages more
+   than the plugin-less resolution. A run without install shows nothing (the
+   plugin reads only installed packages), so the addition can be seen only
+   afterwards; a later plain `composer update` adds the same packages.
+   Requiring the implementations explicitly, or pinning them in
+   `extra.discovery`, makes both trees equal.
+   **Decision (variant 2):** a plugin that is allowed but present neither in
+   the project's lockfile nor in the checked tree does not stop the check.
+   A plugin that is present, or arrives with the added package, stops the
+   check unless the developer listed it as trusted; then the check runs with
+   a warning and the comparison after the install reports and scans what it
+   added. In both cases the output says how to make the result predictable
+   (require the HTTP client explicitly). Where the trusted list is written is
+   still open.
