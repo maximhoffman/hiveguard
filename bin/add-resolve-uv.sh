@@ -37,6 +37,10 @@ _HGR_UV_BUILD_HINT="uv had to run this project's build to resolve it; the check 
 _HGR_UV_NOTUND="is not understood by the check (uv)"
 _HGR_UV_NOTREG="is not a registry package (git, URL, file and alias installs are not covered)"
 _HGR_UV_NOTE_AGAIN="uv resolves again at install; a release published since the check would not have been checked"
+# uv records the tool form's --no-build in the tool's receipt and applies it to
+# every later `uv tool upgrade` (probe of 2026-12-04); kept on the install by
+# the owner's decision, said once. %s is the folded name of the tool.
+_HGR_UV_NOTE_NOBUILD="uv remembers the no-build setting for this tool: a later 'uv tool upgrade' takes only releases that ship a ready-made wheel; to lift it, run 'uv tool install %s --reinstall' yourself"
 _HGR_UV_NOTE_HELD="uv installs with the checked versions as constraints: the install is held to the checked tree; pyproject.toml keeps what you typed"
 _HGR_UV_NOTE_UVC="your UV_CONSTRAINT files are passed on to the install as well, so they still apply"
 _HGR_UV_NOTE_HELD_FORK="uv installs with the checked versions as constraints, each with the Python or platform range uv.lock gives it: the install is held to the checked tree; pyproject.toml keeps what you typed"
@@ -630,7 +634,8 @@ _hgr_uv_tool() {
   TREE_SKIP=()
   TREE_FOLD=pep503
   TREE_WHERE="$_HGR_UV_WHERE_TOOL"
-  TREE_NOTES=("$_HGR_UV_NOTE_AGAIN")
+  # The name is the folded one: grammar-checked and pep503, safe to print.
+  TREE_NOTES=("$_HGR_UV_NOTE_AGAIN" "$(printf "$_HGR_UV_NOTE_NOBUILD" "${_HGR_UV_NAMES[0]}")")
   return 0
 }
 

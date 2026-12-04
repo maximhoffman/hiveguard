@@ -1131,7 +1131,10 @@ manager to open it.
   `uv tool …` as first words (use the two forms above; a tool literally named `add` or
   `pip` is reachable with a version spec, for example `hiveguard add uv 'add>=0'`).
 - **What a clean answer leaves open.** For the tool form, a release published between
-  the check and the install. `uv pip install` is not covered at all.
+  the check and the install. uv also remembers the tool form's `--no-build`, so a later
+  `uv tool upgrade` takes only releases that ship a ready-made wheel; the run says so,
+  and `uv tool install <tool> --reinstall`, run yourself, lifts it. `uv pip install` is
+  not covered at all.
 
 </details>
 

@@ -28,6 +28,11 @@ adhere to [Semantic Versioning](https://semver.org/).
   check passed and the install fails because Ruby's gem folder is not writable (macOS
   system Ruby), the output now says so and suggests `--user-install` or a Ruby of your
   own. The command itself is never changed.
+- **uv tool form: a note that uv remembers `--no-build`.** uv keeps the install's
+  `--no-build` in the tool's records, so a later plain `uv tool upgrade` skips any release
+  that ships no ready-made wheel, without saying so. The run now says this once and gives
+  the way out: `uv tool install <tool> --reinstall`, run yourself. The install keeps
+  `--no-build`.
 
 ## [1.10.0] - 2026-12-04
 
