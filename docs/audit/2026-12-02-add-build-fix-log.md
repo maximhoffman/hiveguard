@@ -558,3 +558,15 @@ it only matters when a dev and a prerelease version compete.
    own plugins trusted. **Decision:** the developer's own settings; a
    project-level list may be added later, only with the developer's
    confirmation.
+8. **Where hiveguard's own list of compromised packages comes from (owner,
+   2026-12-05).** Measured the day before (`docs/research/2026-12-04-fast-sources-and-measured-delay.md`):
+   OSV learns of npm and PyPI compromises in 1.3 to 4.4 hours as a rule, news
+   in 10 to 32 hours; the Datadog dataset (npm, PyPI) is open but syncs
+   unevenly (a 29-day gap in November 2026). Options were an empty personal
+   folder, a list kept by hiveguard's maintainers, or automatic download of
+   open datasets. **Decision:** automatic download now: hiveguard keeps its
+   own list folder, fills it from the open Datadog dataset by itself, and
+   reads the developer's own entries from the same place. A list kept by hand
+   in hiveguard's repository is not built. The check for all managers that
+   read bumblebee's folder is rebased onto this folder before it is merged;
+   no text about bumblebee goes to main with it.
