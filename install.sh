@@ -35,24 +35,43 @@ say "Checking prerequisites"
 # installer here, before anything is linked (non-zero exit). Optional tools only
 # add features: a missing one is a single line and the install carries on.
 # (Kept as plain strings, not arrays: bash 3.2 + set -u trips on empty arrays.)
+#
+# Tools are looked up the way the scripts that use them look them up
+# (osv-daily, status, safe-add): HIVEGUARD_TOOL_PATH, then the caller's PATH,
+# then the Homebrew and system folders, which those scripts add themselves —
+# so a Mac whose shell profile lacks `brew shellenv` (or a non-login caller of
+# `hiveguard update`) is not stopped for a tool the scan would find.
+# HIVEGUARD_INSTALL_SEARCH_DIRS replaces those fixed folders (tests point it at
+# an empty folder so the real Homebrew tools stay out of sight).
+TOOL_SEARCH="${HIVEGUARD_TOOL_PATH:+$HIVEGUARD_TOOL_PATH:}$PATH:${HIVEGUARD_INSTALL_SEARCH_DIRS:-/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin}"
+have() { ( PATH="$TOOL_SEARCH"; command -v "$1" ) >/dev/null 2>&1; }
+# brew first: the hints for the other tools depend on whether it is there.
+if have brew; then
+  BREW=1; ok brew
+else
+  BREW=0
+  warn "brew not installed (optional: hiveguard brew uses it to list changelogs of outdated Homebrew formulae, and it is the easy way to install the tools below). To add it: see https://brew.sh"
+fi
+fix() {  # package → the install hint
+  if [ "$BREW" -eq 1 ]; then echo "brew install $1"
+  else echo "install Homebrew first (https://brew.sh), then: brew install $1"; fi
+}
 REQ_FIX=""
-need() {  # tool, install command
-  if command -v "$1" >/dev/null 2>&1; then ok "$1"
-  else warn "$1 missing (required)"; REQ_FIX="$REQ_FIX     $2"$'\n'; fi
+need() {  # tool
+  if have "$1"; then ok "$1"
+  else warn "$1 missing (required)"; REQ_FIX="$REQ_FIX     $(fix "$1")"$'\n'; fi
 }
-want() {  # tool, install command, what it is used for
-  if command -v "$1" >/dev/null 2>&1; then ok "$1"
-  else warn "$1 not installed (optional: $3). To add it: $2"; fi
+want() {  # tool, what it is used for
+  if have "$1"; then ok "$1"
+  else warn "$1 not installed (optional: $2). To add it: $(fix "$1")"; fi
 }
-want brew        "see https://brew.sh" "hiveguard brew and the brew install commands use it"
-need jq          "brew install jq"
-need osv-scanner "brew install osv-scanner"
-want gh          "brew install gh" "hiveguard brew uses it for release notes"
+need jq
+need osv-scanner
+want gh "hiveguard brew uses it for release notes"
 
 if [ -n "$REQ_FIX" ]; then
-  echo; warn "A required tool is missing. Install it, then re-run ./install.sh:"
+  echo; warn "A required tool is missing; nothing was linked. Install it, then re-run $REPO/install.sh:"
   printf '%s' "$REQ_FIX"
-  echo "     (nothing was linked or changed)"
   exit 1
 fi
 
