@@ -1093,6 +1093,7 @@ untouched; nothing is lost in the move.
 
 | Path | What it is |
 |---|---|
+| `config` | Your settings, one `key=value` per line, read as data (never run); the last line with a key wins. Keys include `strict_commands_extra=` (strict mode) and `composer_trusted_plugins=` (Composer plugins `hiveguard add` lets run, see the Composer notes). Override with `HIVEGUARD_CONFIG`. |
 | `osv-projects.html` | The latest daily report. |
 | `osv-daily.log` | One line per scan (counts + new/resolved). |
 | `osv-acks.json` | Your acknowledgements (advisory-scoped mutes). |
@@ -1573,6 +1574,23 @@ manager to open it.
   stops; a wildcard (`"*": true`, `vendor/*`, `allow-plugins: true`) counts as
   allowing every plugin, so any installed or arriving package of plugin type
   outside the harmless list stops.
+- **Plugins you trust.** List them in your own hiveguard settings, never in the
+  project: `composer_trusted_plugins=php-http/discovery` in `~/.hiveguard/config`
+  (or the file named by `HIVEGUARD_CONFIG`); several names are separated by spaces.
+  A trusted plugin that is installed or arrives with the add does not stop the
+  check: it still runs without plugins, and prints a visible warning that the
+  plugin runs at install and may add packages the check did not see. After the
+  install, the installed tree is compared with the checked one and anything new
+  is listed and scanned, with the usual outcomes. If that comparison cannot run,
+  a second warning says what the plugin added was not checked (exit stays 0, as
+  for any comparison that cannot run). Each entry is an exact `vendor/name`, case
+  ignored; an entry with `*` or one that is not a package name is ignored with a
+  note naming it, and a settings file that cannot be read trusts nothing. With a
+  wildcard in `allow-plugins` a plugin passes only when its exact name is trusted.
+  Trust does not lift the fail-closed stops: no `composer.lock`, a custom
+  `vendor-dir` or `COMPOSER_VENDOR_DIR`, a project that is a plugin itself,
+  the merge plugin (`extra.merge-plugin`). The stop for an untrusted plugin shows the
+  exact line that would trust it.
 - **Symfony projects.** A Flex version pin (`extra.symfony.require`, such as `8.1.*`,
   which the standard Symfony project has) is applied by the check itself: it
   downloads the list of Symfony packages that Flex limits (from Symfony's recipe

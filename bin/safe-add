@@ -298,7 +298,7 @@ unset TREE_LOCKS TREE_MIN TREE_BASE TREE_BASE_SUM TREE_NAMES TREE_FOLD TREE_SKIP
       PROJ_NEW_LOCK PROJ_LOCK_NAME PROJ_BASE PROJ_BASE_SUM PROJ_SETTLED \
       PROJ_NOCHANGE PROJ_SUMS PROJ_MIGRATED_FROM GATE_JSON GATE_COUNT GATE_PREEXISTING GATE_STDLIB \
       NOTHING_TEXT USAGE_MSG PKG_LABEL INSTALL_ARGV INSTALL_ARGV_UNCHECKED INSTALL_CWD \
-      GUARD_HITS INSTALL_FAIL_HINT
+      GUARD_HITS INSTALL_FAIL_HINT TREE_WARNINGS TREE_TRUSTED
 # INSTALL_CWD: empty → the install runs in the user's folder. Set by the pip
 # resolver to an empty folder directly inside the run's temp folder: the
 # install then runs there (see _hg_install_cwd).
@@ -320,6 +320,60 @@ _HG_RESOLVED=0
 _V_PKGS=0; _V_TOTAL=0; _V_MAL=0; _V_CRIT=0; _V_HIGH=0
 
 say() { printf '%s\n' "$*"; }
+
+# --- trusted Composer plugins (design 16.3, variant 2, second half) -------------
+# The user's own hiveguard settings (HIVEGUARD_CONFIG, default
+# ~/.hiveguard/config; never a file of the project) may list the Composer
+# plugins the user trusts:  composer_trusted_plugins=vendor/name vendor/other
+# Read here, before any helper or resolver is loaded, as data only: never
+# sourced; the last line with the key wins, as config_get in bin/strict-mode.
+# Entries are exact package names, compared in lower case; one with '*' or
+# one that is not a package name is ignored with a note naming it. A file that
+# cannot be read trusts nothing, with a note; a missing one trusts nothing.
+# Out (made read-only before the check): _HG_TRUST_LIST (" a/b c/d ", " " when
+# none), _HG_TRUST_CFG (the path as shown), _HG_TRUST_NOTES (lines to print).
+_HG_TRUST_ERE='^[a-z0-9]([_.-]?[a-z0-9]+)*/[a-z0-9](([_.]|-{1,2})?[a-z0-9]+)*$'
+_hg_trust_note() {  # entry why
+  local e="${1//[[:cntrl:]]/?}" nl=$'\n'
+  [ "${#e}" -le 80 ] || e="${e:0:80}…"
+  _HG_TRUST_NOTES="$_HG_TRUST_NOTES${_HG_TRUST_NOTES:+$nl}hiveguard settings ($_HG_TRUST_CFG): '$e' in composer_trusted_plugins is ignored — $2"
+}
+_hg_trust_read() {
+  local f="${HIVEGUARD_CONFIG:-${HOME:-}/.hiveguard/config}" v="" t low rc
+  local -a ents=()
+  _HG_TRUST_LIST=" "; _HG_TRUST_NOTES=""
+  _HG_TRUST_CFG="$f"
+  [ -z "${HOME:-}" ] || case "$f" in "$HOME"/*) _HG_TRUST_CFG="~${f#"$HOME"}" ;; esac
+  _HG_TRUST_CFG="${_HG_TRUST_CFG//[[:cntrl:]]/?}"
+  [ "$_HG_MGR" = composer ] || return 0
+  [ -e "$f" ] || [ -L "$f" ] || return 0
+  rc=0
+  if [ -f "$f" ] && [ -r "$f" ]; then
+    v="$(LC_ALL=C awk -F= '$1=="composer_trusted_plugins"{sub(/^[^=]*=/,"");v=$0} END{print v}' "$f" 2>/dev/null)" || rc=1
+  else
+    rc=1
+  fi
+  if [ "$rc" -ne 0 ]; then
+    _HG_TRUST_NOTES="hiveguard settings ($_HG_TRUST_CFG) could not be read; no Composer plugin is trusted"
+    return 0
+  fi
+  v="${v//$'\r'/ }"
+  IFS=$' \t' read -r -a ents <<<"$v" || :
+  for t in ${ents[@]+"${ents[@]}"}; do
+    case "$t" in
+      *'*'*) _hg_trust_note "$t" "name each trusted plugin exactly as vendor/name, without wildcards"; continue ;;
+    esac
+    low="$(printf '%s' "$t" | LC_ALL=C tr 'A-Z' 'a-z')" || low=""
+    rc=0
+    case "$low" in *[[:cntrl:]]*) rc=1 ;; esac
+    [ "$rc" -ne 0 ] || printf '%s\n' "$low" | LC_ALL=C grep -E -q -e "$_HG_TRUST_ERE" || rc=1
+    if [ -z "$low" ] || [ "$rc" -ne 0 ]; then
+      _hg_trust_note "$t" "not a package name vendor/name"; continue
+    fi
+    case "$_HG_TRUST_LIST" in *" $low "*) ;; *) _HG_TRUST_LIST="$_HG_TRUST_LIST$low " ;; esac
+  done
+  return 0
+}
 
 # --- loading (step 4, plan §2.1) ------------------------------------------------
 # The gate, the project helper, the comparison after the install
@@ -525,6 +579,9 @@ _hg_check() {
     _hg_fail "internal: the resolver gave no install command"; return 0
   fi
   say "${BLD}hiveguard add:${NC} checking ${BLD}${PKG_LABEL}${NC} ($_HG_MGR) before installing"
+  if [ -n "$_HG_TRUST_NOTES" ]; then
+    while IFS= read -r line; do say "${YEL}${line}${NC}"; done <<<"$_HG_TRUST_NOTES"
+  fi
   say "${DIM}resolving the dependency tree without installing ($_HG_MGR; can take a few minutes)…${NC}"
 
   _hg_step "hg_resolve_$_HG_FAM"; rc="$_HG_STEP_RC"
@@ -563,6 +620,16 @@ _hg_check() {
   _hg_notes
   [ -n "${TREE_NOLOCK:-}" ] \
     && say "${DIM}this project has no ${TREE_NOLOCK}: every package in the tree counts, not only what this add brings${NC}"
+  # The resolver's warnings (Composer: a trusted plugin that runs at install):
+  # visible, never dim; a line that starts with two spaces belongs to the one
+  # above it. They do not change the state.
+  for line in ${TREE_WARNINGS[@]+"${TREE_WARNINGS[@]}"}; do
+    line="${line//[[:cntrl:]]/?}"
+    case "$line" in
+      '  '*) say "$line" ;;
+      *) say "${YEL}⚠ ${line}${NC}" ;;
+    esac
+  done
 
   UNCHECKED_REASON=""; UNCHECKED_HINT=""
   _hg_step hg_gate_scan; rc="$_HG_STEP_RC"
@@ -744,6 +811,11 @@ _hg_cmp_unchecked() {  # reason
 }
 _hg_cmp_cannot() {  # reason
   say "could not compare the installed tree with the checked one: $1"
+  # A trusted plugin ran at install: what it added is unknown, so the run must
+  # not read as fully clean. The exit stays 0, as for any comparison that
+  # cannot run: the checked tree was checked, and nothing is known to be new.
+  [ -z "${TREE_TRUSTED:-}" ] \
+    || say "${YEL}⚠ what the trusted ${TREE_TRUSTED//[[:cntrl:]]/?} may have added at install was not compared with the checked tree and not checked${NC}"
   return 0
 }
 # Runs after a successful install of a checked tree. Returns 0 when the run
@@ -901,6 +973,15 @@ _hg_cmp_entries() {  # count
 #   nothing    | no, 0    | no, 0     | no, 0             | no, 0     | no, 0
 # "nothing" never installs: the install command would resolve again, and with
 # -U (or a release published since) it could bring a tree nobody checked.
+# The hint under a "could not be checked" reason: one line each, indented.
+_hg_hint() {
+  local l
+  [ -n "${UNCHECKED_HINT:-}" ] || return 0
+  while IFS= read -r l; do
+    [ -z "$l" ] || say "  $l"
+  done <<<"$UNCHECKED_HINT"
+  return 0
+}
 hg_decide() {
   local state="$1"
   _HG_ACT=""; _HG_RC=3
@@ -933,7 +1014,7 @@ hg_decide() {
       # finding, never a check that could not run; both flags are needed.
       if [ "$_HG_GUARD_UNCH" = 1 ]; then
         say "  the rest of the tree could not be checked: ${UNCHECKED_REASON:-internal: no reason was given}"
-        [ -n "${UNCHECKED_HINT:-}" ] && say "  ${UNCHECKED_HINT}"
+        _hg_hint
       fi
       _HG_RC=1
       if [ "$_HG_CHECK_ONLY" = 1 ]; then say "${DIM}--check-only: skipping install${NC}"
@@ -953,7 +1034,7 @@ hg_decide() {
         INSTALL_ARGV=(); INSTALL_ARGV_UNCHECKED=()
       fi
       say "${RED}✖ NOT CHECKED — ${UNCHECKED_REASON:-internal: no reason was given}${NC}"
-      [ -n "${UNCHECKED_HINT:-}" ] && say "  ${UNCHECKED_HINT}"
+      _hg_hint
       [ "$_HG_FORCE" = 1 ] && say "${YEL}--force does not apply: it overrides findings, not a check that could not run${NC}"
       _HG_RC=3
       if [ "$_HG_CHECK_ONLY" = 1 ]; then say "${DIM}--check-only: skipping install${NC}"
@@ -1082,6 +1163,10 @@ readonly _HG_SNAP_IFS="$IFS"
 readonly _HG_OWN=" $(compgen -A function | tr '\n' ' ')"
 # shellcheck disable=SC2046
 readonly -f $(compgen -A function)
+
+# The trusted plugins, before anything is loaded; read-only from here on.
+_hg_trust_read
+readonly _HG_TRUST_LIST _HG_TRUST_CFG _HG_TRUST_NOTES _HG_TRUST_ERE
 
 _hg_check
 _hg_guard_hits

@@ -43,6 +43,16 @@ _HGR_COMPOSER_RUNS="the install runs this project's scripts and allowed plugins,
 _HGR_COMPOSER_SVN_HINT="the check hid svn from Composer so that it would not write into ~/.subversion; run svn once yourself, then repeat"
 _HGR_COMPOSER_AP_OLD="is allowed in this project; the check runs without plugins and cannot tell whether it changes what is installed"
 _HGR_COMPOSER_AP_ABSENT="allowed by the project but not installed and not part of this install"
+# Trusted plugins (D§16.3, variant 2, second half): safe-add reads the user's
+# own hiveguard settings before this file is loaded and hands over
+# _HG_TRUST_LIST (" vendor/name … ", lower case) and _HG_TRUST_CFG (the path as
+# shown). A trusted plugin found installed or arriving does not stop: the check
+# goes on (still without plugins) and warns; the comparison after the install
+# reports and scans what the plugin added.
+_HGR_COMPOSER_CFG='~/.hiveguard/config'
+_HGR_COMPOSER_TRUST_WARN="is allowed by this project and trusted in your hiveguard settings"
+_HGR_COMPOSER_TRUST_RUNS="it runs at install and may add packages the check did not see; the installed tree is compared with the checked one afterwards"
+_HGR_COMPOSER_TRUST_DISC="  php-http/discovery adds HTTP client and PSR-17 factory packages at install when the project requires none; to make the result predictable, require them yourself (such as symfony/http-client and nyholm/psr7)"
 # The Symfony Flex pin (D§16.3 (b); probe of 2026-12-04 with Composer 2.11.3
 # and Flex 2.12.0). Flex reads its versions index from these two files (its
 # default endpoints, merged in this order, the first one winning per key).
@@ -402,6 +412,7 @@ _hgr_composer_content() {
   _HGR_COMPOSER_FLEX=0
   _HGR_COMPOSER_APN=""; _HGR_COMPOSER_APW=""; _HGR_COMPOSER_APFIRST=""
   _HGR_COMPOSER_BIN=0; _HGR_COMPOSER_VDIR=0; _HGR_COMPOSER_APROOT=0
+  _HGR_COMPOSER_TRUSTED=""
   rc=0
   out="$(jq -r --arg inert "$_HGR_COMPOSER_INERT" '
     def clean: tostring | gsub("[[:cntrl:]]"; "?");
@@ -467,74 +478,125 @@ EOF
 
 # _hgr_composer_aphit <file> <reason prefix> — the first package of a
 # composer.lock (packages, packages-dev) or a vendor/composer/installed.json
-# (Composer 2 object or Composer 1 list) that an allowed plugin can be:
-# "N<TAB>name" for a name in _HGR_COMPOSER_APN (case ignored), with a
-# wildcard form "W<TAB>name" for any package of plugin type outside the inert
-# list (bamarni/composer-bin-plugin left out with extra.bamarni-bin). Sets
-# _HGR_COMPOSER_HIT ("" when none); 1 with the reason when unreadable.
+# (Composer 2 object or Composer 1 list) that an allowed plugin can be and
+# that the user does not trust: "N<TAB>name" for a name in _HGR_COMPOSER_APN
+# (case ignored), with a wildcard form "W<TAB>name" for any package of plugin
+# type outside the inert list (bamarni/composer-bin-plugin left out with
+# extra.bamarni-bin). Sets _HGR_COMPOSER_HIT ("" when none) and adds the
+# trusted ones found (exact name in _HG_TRUST_LIST) to _HGR_COMPOSER_TRUSTED
+# (one per line); 1 with the reason when unreadable.
 _hgr_composer_aphit() {
-  local f="$1" d="$TMP/composer" ok="$_HGR_COMPOSER_INERT" wild=false rc=0
+  local f="$1" d="$TMP/composer" ok="$_HGR_COMPOSER_INERT" wild=false rc=0 out line nl=$'\n'
   [ -z "$_HGR_COMPOSER_APW" ] || wild=true
   [ "$_HGR_COMPOSER_BIN" != 1 ] || ok="${ok/ bamarni\/composer-bin-plugin / }"
-  _HGR_COMPOSER_HIT="$(jq -r --arg names "$_HGR_COMPOSER_APN" --argjson wild "$wild" --arg ok "$ok" '
+  out="$(jq -r --arg names "$_HGR_COMPOSER_APN" --argjson wild "$wild" --arg ok "$ok" \
+    --arg trusted "${_HG_TRUST_LIST:- }" '
     def clean: tostring | gsub("[[:cntrl:]]"; "?");
     def list($k): (.[$k] // []) | if type == "array" then . else error("\($k) is not a list") end;
     ($names | split("\n") | map(select(. != ""))) as $nl
     | ($ok | split(" ") | map(select(. != ""))) as $okl
+    | ($trusted | split(" ") | map(select(. != ""))) as $tl
     | (if type == "array" then . elif type == "object" then list("packages") + list("packages-dev")
        else error("not a JSON object") end)
     | [ .[]
         | if type == "object" and (.name | type) == "string" then . else error("an entry without a name") end
         | (.name | ascii_downcase) as $n
         | (.type // "" | tostring | ascii_downcase) as $t
-        | if any($nl[]; . == $n) then "N\t\($n | clean)"
+        | if any($nl[]; . == $n) then {k: "N", n: $n}
           elif $wild and ($t == "composer-plugin" or $t == "composer-installer") and (any($okl[]; . == $n) | not)
-            then "W\t\($n | clean)"
-          else empty end ] | .[0] // ""' "$f" 2> "$d/plugins.err")" || rc=$?
+            then {k: "W", n: $n}
+          else empty end
+        | .t = (.n as $x | any($tl[]; . == $x)) ]
+    | ([ .[] | select(.t | not) ][0] | if . == null then "" else "\(.k)\t\(.n | clean)" end),
+      (.[] | select(.t) | "T\t\(.n | clean)")' "$f" 2> "$d/plugins.err")" || rc=$?
   if [ "$rc" -ne 0 ]; then
     UNCHECKED_REASON="$2: $(hg_first_line "$d/plugins.err" '.')"
     return 1
   fi
+  _HGR_COMPOSER_HIT="${out%%"$nl"*}"
+  while IFS= read -r line; do
+    case "$line" in
+      T$'\t'*)
+        line="${line#T?}"
+        case "$nl$_HGR_COMPOSER_TRUSTED" in
+          *"$nl$line$nl"*) ;;
+          *) _HGR_COMPOSER_TRUSTED="$_HGR_COMPOSER_TRUSTED$line$nl" ;;
+        esac ;;
+    esac
+  done <<EOF
+$out
+EOF
   return 0
 }
 
 # _hgr_composer_apbefore — the allowed plugins outside the inert list, before
 # Composer runs (D§16.3, 2026-12-04). Composer loads plugins from the
 # project's vendor/composer/installed.json and installs what composer.lock
-# lists, so a plugin found in either stops as before. Absence is shown only
-# with a composer.lock and the default vendor folder; without a lockfile, with
-# config.vendor-dir or COMPOSER_VENDOR_DIR, or when the project is a plugin
-# itself, every such plugin stops as before (fail closed). A wildcard form
-# counts as allowing every plugin.
+# lists, so an untrusted plugin found in either stops as before (with a hint
+# how to trust it); a trusted one is collected for the warning. Absence is
+# shown only with a composer.lock and the default vendor folder; without a
+# lockfile, with config.vendor-dir or COMPOSER_VENDOR_DIR, or when the project
+# is a plugin itself, every such plugin stops as before (fail closed), trusted
+# or not. A wildcard form counts as allowing every plugin.
 _hgr_composer_apbefore() {
-  local l="$PROJ_COPY_CWD/composer.lock" f
+  local l="$PROJ_COPY_CWD/composer.lock" f why="" hit p
   [ -n "$_HGR_COMPOSER_APN$_HGR_COMPOSER_APW" ] || return 0
-  if [ "$_HGR_COMPOSER_APROOT" = 1 ] || [ "$_HGR_COMPOSER_VDIR" = 1 ] || [ -n "${COMPOSER_VENDOR_DIR:-}" ] \
-     || [ ! -f "$l" ] || [ -L "$l" ]; then
+  if [ "$_HGR_COMPOSER_APROOT" = 1 ]; then
+    why="this project is a Composer plugin itself"
+  elif [ "$_HGR_COMPOSER_VDIR" = 1 ] || [ -n "${COMPOSER_VENDOR_DIR:-}" ]; then
+    why="this project installs its packages into its own vendor folder (config.vendor-dir or COMPOSER_VENDOR_DIR), where the check does not look for plugins"
+  elif [ ! -f "$l" ] || [ -L "$l" ]; then
+    why="this project has no composer.lock, so the check cannot tell which plugins are installed"
+  fi
+  if [ -n "$why" ]; then
     UNCHECKED_REASON="$_HGR_COMPOSER_APFIRST"
+    case "${_HG_TRUST_LIST:- }" in
+      ' ') ;;
+      *) UNCHECKED_HINT="trusting a plugin in your hiveguard settings does not lift this stop: $why" ;;
+    esac
     return 1
   fi
   _hgr_composer_aphit "$l" "the project's composer.lock could not be read" || return 1
-  if [ -z "$_HGR_COMPOSER_HIT" ]; then
+  hit="$_HGR_COMPOSER_HIT"
+  if [ -z "$hit" ]; then
     f="$PROJ_TOP${PROJ_COPY_CWD#"$PROJ_COPY"}/vendor/composer/installed.json"
     if [ -e "$f" ] || [ -L "$f" ]; then
       _hgr_composer_aphit "$f" "the project's vendor/composer/installed.json could not be read" || return 1
+      hit="$_HGR_COMPOSER_HIT"
     fi
   fi
-  case "$_HGR_COMPOSER_HIT" in
+  p="${hit#?$'\t'}"
+  case "$hit" in
     '') return 0 ;;
-    N$'\t'*) UNCHECKED_REASON="plugin '${_HGR_COMPOSER_HIT#N?}' $_HGR_COMPOSER_AP_OLD" ;;
+    N$'\t'*) UNCHECKED_REASON="plugin '$p' $_HGR_COMPOSER_AP_OLD" ;;
     *) UNCHECKED_REASON="plugin '${_HGR_COMPOSER_APW%%$'\n'*}' $_HGR_COMPOSER_AP_OLD" ;;
   esac
+  _hgr_composer_trusthow "$p"
+  UNCHECKED_HINT="$_HGR_COMPOSER_HOW"
   return 1
 }
 
-# _hgr_composer_apafter <count> — the same plugins in the resolved tree: one
-# that arrives with this add runs at install (php-http/discovery then adds
-# packages of its own) and stops; otherwise none can act, and
+# _hgr_composer_trusthow <name> — _HGR_COMPOSER_HOW: the hint that says how
+# to trust the plugin <name> in the user's own hiveguard settings (the exact
+# line, keeping the names already trusted); empty when <name> is not a valid
+# package name.
+_hgr_composer_trusthow() {
+  local l="${_HG_TRUST_LIST:- }" rc
+  _HGR_COMPOSER_HOW=""
+  _hgr_composer_match "$_HGR_COMPOSER_NAME_ERE" "$1"; rc=$?
+  [ "$rc" -eq 0 ] || return 0
+  l="${l# }"; l="${l% }"
+  _HGR_COMPOSER_HOW="to trust it, put this line in your hiveguard settings (${_HG_TRUST_CFG:-$_HGR_COMPOSER_CFG}): composer_trusted_plugins=${l:+$l }$1"
+  return 0
+}
+
+# _hgr_composer_apafter <count> — the same plugins in the resolved tree: an
+# untrusted one that arrives with this add runs at install (php-http/discovery
+# then adds packages of its own) and stops; a trusted one is collected for the
+# warning; for the named ones present nowhere, which cannot act,
 # _HGR_COMPOSER_APNOTES gets the dim lines that say so.
 _hgr_composer_apafter() {
-  local p how hint names="" n=0 w="" wn=0
+  local p how hint names="" n=0 w="" wn=0 nl=$'\n'
   _HGR_COMPOSER_APNOTES=()
   [ -n "$_HGR_COMPOSER_APN$_HGR_COMPOSER_APW" ] || return 0
   _hgr_composer_aphit "$PROJ_NEW_LOCK" "composer wrote a lockfile the check cannot read" || return 1
@@ -550,10 +612,15 @@ _hgr_composer_apafter() {
     else
       UNCHECKED_HINT="to make the result predictable, set \"$p\": false in config.allow-plugins of composer.json$hint if this project does not need the plugin"
     fi
+    _hgr_composer_trusthow "$p"
+    [ -z "$_HGR_COMPOSER_HOW" ] || UNCHECKED_HINT="$UNCHECKED_HINT$nl$_HGR_COMPOSER_HOW"
     return 1
   fi
+  # The named plugins that are present are all trusted (any other one
+  # stopped above): the rest are absent.
   while IFS= read -r p; do
     [ -n "$p" ] || continue
+    case "$nl$_HGR_COMPOSER_TRUSTED" in *"$nl$p$nl"*) continue ;; esac
     names="${names:+$names, }'$p'"; n=$((n + 1))
   done <<EOF
 $_HGR_COMPOSER_APN
@@ -569,7 +636,7 @@ EOF
   elif [ "$n" -gt 1 ]; then
     _HGR_COMPOSER_APNOTES+=("plugins $names are $_HGR_COMPOSER_AP_ABSENT; they cannot act")
   fi
-  if [ "$wn" -gt 0 ]; then
+  if [ "$wn" -gt 0 ] && [ -z "$_HGR_COMPOSER_TRUSTED" ]; then
     _HGR_COMPOSER_APNOTES+=("Composer plugins are allowed in this project by $w, but none outside the known harmless ones is installed or part of this install; none can act")
   fi
   return 0
@@ -787,7 +854,7 @@ _hgr_composer_lockline() {
 # hg_resolve_composer
 # ---------------------------------------------------------------------------
 hg_resolve_composer() {
-  local d="$TMP/composer" rc hidden=0 msg min out
+  local d="$TMP/composer" rc hidden=0 msg min out n p
   local -a cmd
   hg_need composer || return 1
   hg_need jq || return 1
@@ -809,6 +876,7 @@ hg_resolve_composer() {
     UNCHECKED_REASON="internal: the project helper gave no mode"; return 1; }
   _HGR_COMPOSER_HOSTS=" "
   _HGR_COMPOSER_PIN=""
+  _HGR_COMPOSER_TRUSTED=""
   if [ "$PROJ_MODE" = project ]; then
     _hgr_composer_content "$PROJ_COPY_CWD/composer.json" || return 1
     # Allowed plugins: installed ones stop now, arriving ones after the resolve.
@@ -924,6 +992,8 @@ hg_resolve_composer() {
   TREE_SKIP=()
   TREE_FOLD=lower
   TREE_NOTES=()
+  TREE_WARNINGS=()
+  TREE_TRUSTED=""
   if [ "${PROJ_MODE:-}" = project ]; then
     out="${PROJ_ROOT:-}"
     case "$out" in "$HOME") out="~" ;; "$HOME"/*) out="~${out#"$HOME"}" ;; esac
@@ -936,6 +1006,19 @@ hg_resolve_composer() {
       TREE_NOTES+=("Symfony packages limited to $_HGR_COMPOSER_PIN, as the Flex plugin does at install (extra.symfony.require)")
     fi
     TREE_NOTES+=(${_HGR_COMPOSER_APNOTES[@]+"${_HGR_COMPOSER_APNOTES[@]}"})
+    # Trusted plugins that are installed or arrive: a warning each, and their
+    # names for safe-add's comparison after the install.
+    n=0
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      TREE_WARNINGS+=("plugin '$p' $_HGR_COMPOSER_TRUST_WARN (${_HG_TRUST_CFG:-$_HGR_COMPOSER_CFG}); $_HGR_COMPOSER_TRUST_RUNS")
+      [ "$p" != php-http/discovery ] || TREE_WARNINGS+=("$_HGR_COMPOSER_TRUST_DISC")
+      TREE_TRUSTED="${TREE_TRUSTED:+$TREE_TRUSTED, }'$p'"; n=$((n + 1))
+    done <<EOF
+$_HGR_COMPOSER_TRUSTED
+EOF
+    if [ "$n" -eq 1 ]; then TREE_TRUSTED="plugin $TREE_TRUSTED"
+    elif [ "$n" -gt 1 ]; then TREE_TRUSTED="plugins $TREE_TRUSTED"; fi
     TREE_NOTES+=("$_HGR_COMPOSER_NOTE_AGAIN")
   else
     TREE_WHERE="no composer.json in this folder: resolved in an empty project — Composer picked the newest mutually compatible versions, as installing here would"
