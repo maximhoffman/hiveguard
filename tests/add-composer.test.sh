@@ -799,6 +799,200 @@ apcase "'*': true, discovery arrives" '{"config":{"allow-plugins":{"*":true}}}' 
 apcase "'*': true with extra.bamarni-bin, bin plugin locked" '{"config":{"allow-plugins":{"*":true}},"extra":{"bamarni-bin":{"forward-command":true}}}' \
   "$(jq '.packages += [{"name":"bamarni/composer-bin-plugin","version":"1.8.2","type":"composer-plugin","dist":{"type":"zip","url":"https://api.github.com/repos/b/c/zipball/x"}}]' "$B" > "$SB/fx/ap-before-bin.lock.json"; printf '%s' "$SB/fx/ap-before-bin.lock.json")" "$A" stop "plugin '*' $AP_OLD"
 apcase "'*': true, no lock" '{"config":{"allow-plugins":{"*":true}}}' "" "$A" stop "plugin '*' $AP_OLD"
+# an untrusted plugin's stop says how to trust it (no config file at all here)
+T_HOW="to trust it, put this line in your hiveguard settings (~/.hiveguard/config): composer_trusted_plugins="
+apcase "untrusted in the lock: the trust hint" "$AP_DISC" "$SB/fx/ap-before-disc.lock.json" "$SB/fx/ap-after-disc.lock.json" stop "plugin 'php-http/discovery' $AP_OLD"
+check "7c untrusted in the lock: the trust hint" "has \"  \${T_HOW}php-http/discovery\" \"\$ADD_OUT\""
+apcase "untrusted arrives: both hints" "$AP_DISC" "$B" "$SB/fx/ap-after-disc.lock.json" late "$AP_LATE"
+check "7c untrusted arrives: the discovery hint stays" "has \"  \$AP_HINT_DISC\" \"\$ADD_OUT\""
+check "7c untrusted arrives: the trust hint on its own line" "has \"  \${T_HOW}php-http/discovery\" \"\$ADD_OUT\""
+apcase "'*': true, a plugin in the lock: the trust hint names the package" '{"config":{"allow-plugins":{"*":true}}}' "$SB/fx/ap-before-plug.lock.json" "$SB/fx/ap-after-plug.lock.json" stop "plugin '*' $AP_OLD"
+check "7c wildcard stop: the trust hint names acme/plug" "has \"\${T_HOW}acme/plug\" \"\$ADD_OUT\""
+apcase "fail-closed stop without a trust list: no trust hint" "$AP_DISC" "" "$A" stop "plugin 'php-http/discovery' $AP_OLD"
+check "7c fail-closed, no trust list: no trust hint" "! has 'trust' \"\$ADD_OUT\""
+cd "$SB/work" || exit 1
+rm -rf "$P"
+
+# ============================================================================
+# 7d. trusted plugins (D§16.3, variant 2, second half): composer_trusted_plugins=
+#     in the user's own hiveguard settings (HIVEGUARD_CONFIG, never the project)
+# ============================================================================
+CFG="$HIVEGUARD_CONFIG"
+case "$CFG" in "$SB"/*) ;; *) echo "FAIL HIVEGUARD_CONFIG is not inside the sandbox"; exit 1 ;; esac
+mkdir -p "$(dirname "$CFG")"
+setcfg() { printf '%s\n' "$@" > "$CFG"; }
+T_WARN="⚠ plugin 'php-http/discovery' is allowed by this project and trusted in your hiveguard settings (~/.hiveguard/config); it runs at install and may add packages the check did not see; the installed tree is compared with the checked one afterwards"
+T_DISC="  php-http/discovery adds HTTP client and PSR-17 factory packages at install when the project requires none; to make the result predictable, require them yourself (such as symfony/http-client and nyholm/psr7)"
+T_NOREAD="hiveguard settings (~/.hiveguard/config) could not be read; no Composer plugin is trusted"
+T_WILD="hiveguard settings (~/.hiveguard/config): 'php-http/*' in composer_trusted_plugins is ignored — name each trusted plugin exactly as vendor/name, without wildcards"
+T_NOLIFT="trusting a plugin in your hiveguard settings does not lift this stop"
+T_NOCMP="⚠ what the trusted plugin 'php-http/discovery' may have added at install was not compared with the checked tree and not checked"
+T_YEL="$(printf '\033[33m')"
+CMP_NOTE_7D="after the install, the tree installed in your project is compared with this checked tree; anything new is checked then"
+
+# trusted and installed in the lock: the check runs, with the warning (yellow, not dim)
+setcfg 'mark_finder=0' 'composer_trusted_plugins=php-http/discovery'
+apcase "trusted, in the lock" "$AP_DISC" "$SB/fx/ap-before-disc.lock.json" "$SB/fx/ap-after-disc.lock.json" run ""
+check "7d trusted, in the lock: the warning" "has \"\$T_WARN\" \"\$ADD_OUT\""
+check "7d trusted, in the lock: the warning is yellow" "grep -q -F -e \"\${T_YEL}\$T_WARN\" \"\$SB/add.out\""
+check "7d trusted, in the lock: the discovery hint" "has \"\$T_DISC\" \"\$ADD_OUT\""
+check "7d trusted, in the lock: the warning once" 1 "$(grep -c -F -e "plugin 'php-http/discovery' is allowed by this project and trusted" "$SB/add.out")"
+check "7d trusted, in the lock: installed" 2 "$(stub_calls composer)"
+check "7d trusted, in the lock: the check still ran without plugins" "grep -q -x -e '--no-plugins' \"\$STUBS/composer.argv.1\""
+check "7d trusted, in the lock: no ignored-entry note" "! has 'is ignored' \"\$ADD_OUT\" && ! has 'could not be read' \"\$ADD_OUT\""
+# in vendor/composer/installed.json only
+AP_VENDOR="{\"packages\":[$DISC]}" apcase "trusted, in installed.json" "$AP_DISC" "$B" "$A" run ""
+check "7d trusted, in installed.json: the warning" "has \"\$T_WARN\" \"\$ADD_OUT\""
+# arrives with the add: no stop after the resolve
+apcase "trusted, arrives" "$AP_DISC" "$B" "$SB/fx/ap-after-disc.lock.json" run ""
+check "7d trusted, arrives: the warning" "has \"\$T_WARN\" \"\$ADD_OUT\""
+check "7d trusted, arrives: no 'arrives' stop" "! has 'arrives with this install' \"\$ADD_OUT\""
+# the name in the settings in capitals, among other entries, tabs between them
+setcfg $'composer_trusted_plugins=acme/other\tPHP-HTTP/Discovery  zz/yy'
+apcase "trusted in capitals" "$AP_DISC" "$B" "$SB/fx/ap-after-disc.lock.json" run ""
+check "7d trusted in capitals: the warning" "has \"\$T_WARN\" \"\$ADD_OUT\""
+# trusted but installed nowhere: the old note, no warning
+setcfg 'composer_trusted_plugins=php-http/discovery'
+apcase "trusted, installed nowhere" "$AP_DISC" "$B" "$A" run "$AP_NOTE1"
+check "7d trusted, installed nowhere: no warning" "! has 'trusted in your hiveguard settings' \"\$ADD_OUT\""
+# two allowed plugins in the lock, one trusted: the other stops, with its trust hint
+jq --argjson p "$APLUG" '.packages += [$p]' "$SB/fx/ap-before-disc.lock.json" > "$SB/fx/ap-before-both.lock.json"
+apcase "one trusted, one not" '{"config":{"allow-plugins":{"php-http/discovery":true,"acme/plug":true}}}' "$SB/fx/ap-before-both.lock.json" "$A" stop "plugin 'acme/plug' $AP_OLD"
+check "7d one trusted, one not: the line keeps the trusted entry" "has \"\${T_HOW}php-http/discovery acme/plug\" \"\$ADD_OUT\""
+apcase "one trusted, the other arrives" '{"config":{"allow-plugins":{"php-http/discovery":true,"acme/plug":true}}}' "$SB/fx/ap-before-disc.lock.json" \
+  "$(jq --argjson p "$APLUG" '.packages += [$p]' "$SB/fx/ap-after-disc.lock.json" > "$SB/fx/ap-after-both.lock.json"; printf '%s' "$SB/fx/ap-after-both.lock.json")" late \
+  "plugin 'acme/plug' arrives with this install (one of the 4 packages of the checked tree)"
+# wildcards: a plugin found by type passes only when its exact name is trusted
+setcfg 'composer_trusted_plugins=acme/plug'
+apcase "'*': true, trusted plugin in the lock" '{"config":{"allow-plugins":{"*":true}}}' "$SB/fx/ap-before-plug.lock.json" "$SB/fx/ap-after-plug.lock.json" run ""
+check "7d wildcard, trusted: the warning names the package" "has \"⚠ plugin 'acme/plug' is allowed by this project and trusted in your hiveguard settings\" \"\$ADD_OUT\""
+check "7d wildcard, trusted: no discovery hint" "! has 'PSR-17' \"\$ADD_OUT\""
+check "7d wildcard, trusted: no 'none can act' note" "! has 'none can act' \"\$ADD_OUT\""
+apcase "'*': true, untrusted plugin arrives" '{"config":{"allow-plugins":{"*":true}}}' "$B" "$SB/fx/ap-after-disc.lock.json" late "plugin 'php-http/discovery' arrives with this install"
+check "7d wildcard, untrusted: trust line keeps acme/plug" "has \"\${T_HOW}acme/plug php-http/discovery\" \"\$ADD_OUT\""
+# no wildcards in the settings: the entry is ignored with a note
+setcfg 'composer_trusted_plugins=php-http/*'
+apcase "wildcard entry in the settings" "$AP_DISC" "$B" "$SB/fx/ap-after-disc.lock.json" late "$AP_LATE"
+check "7d wildcard entry: the note" "has \"\$T_WILD\" \"\$ADD_OUT\""
+setcfg 'composer_trusted_plugins=*'
+apcase "'*' in the settings" "$AP_DISC" "$B" "$SB/fx/ap-after-disc.lock.json" late "$AP_LATE"
+check "7d '*' entry: the note" "has \"'*' in composer_trusted_plugins is ignored — name each trusted plugin exactly as vendor/name, without wildcards\" \"\$ADD_OUT\""
+setcfg 'composer_trusted_plugins=discovery php-http/discovery/x -bad/x'
+apcase "malformed entries" "$AP_DISC" "$B" "$SB/fx/ap-after-disc.lock.json" late "$AP_LATE"
+check "7d malformed entries: each named" "has \"'discovery' in composer_trusted_plugins is ignored — not a package name vendor/name\" \"\$ADD_OUT\" && has \"'php-http/discovery/x' in composer_trusted_plugins is ignored\" \"\$ADD_OUT\" && has \"'-bad/x' in composer_trusted_plugins is ignored\" \"\$ADD_OUT\""
+setcfg $'composer_trusted_plugins=a\033[31m/b php-http/discovery'
+apcase "an entry with a control character" "$AP_DISC" "$B" "$SB/fx/ap-after-disc.lock.json" run ""
+check "7d control character: shown as ?" "has \"'a?[31m/b' in composer_trusted_plugins is ignored\" \"\$ADD_OUT\""
+check "7d control character: the valid entry still counts" "has \"\$T_WARN\" \"\$ADD_OUT\""
+check "7d control character: no raw escape in the output" "! grep -q -F -e \"\$(printf 'a\\033[31m/b')\" \"\$SB/add.out\""
+# data only: the settings file is never run
+setcfg 'touch '"$SB"'/pwned1' 'composer_trusted_plugins=$(touch '"$SB"'/pwned2) php-http/discovery'
+apcase "the settings are not sourced" "$AP_DISC" "$B" "$SB/fx/ap-after-disc.lock.json" run ""
+check "7d not sourced: nothing ran" "[ ! -e \"\$SB/pwned1\" ] && [ ! -e \"\$SB/pwned2\" ]"
+check "7d not sourced: the odd entry ignored" "has \"'\\\$(touch' in composer_trusted_plugins is ignored\" \"\$ADD_OUT\""
+# the last line wins (as config_get); an empty value trusts nothing
+setcfg 'composer_trusted_plugins=php-http/discovery' 'composer_trusted_plugins='
+apcase "the last line, empty" "$AP_DISC" "$B" "$SB/fx/ap-after-disc.lock.json" late "$AP_LATE"
+check "7d last line empty: no note" "! has 'is ignored' \"\$ADD_OUT\""
+# a settings file that cannot be read: nothing trusted, with a note
+rm -f "$CFG"; mkdir -p "$CFG"
+apcase "settings not a file" "$AP_DISC" "$B" "$SB/fx/ap-after-disc.lock.json" late "$AP_LATE"
+check "7d settings not a file: the note" "has \"\$T_NOREAD\" \"\$ADD_OUT\""
+rmdir "$CFG"
+setcfg 'composer_trusted_plugins=php-http/discovery'; chmod 000 "$CFG"
+if [ -r "$CFG" ]; then
+  check "7d settings unreadable: (skipped, running as root)" 0 0
+else
+  apcase "settings unreadable" "$AP_DISC" "$B" "$SB/fx/ap-after-disc.lock.json" late "$AP_LATE"
+  check "7d settings unreadable: the note" "has \"\$T_NOREAD\" \"\$ADD_OUT\""
+fi
+chmod 600 "$CFG"
+# HIVEGUARD_CONFIG decides which file is read
+setcfg 'composer_trusted_plugins=acme/other'
+printf 'composer_trusted_plugins=php-http/discovery\n' > "$SB/other.config"
+apcase "HIVEGUARD_CONFIG elsewhere" "$AP_DISC" "$B" "$SB/fx/ap-after-disc.lock.json" run "" "HIVEGUARD_CONFIG=$SB/other.config"
+check "7d HIVEGUARD_CONFIG: its path shown in the warning" "has \"trusted in your hiveguard settings (\$SB/other.config)\" \"\$ADD_OUT\""
+# a composer.json cannot trust its own plugins
+setcfg 'mark_finder=0'
+apcase "the project's own settings key is not read" '{"require":{"psr/log":"^1.1"},"config":{"allow-plugins":{"php-http/discovery":true}},"extra":{"hiveguard":{"composer_trusted_plugins":"php-http/discovery"}},"composer_trusted_plugins":"php-http/discovery"}' \
+  "$B" "$SB/fx/ap-after-disc.lock.json" late "$AP_LATE"
+# fail-closed stops stay, trust or not
+setcfg 'composer_trusted_plugins=php-http/discovery'
+apcase "trusted, no composer.lock" "$AP_DISC" "" "$A" stop "plugin 'php-http/discovery' $AP_OLD"
+check "7d trusted, no lock: does not lift" "has \"\$T_NOLIFT: this project has no composer.lock, so the check cannot tell which plugins are installed\" \"\$ADD_OUT\""
+apcase "trusted, own vendor-dir" '{"config":{"vendor-dir":"lib","allow-plugins":{"php-http/discovery":true}}}' "$B" "$A" stop "plugin 'php-http/discovery' $AP_OLD"
+check "7d trusted, vendor-dir: does not lift" "has \"\$T_NOLIFT: this project installs its packages into its own vendor folder (config.vendor-dir or COMPOSER_VENDOR_DIR), where the check does not look for plugins\" \"\$ADD_OUT\""
+apcase "trusted, COMPOSER_VENDOR_DIR" "$AP_DISC" "$B" "$A" stop "plugin 'php-http/discovery' $AP_OLD" "COMPOSER_VENDOR_DIR=lib"
+apcase "trusted, root package is a plugin" '{"type":"composer-plugin","config":{"allow-plugins":{"php-http/discovery":true}}}' "$B" "$A" stop "plugin 'php-http/discovery' $AP_OLD"
+check "7d trusted, root plugin: does not lift" "has \"\$T_NOLIFT: this project is a Composer plugin itself\" \"\$ADD_OUT\""
+setcfg 'composer_trusted_plugins=wikimedia/composer-merge-plugin'
+apcase "trusted merge plugin" '{"extra":{"merge-plugin":{"include":["x/composer.json"]}},"config":{"allow-plugins":{"wikimedia/composer-merge-plugin":true}}}' "$B" "$A" stop "this project merges other composer.json files through the merge plugin"
+
+# --check-only: the same warning, nothing installed
+setcfg 'composer_trusted_plugins=php-http/discovery'
+cd "$SB/work" && newproj "$P" "$B" && cd "$P"
+printf '%s\n' "$AP_DISC" > "$P/composer.json"
+cz "$SB/fx/ap-after-disc.lock.json" 0
+jq -r '.packages[] | "1 \(.name) \(.version)"' "$SB/fx/ap-after-disc.lock.json" > "$SB/spec-ap"
+stub_osv 0 "$SB/spec-ap"
+run_add composer --check-only monolog/monolog
+check "7d --check-only: exit 0, checked" "[ \"\$ADD_RC\" = 0 ] && has 'checked and clean' \"\$ADD_OUT\""
+check "7d --check-only: the warning" "has \"\$T_WARN\" \"\$ADD_OUT\" && has \"\$T_DISC\" \"\$ADD_OUT\""
+check "7d --check-only: nothing installed" 1 "$(stub_calls composer)"
+
+# after the install: what the plugin added is compared and scanned
+jq '.packages += [{"name":"nyholm/psr7","version":"1.8.2","dist":{"type":"zip","url":"https://api.github.com/repos/Nyholm/psr7/zipball/x"}},{"name":"symfony/http-client","version":"v7.4.0","dist":{"type":"zip","url":"https://api.github.com/repos/symfony/http-client/zipball/x"}}]' \
+  "$SB/fx/ap-after-disc.lock.json" > "$SB/fx/ap-inst-disc.lock.json"
+spec "$SB/spec-plugadd" <<'EOF'
+1 nyholm/psr7 1.8.2
+1 symfony/http-client v7.4.0
+EOF
+spec "$SB/spec-plugadd-mal" <<'EOF'
+1 nyholm/psr7 1.8.2 MAL-2026-0042 0
+1 symfony/http-client v7.4.0
+EOF
+cd "$SB/work" && newproj "$P" "$B" && cd "$P"
+printf '%s\n' "$AP_DISC" > "$P/composer.json"
+cz "$SB/fx/ap-after-disc.lock.json" 0; cp "$SB/fx/ap-inst-disc.lock.json" "$STUBS/cz.instlock"
+stub_reset osv-scanner; stub_osv_seq 0 "$SB/spec-ap" "" 0 "$SB/spec-plugadd" ""
+run_add composer monolog/monolog
+check "7d plugin added packages: exit 0" 0 "$ADD_RC"
+check "7d plugin added packages: the compare line" "has \"\$CMP_NOTE_7D\" \"\$ADD_OUT\""
+check "7d plugin added packages: listed" "has '⚠ the installed tree differs from the checked tree: 2 packages were installed that the check did not see' \"\$ADD_OUT\" && has '  nyholm/psr7@1.8.2' \"\$ADD_OUT\" && has '  symfony/http-client@v7.4.0' \"\$ADD_OUT\""
+check "7d plugin added packages: scanned" "has 'checked after the install: 2 packages (composer)' \"\$ADD_OUT\" && has '✓ the packages added at install are clean' \"\$ADD_OUT\""
+check "7d plugin added packages: two scans" 2 "$(stub_calls osv-scanner)"
+cd "$SB/work" && newproj "$P" "$B" && cd "$P"
+printf '%s\n' "$AP_DISC" > "$P/composer.json"
+cz "$SB/fx/ap-after-disc.lock.json" 0; cp "$SB/fx/ap-inst-disc.lock.json" "$STUBS/cz.instlock"
+stub_reset osv-scanner; stub_osv_seq 0 "$SB/spec-ap" "" 1 "$SB/spec-plugadd-mal" ""
+run_add composer monolog/monolog
+check "7d plugin added a malicious package: exit 1" 1 "$ADD_RC"
+check "7d plugin added a malicious package: the line" "has 'MALICIOUS packages (MAL): 1 — they are installed; remove them' \"\$ADD_OUT\""
+cd "$SB/work" && newproj "$P" "$B" && cd "$P"
+printf '%s\n' "$AP_DISC" > "$P/composer.json"
+cz "$SB/fx/ap-after-disc.lock.json" 0; cp "$SB/fx/ap-inst-disc.lock.json" "$STUBS/cz.instlock"
+stub_reset osv-scanner; stub_osv_seq 0 "$SB/spec-ap" "" 128 "$SB/spec-plugadd" ""
+run_add composer monolog/monolog
+check "7d plugin added packages, scan fails: exit 3" 3 "$ADD_RC"
+check "7d plugin added packages, scan fails: not checked after install" "has 'NOT CHECKED after install' \"\$ADD_OUT\""
+# the comparison cannot run: never reads as clean
+cd "$SB/work" && newproj "$P" "$B" && cd "$P"
+printf '%s\n' "$AP_DISC" > "$P/composer.json"
+cz "$SB/fx/ap-after-disc.lock.json" 0; printf '{"not":"a lock"}\n' > "$STUBS/cz.instlock"
+stub_reset osv-scanner; stub_osv 0 "$SB/spec-ap"
+run_add composer monolog/monolog
+check "7d cannot compare: exit 0 (as any could-not-compare)" 0 "$ADD_RC"
+check "7d cannot compare: said" "has 'could not compare the installed tree with the checked one: the installed composer.lock' \"\$ADD_OUT\""
+check "7d cannot compare: the trusted plugin's additions named as not checked" "has \"\$T_NOCMP\" \"\$ADD_OUT\""
+# without a trusted plugin the could-not-compare output is unchanged
+setcfg 'mark_finder=0'
+cd "$SB/work" && newproj "$P" "$B" && cd "$P"
+printf '{"require":{"psr/log":"^1.1"}}\n' > "$P/composer.json"
+cz "$A" 0; printf '{"not":"a lock"}\n' > "$STUBS/cz.instlock"
+stub_reset osv-scanner; stub_osv 0 "$SB/spec-after-1"
+run_add composer monolog/monolog
+check "7d cannot compare, no trusted plugin: no trusted line" "! has 'trusted plugin' \"\$ADD_OUT\""
+rm -f "$CFG" "$SB/other.config"
 cd "$SB/work" || exit 1
 rm -rf "$P"
 
