@@ -972,3 +972,61 @@ Review fix wave (same day):
 - `hiveguard add pip` notes now say the guard does not see that install
   (pip runs by the interpreter's full path), instead of "does not cover
   'python -m pip'".
+
+### Shell guard: uv and uvx, the packages named, 2026-12-06
+
+Owner decision (5 Dec 2026): the shell guard covers uv. The packages NAMED in
+a uv command are checked against hiveguard's list before uv downloads
+anything. A listed one stops the command (exit 2) with the same block as pip,
+naming the uv command stopped (`uv add stopped before anything was
+downloaded:`). Otherwise uv runs as typed after one yellow "partly checked"
+line (their dependencies were NOT checked); never the green line. A check
+that cannot run says so and does not block. Commands that name no package
+(`uv sync`, `uv run` project sync, `uv lock`, script metadata) say nothing
+and pass through.
+
+- Checked: `uv add`, `uv pip install`, `uv tool install`, `uv tool run` and
+  `uvx` (the command's package, or `--from`; plus `--with`), `uv run --with`
+  / `-w` / `--with-requirements` (only those packages), `uv tool upgrade
+  <names>`. `-r` / `--requirements` / `--with-requirements` files in
+  requirements.txt format go through pip's existing reader (nested `-r`,
+  `-c` skipped, the same not-checked items). pyproject.toml, pylock.toml,
+  `.py` and setup.cfg inputs, `-e` / `--with-editable`, and `uv pip install
+  --group` are named as NOT checked.
+- Specifiers: name, `==`, ranges, extras, markers, and for uvx / uv tool
+  `name@1.2` (read as `==1.2`) and `name@latest` (the name). `name @ url`,
+  git, URL and path forms are named as NOT checked. Names are compared
+  normalised (PEP 503). `uvx python` / `python@3.12` is an interpreter, not a
+  package.
+- Options are read per subcommand from uv's documented tables (uv 0.13; uv
+  was not run). Global options before the subcommand are skipped. An option
+  in no table is named as NOT checked and the next argument is checked by name
+  all the same and named as uncertain (pip's rule). An unknown option before
+  the subcommand: a following subcommand word is taken as the subcommand.
+  `--with a,b` is split at commas, except a piece that starts with a version
+  operator or sits inside `[extras]` (own reading of uv's splitting).
+- Every name typed is checked for "some versions listed" here (pip leaves
+  that to check-command, which uv does not go through): `uvx some-py@1.0`
+  with 1.0 listed stops; `uv add some-py` says the version uv picks was NOT
+  checked.
+- Cost: the shell side decides with string tests only; a pass-through
+  starts no process before uv (measured +0.0–0.3 ms per call in bash and
+  zsh). A check runs `hiveguard list check-uv` once (about 33–56 ms).
+- `hiveguard add uv …` sources the guard and runs uv: the wrappers step aside
+  there as pip's do (HIVEGUARD_GUARD_CONTEXT=add under hiveguard's own
+  safe-add only). `hiveguard add uv` still checks the whole tree; the guard
+  checks only names.
+- The pip names check's verdict is now shared (`_pn_finish`); pip's lines
+  are unchanged byte for byte (guard tests unchanged).
+- Not covered: `uv sync`, `uv lock`, `uv run` project sync and PEP 723
+  script metadata (they name no package; checking them would mean reading
+  uv.lock, see below), `uv pip sync`, pipx, a `#!/usr/bin/env -S uv run
+  --script` shebang (the kernel starts uv, not the shell, so no function
+  sees it), an absolute path to uv.
+- Checking `uv sync` / `uv run` would need: reading `uv.lock` (bin/add-compare.sh
+  already has a pure-awk reader giving name/version pairs) and running the
+  list check on every pair before uv starts, on every `uv run` (which syncs
+  each time). A stale lock (pyproject.toml edited since) is re-resolved by
+  uv itself, so a check before uv sees the old tree; the honest version
+  checks after the lock step, or says "lock older than pyproject.toml, NOT
+  checked". Not built.
