@@ -373,9 +373,13 @@ Sourced in `~/.zshrc` (bash works too), the guard wraps `npm`, `pnpm`, `yarn`, `
 - **uv, uvx**: only the packages **named** on the command, before uv runs: `uv add`,
   `uv pip install`, `uv tool install`, `uv tool run` and `uvx` (the command's package,
   or `--from`, and `--with`), `uv run --with` / `--with-requirements` (only those
-  packages, not the script), `uv tool upgrade <name>`, and requirements.txt files given
-  with `-r`. `name@1.2` and `name@latest` (uvx, uv tool) are read; names are compared
-  normalised (`Bad_All` is `bad-all`). A listed one stops the command with exit 2 and the
+  packages, not the script), `uv tool upgrade <name>`, `uv pip sync <files>`, and
+  requirements.txt files given with `-r`. `name@1.2` and `name@latest` (uvx, uv tool)
+  are read; names are compared normalised (`Bad_All` is `bad-all`); `--with 'a, b'` is
+  two packages, `--with 'a>=1,<2'` one. Only uv's own options are read: after the
+  command (`uv run x.py --with y`), the words are the command's. A package with only
+  some versions listed is named with a hint to pin a version that is not listed, or to
+  check it first with `hiveguard add uv …`. A listed one stops the command with exit 2 and the
   same block as pip (`uv add stopped before anything was downloaded: …`). Otherwise uv runs
   as typed after one yellow line: `⚠ hiveguard: partly checked: only the packages named
   (…) were checked …; their dependencies were NOT checked: the shell guard reads only the
@@ -383,7 +387,8 @@ Sourced in `~/.zshrc` (bash works too), the guard wraps `npm`, `pnpm`, `yarn`, `
   the whole tree checked before anything is installed, use `hiveguard add uv …`. Named as
   NOT checked: git, URL and path requirements, `name @ url`, editable installs,
   pyproject.toml, pylock.toml and `.py` inputs, an option the guard cannot read (and the
-  argument after it, which is still checked by name). Commands that name no package
+  argument after it, which is still checked by name; for `uv run` and `uvx` the word
+  after that too, and what follows is said to be unread). Commands that name no package
   (`uv sync`, `uv lock`, `uv run` without `--with`, script metadata, `uv tool upgrade
   --all`) run as typed with nothing said and no process started first; so do `uv
   --version` and `--help`. A script with a `#!/usr/bin/env -S uv run --script` line

@@ -1030,3 +1030,24 @@ and pass through.
   uv itself, so a check before uv sees the old tree; the honest version
   checks after the lock step, or says "lock older than pyproject.toml, NOT
   checked". Not built.
+
+Review fix wave (6 Dec 2026): `--with 'good, evil'` let the listed package
+through (the space after the comma glued " evil" to the piece before); pieces
+are now trimmed, only a piece starting with a version operator continues the
+specifier, and a piece inside an open `[extras]` bracket is also checked by
+name (fail-safe: an extra check can only stop a listed name). `uv pip sync
+<files>` is now checked like `-r` (pyproject.toml / pylock.toml named as NOT
+checked), superseding "not covered" above. The shell gate reads `uv run`'s
+`--with` only among uv's own options (up to the command word or `--`) and
+the second word of `uv tool` / `uv pip` only, so `uv run ./configure
+--with-ssl`, `uv run x.py --with y` and `uv tool uninstall run` start no
+process (and say nothing even with the list reader missing). After an option
+the check does not know, in `uv run` / `uvx`: the next word is checked by name
+and named as uncertain, the word after it (if not an option) is checked too,
+silently, and parsing stops there, saying what follows was not read; so
+`uvx --newbool ruff check` never treats `check` as the package and `uv run
+--newopt x.py --with evil` leaves the script's `--with` alone (a residual: if
+the unknown option did take `x.py` as its value, that `--with` is not
+checked, and the line says what follows was not read). `uv pip install` with
+some versions listed now hints "pin a version that is not listed, or in a uv
+project: hiveguard add uv add <name>", not `hiveguard add pip`.

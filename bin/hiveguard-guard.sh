@@ -34,7 +34,7 @@
 #                         Not covered: pipx, `pip download|wheel`.
 #   uv, uvx               only the packages NAMED, before uv runs: `uv add`,
 #                         `uv pip install`, `uv tool install|run|upgrade`,
-#                         `uvx`, `uv run --with`, and -r requirements.txt
+#                         `uvx`, `uv run --with`, `uv pip sync`, -r requirements.txt
 #                         files. A listed one stops the command (exit 2);
 #                         otherwise one yellow "partly checked" line: their
 #                         dependencies were NOT checked (for the whole tree:
@@ -501,7 +501,9 @@ _hg_guard_uv_wants() {
     case "${1-}" in ''|-V|--version|-h|--help) [ $# -le 1 ] && return 1 ;; esac
     return 0
   fi
-  for a in "$@"; do
+  # global options, then the subcommand word
+  while [ $# -gt 0 ]; do
+    a="$1"; shift
     if [ -n "$skip" ]; then skip=""; continue; fi
     case "$a" in
       --cache-dir|--color|--config-file|--directory|--project|--allow-insecure-host|--trusted-host) skip=1 ;;
@@ -513,9 +515,34 @@ _hg_guard_uv_wants() {
   done
   case "$sub" in
     add) return 0 ;;
-    pip) for a in "$@"; do [ "$a" = install ] && return 0; done ;;
-    tool) for a in "$@"; do case "$a" in install|run|upgrade) return 0 ;; esac; done ;;
-    run) for a in "$@"; do case "$a" in --with*|-w*) return 0 ;; --*) ;; -*w*) return 0 ;; esac; done ;;
+    tool|pip)
+      # the second subcommand word, after options (a value option here is
+      # unusual: its value is taken as the word, which only errs towards a
+      # check for install/run/upgrade/sync)
+      for a in "$@"; do
+        case "$a" in
+          -*) ;;
+          *) case "$sub:$a" in tool:install|tool:run|tool:upgrade|pip:install|pip:sync) return 0 ;; esac
+             return 1 ;;
+        esac
+      done ;;
+    run)
+      # --with/-w only among uv's own options: up to the command word or --.
+      # An option not known to take no value may take the next word as its
+      # value, so the word after it is not yet the command (errs towards a check).
+      for a in "$@"; do
+        if [ -n "$skip" ]; then skip=""; continue; fi
+        case "$a" in
+          --) return 1 ;;
+          --with|--with=*|--with-requirements|--with-requirements=*|--with-editable|--with-editable=*) return 0 ;;
+          --*=*) ;;
+          --frozen|--locked|--no-sync|--isolated|--no-project|--active|--all-extras|--all-packages|--no-dev|--dev|--exact|--gui-script|--module|--script|--upgrade|--refresh|--no-cache|--no-cache-dir|--quiet|--verbose|--offline|--no-config|--no-progress|--compile-bytecode|--no-editable|--no-env-file|--no-default-groups|--only-dev|--all-groups|--no-build|--no-index|--no-sources|--reinstall|--no-python-downloads|--managed-python|--no-managed-python|--system-certs) ;;
+          --*) skip=1 ;;
+          -*w*) return 0 ;;
+          -*) case "${a#-}" in *[!msUqvn]*) skip=1 ;; esac ;;
+          *) return 1 ;;
+        esac
+      done ;;
   esac
   return 1
 }

@@ -674,6 +674,15 @@ _pn_init() {
   : > "$WORK/cmd"; : > "$WORK/cmd-u"
 }
 
+# _pn_add_hint <name> — PN_ADD with @N@ replaced by the name, or the name
+# appended when PN_ADD has no @N@ ("hiveguard add pip <name>").
+_pn_add_hint() {
+  case "$PN_ADD" in
+    *@N@*) printf '%s' "${PN_ADD//@N@/$1}" ;;
+    *) printf '%s %s' "$PN_ADD" "$1" ;;
+  esac
+}
+
 # _pn_finish <why> <hint> [<reason when nothing was checkable>] — the names
 # collected ($WORK/cmd, $WORK/cmd-u and the requirement files already read)
 # against the list: 1 listed (the banner), 2 not checked (said), 3 the
@@ -709,7 +718,7 @@ _pn_finish() {
       if [ "$f" = names-x ]; then
         some="$some; some versions of $(clean "${h%%$'\t'*}") are on the list (${h#*$'\t'}): the version asked is not one of them as written"
       else
-        some="$some; some versions of $(clean "${h%%$'\t'*}") are on the list (${h#*$'\t'}): the version $PN_PICKS picks was NOT checked (to check first: $PN_ADD $(clean "${h%%$'\t'*}"))"
+        some="$some; some versions of $(clean "${h%%$'\t'*}") are on the list (${h#*$'\t'}): the version $PN_PICKS picks was NOT checked (to check first: $(_pn_add_hint "$(clean "${h%%$'\t'*}")"))"
       fi
     done
   done
@@ -839,7 +848,7 @@ _uv_kind() {
 # from pyproject.toml) or v (anything else).
 _uv_role() {
   UVR=v
-  case "$1:$2" in
+  case "${1/#pips/pipi}:$2" in
     run:--with|run:-w|tinst:--with|tinst:-w|tinst:--with-executables-from|trun:--with|trun:-w) UVR=with ;;
     trun:--from) UVR=req ;;
     *:--with-requirements|add:-r|add:--requirements|add:--requirement|pipi:-r|pipi:--requirements|pipi:--requirement) UVR=file ;;
@@ -866,20 +875,31 @@ _uv_req_at() {
     *) _uv_req "$1" ;;
   esac
 }
-# _uv_with <value> — --with a,b: split at commas, but a part that starts
-# with a version operator (rich>12,<13) or inside [extras] stays with the
-# one before.
+# _uv_with <value> — --with a,b: split at commas; spaces around a piece are
+# trimmed. A piece that starts with a version operator (rich>12,<13) can only
+# continue the specifier before it. Any other piece starts a new package,
+# except inside an open [extras] bracket, where it continues the one before
+# AND its leading name is also checked (silently, as uncertain): when unsure
+# whether a piece is a new package, it is checked by name as well — an extra
+# check can only stop a listed name, never let one through.
 _uv_with() {
-  local rest="$1," part cur="" open close
+  local rest="$1," part cur="" open close nm
   while [ -n "$rest" ]; do
     part="${rest%%,*}"; rest="${rest#*,}"
+    part="${part#"${part%%[![:space:]]*}"}"; part="${part%"${part##*[![:space:]]}"}"
+    [ -n "$part" ] || continue
     open="${cur//[!\[]/}"; close="${cur//[!\]]/}"
-    if [ -n "$cur" ] && { [ "${#open}" -gt "${#close}" ] || case "$part" in [\<\>=!~\ ]*) true ;; *) false ;; esac; }; then
+    case "$part" in
+      [\<\>=!~]*) if [ -n "$cur" ]; then cur="$cur,$part"; continue; fi ;;
+    esac
+    if [ -n "$cur" ] && [ "${#open}" -gt "${#close}" ]; then
       cur="$cur,$part"
-    else
-      [ -z "$cur" ] || _uv_req "$cur"
-      cur="$part"
+      nm="${part%%[!A-Za-z0-9._-]*}"
+      [ -z "$nm" ] || printf '%s\n' "$nm" >> "$WORK/cmd-u"
+      continue
     fi
+    [ -z "$cur" ] || _uv_req "$cur"
+    cur="$part"
   done
   [ -z "$cur" ] || _uv_req "$cur"
 }
@@ -888,7 +908,7 @@ _uv_with() {
 _uv_file() {
   case "$2" in
     -) _pn_unread "-" ;;
-    *.toml|*.py|*.pyw|setup.cfg|*/setup.cfg) _pn_odd "$1 $2 (not a requirements.txt file)" ;;
+    *.toml|*.py|*.pyw|setup.cfg|*/setup.cfg) _pn_odd "${1:+$1 }$2 (not a requirements.txt file)" ;;
     *) _pn_req "$2" "$PWD" 1 ;;
   esac
 }
@@ -942,7 +962,10 @@ check_uv() {
   case "$sub:$sub2" in
     add:) mode=add; vals="$UV_VAL_ADD"; picks="hiveguard add uv add"
           hint="for the whole tree first: hiveguard add uv add <package…>" ;;
-    pip:install) mode=pipi; vals="$UV_VAL_PIP"; picks="hiveguard add pip" ;;
+    pip:install) mode=pipi; vals="$UV_VAL_PIP"
+          picks="pin a version that is not listed, or in a uv project: hiveguard add uv add @N@" ;;
+    pip:sync) mode=pips; vals="$UV_VAL_PIP"
+          picks="pin a version that is not listed, or in a uv project: hiveguard add uv add @N@" ;;
     tool:install) mode=tinst; vals="$UV_VAL_TINST"
           hint="for the whole tree first: hiveguard add uv <package> [--with <package>]" ;;
     tool:run) mode=trun; vals="$UV_VAL_TRUN"
@@ -963,6 +986,21 @@ check_uv() {
              -*) ;;
              *) _pn_odd "$a (after $unk)"
                 case "$a" in *$'\n'*|*$'\r'*) ;; *) printf '%s\n' "$a" >> "$WORK/cmd-u" ;; esac
+                # uv run / uvx: this word is the unknown option's value or
+                # already the command. If the next word is not an option it
+                # may be the command: checked too (silently, uncertain).
+                # Either way parsing stops here: what follows belongs to the
+                # command, and is said to be unread.
+                if [ "$mode" = run ] || [ "$mode" = trun ]; then
+                  if [ "$i" -lt "$n" ]; then
+                    case "${A[$i]}" in
+                      -*|*$'\n'*|*$'\r'*) ;;
+                      *) printf '%s\n' "${A[$i]}" >> "$WORK/cmd-u" ;;
+                    esac
+                    _pn_odd "what follows $a (the command's or uv's: not read)"
+                  fi
+                  dd=stop; break
+                fi
                 continue ;;
            esac ;;
       esac
@@ -1004,6 +1042,7 @@ check_uv() {
     # a positional argument
     case "$mode" in
       add|pipi|tupg) _uv_req "$a" ;;
+      pips) _uv_file "" "$a" ;;
       tinst) _uv_req_at "$a" ;;
       run) break ;;                       # the command: the rest is its own
       trun) cmdword="$a"; break ;;
@@ -1020,6 +1059,7 @@ check_uv() {
     return 4
   fi
   PN_STOP="$label stopped before anything was downloaded:"; PN_STOP_END="Nothing was installed."
+  case "$picks" in *@N@*) ;; *) picks="$picks @N@" ;; esac
   PN_RUNS="uv runs as typed"; PN_PICKS=uv; PN_ADD="$picks"; PN_TYPED=1
   _pn_finish "the shell guard reads only the command line, not what uv resolves" "$hint" \
     "$label named no package hiveguard can check by name"

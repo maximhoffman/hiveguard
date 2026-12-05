@@ -727,7 +727,12 @@ for sh in bash zsh; do
              "uv|add|--python|3.12|bad-all" "uv|add|-p|3.12|bad-all" "uv|add|--dev|-m|sys_platform=='x'|bad-all" \
              "uv|pip|install|-e|./x|Evil_Py==1.0.0" "uv|add|bad-all[extra]>=1;python_version<'4'" \
              "uv|tool|run|--from|bad-all==2|x" "uv|add|--mystery|bad-all" "uv|--mystery|add|bad-all" \
-             "uv|pip|install|--no-binary|six|bad-all" "uvx|-p|3.12|bad-all"; do
+             "uv|pip|install|--no-binary|six|bad-all" "uvx|-p|3.12|bad-all" \
+             "uvx|--with|six, bad-all|ruff" "uvx|--with|six ,bad-all|ruff" "uvx|--with|six>1, bad-all|ruff" \
+             "uvx|--with|six[a,b],bad-all|ruff" "uv|run|--with|six, bad-all|x.py" \
+             "uv|tool|install|six|--with|six>1, bad-all" "uv|pip|sync|req.txt" "uv|pip|sync|-q|req.txt" \
+             "uvx|--newbool|bad-all|check" "uvx|--newval|v|bad-all" "uv|run|-p|3.12|--with|bad-all|x.py" \
+             "uv|-q|tool|install|bad-all"; do
     IFS='|' read -r -a argv <<<"$cmd"
     gb $sh "${argv[@]}"
     check "$sh: ${cmd//|/ }: stopped before ${argv[0]} runs" "2|0|0" "$RC|$(stub_calls uv)|$(stub_calls uvx)"
@@ -775,12 +780,36 @@ for sh in bash zsh; do
   check "$sh: … the version uv picks" 'has "; some versions of some_py are on the list (1.0, 2.0): the version uv picks was NOT checked (to check first: hiveguard add uv some_py);"'
   gb $sh uvx some-py@1.0
   check "$sh: uvx name@<listed version>: stopped" "2|0" "$RC|$(stub_calls uvx)"
+  gb $sh uv pip install some_py
+  check "$sh: uv pip install, some versions listed: runs as typed" "0|1" "$RC|$(stub_calls uv)"
+  check "$sh: … the hint stays with uv (not hiveguard add pip)" 'has "the version uv picks was NOT checked (to check first: pin a version that is not listed, or in a uv project: hiveguard add uv add some_py)" && ! has "hiveguard add pip"'
   rm -f "$LIST/b.json"
+
+  # fix wave (review, 6 Dec 2026): --with pieces, uv pip sync, unknown options
+  gb $sh uvx --with 'six>=1,<2' ruff
+  check "$sh: --with 'six>=1,<2': one package, no block" "0|1" "$RC|$(stub_calls uvx)"
+  check "$sh: … nothing named as not checked" '! has "not checkable by name" && has "named (six, ruff)"'
+  printf 'six\n' > "$P/ok.txt"
+  gb $sh uv pip sync ok.txt
+  check "$sh: uv pip sync <clean file>: partial line, runs" "0|1" "$RC|$(stub_calls uv)"
+  check "$sh: … names the file's package" 'has "only the packages named (six) were checked"'
+  printf '[project]\nname = "x"\n' > "$P/pyproject.toml"
+  gb $sh uv pip sync pyproject.toml
+  check "$sh: uv pip sync pyproject.toml: not checked, runs" "0|1" "$RC|$(stub_calls uv)"
+  check "$sh: … the line" 'has "not checked: uv pip sync named no package hiveguard can check by name; not checkable by name: pyproject.toml (not a requirements.txt file)"'
+  rm -f "$P/pyproject.toml" "$P/ok.txt"
+  gb $sh uvx --newbool ruff check
+  check "$sh: uvx --newbool ruff check: runs, check is not a package" "0|1" "$RC|$(stub_calls uvx)"
+  check "$sh: … ruff uncertain, check never named" 'has "ruff (after --newbool)" && ! has "check (" && ! has "named (check" && ! has ", check"'
+  gb $sh uv run --newopt x.py --with bad-all
+  check "$sh: uv run --newopt x.py --with x: the --with is the script's, runs" "0|1" "$RC|$(stub_calls uv)"
 
   # pass-through: byte for byte the same as without the guard, nothing said
   for cmd in "uv|sync" "uv|run|script.py|arg|a b" "uv|--version" "uv|lock" "uv|pip|list" "uv|pip|compile|req.txt" \
              "uv|venv" "uv|python|install|3.12" "uv|help|add" "uv|tree" "uv|remove|six" "uv|add|--help" \
-             "uv|run|--python|3.12|x.py|--with|y" "uvx|--version" "uvx" "uv" "uv|tool|list" "uv|-q|sync"; do
+             "uv|run|--python|3.12|x.py|--with|y" "uvx|--version" "uvx" "uv" "uv|tool|list" "uv|-q|sync" \
+             "uv|run|./configure|--with-ssl" "uv|run|x.py|--with|y" "uv|tool|uninstall|run" \
+             "uv|pip|uninstall|install" "uv|run|--frozen|x.py|-w|y"; do
     IFS='|' read -r -a argv <<<"$cmd"
     UVEXIT=7 UVSTDIN=1 gpy $sh none "in 1
 in 2" "${argv[@]}"; want="$RC|$OUT"
@@ -788,6 +817,18 @@ in 2" "${argv[@]}"; want="$RC|$OUT"
 in 2" "${argv[@]}"
     check "$sh: ${cmd//|/ }: passed through untouched (output, stdin, exit code)" "$want" "$RC|$OUT"
   done
+  # the same with the list reader missing: a pass-through never reaches it
+  mkdir -p "$SB/lonely"; cp "$GUARD" "$SB/lonely/hiveguard-guard.sh"
+  for cmd in "uv|run|./configure|--with-ssl" "uv|run|x.py|--with|y" "uv|tool|uninstall|run" "uv|sync"; do
+    IFS='|' read -r -a argv <<<"$cmd"
+    UVEXIT=7 gpy $sh none "" "${argv[@]}"; want="$RC|$OUT"
+    G0="$GUARD"; GUARD="$SB/lonely/hiveguard-guard.sh"
+    UVEXIT=7 gpy $sh guard "" "${argv[@]}"
+    GUARD="$G0"
+    check "$sh: ${cmd//|/ }, list reader missing: untouched, nothing said" "$want" "$RC|$OUT"
+  done
+  UVEXIT=0 G0="$GUARD"; GUARD="$SB/lonely/hiveguard-guard.sh"; gpy $sh guard "" uv add six; GUARD="$G0"
+  check "$sh: (control) uv add with the reader missing says not checked" 'has "list reader is missing"'
   # the exit code of uv after a check is uv's own
   UVEXIT=5 gb $sh uv add six
   check "$sh: uv add <clean>: uv's own exit code" "5" "$RC"
