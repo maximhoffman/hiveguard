@@ -596,6 +596,34 @@ published between the check and the install brings in is covered only by the
    read bumblebee's folder is rebased onto this folder before it is merged;
    no text about bumblebee goes to main with it.
 
+## The bounded run no longer costs a whole second per call, 2026-12-05
+
+`run_bounded` started its command in the background and checked once a second
+whether it had ended, so every bounded call took at least 1 s, even one that
+ended in 10 ms; one `hiveguard add` makes several. Now a runner writes the
+command's pid and, when it ends, its exit status on a pipe; the watchdog
+reads that pipe with `read -t <limit>`. The status line ends the wait at once;
+when the limit passes first the watchdog stops the process tree (TERM, 1 s,
+KILL, then 124, as before). The limit is never shortened; the exit status, the
+two output files and the silence on the terminal are unchanged. No fractional
+`sleep` and no timer process are needed.
+
+The first version of this fix (commit 1ecf430) cancelled a sleeping watchdog
+with a trapped signal. A signal that arrived just before the watchdog blocked
+in `wait` ran its trap only after the whole limit: 38 of 1000 fast calls with a
+3 s limit waited the full 3 s, and 15 of 300 with a 23 s limit (3 of them also
+returned a false non-zero status). A coordinator's run of the gate suite hit
+it once and waited 4711 s. A second attempt (STOP, then kill the timer, then
+CONT) left 31 orphan timers in 1000 calls on Linux: STOP takes effect
+asynchronously. The pipe version: 0 hangs in 5000 calls on macOS and 3000 in
+the `bash:3.2` image (busybox `sleep`, `pgrep`); 20 rounds of a TERM-proof
+command at a 1 s limit and of a command ending 1 s before a 2 s limit gave the
+right status every time, on both. Test 19g guards it.
+
+Measured on an Apple M4 Max: `tests/add-go.test.sh` 586 s before, 116 s
+after; checks over 2 s 104 before, 3 after (the time-limit test and load
+noise).
+
 ## Composer: trusted plugins from the user's settings (16.3, variant 2, second half), 2026-12-05
 
 Open point (2) of the "allowed plugin that is installed nowhere" section is
