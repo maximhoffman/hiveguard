@@ -42,6 +42,17 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **The installer stops when a required tool is missing.** Without `jq` or
+  `osv-scanner`, `./install.sh` used to print "Resolve the above, then re-run"
+  and link everything anyway. It now names the missing tool, prints the
+  command that installs it and exits 1 before anything is linked.
+  `hiveguard update` re-runs the installer, so it stops the same way. A
+  missing optional tool (`brew`, `gh`) is one line and the install goes on;
+  the installer no longer asks to re-run because of it.
+- **`hiveguard --version` works without git.** Installed from a source archive
+  (no `VERSION` file, no `.git`), it printed git's "not a git repository"
+  error and exited 128. It now prints "version unknown" with the reason and
+  exits 0.
 - **The shell guard checks against hiveguard's own list and no longer needs
   bumblebee.** The file is now `hiveguard-guard.sh`.
   - A listed version, or a package with every version listed, is stopped
