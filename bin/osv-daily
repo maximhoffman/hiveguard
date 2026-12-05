@@ -2212,6 +2212,14 @@ fi
 # surface a real scanner failure instead of the silent 0 it would otherwise
 # become. Non-interactive runs (launchd, pipes, any redirect) stay silent, but
 # their stderr is captured too, so a failure can be recorded (see below).
+# OSV refusing this network address (osv-refusal.sh): loaded once, here, for
+# both the progress branch and the failure record below, so both use the same
+# rule. Only if the file exists: without it no failure is called a refusal.
+_have_refusal=0
+if [ -f "$(dirname "$0")/osv-refusal.sh" ]; then
+  # shellcheck source=osv-refusal.sh
+  . "$(dirname "$0")/osv-refusal.sh" && _have_refusal=1
+fi
 SHOW_PROGRESS=0
 { [ -t 1 ] && [ -t 2 ]; } && SHOW_PROGRESS=1
 [ "$probe_flag" = 1 ] && SHOW_PROGRESS=0   # a background probe animates nothing
@@ -2245,8 +2253,13 @@ if [ "$SHOW_PROGRESS" = 1 ]; then
   # silent 0 the non-interactive path yields. Then fall through to the shared
   # empty-JSON fallback: report + state still get written, osv-daily still 0.
   if [ "$scan_rc" -gt 1 ] || [ ! -s "$JSON" ]; then
-    echo "⚠ osv-scanner exited with code $scan_rc — previous report and state kept. Last output:" >&2
-    grep -v '^Scanned ' "$ERRFILE" 2>/dev/null | tail -5 >&2 || true
+    # A recognised refusal's last output is Google's HTML page: the lines
+    # printed after the failure below say it plainly instead. Anything else,
+    # a 403 page for another path included, keeps the scanner's last lines.
+    if ! { [ "$_have_refusal" = 1 ] && hg_osv_refused "$ERRFILE"; }; then
+      echo "⚠ osv-scanner exited with code $scan_rc — previous report and state kept. Last output:" >&2
+      grep -v '^Scanned ' "$ERRFILE" 2>/dev/null | tail -5 >&2 || true
+    fi
   fi
 else
   osv-scanner scan source --recursive --format json "${EXCLUDE_ARGS[@]}" "${OSV_TARGETS[@]}" > "$JSON" 2>"$ERRFILE" || scan_rc=$?
@@ -2263,7 +2276,16 @@ SCAN_OK=0
 # so the next good scan would report every finding as new. No report, state,
 # markers, coverage or notification; exit 0 so launchd sees no crash loop.
 if [ "$probe_flag" = 0 ] && [ "$SCAN_OK" = 0 ]; then
-  _first_err="$(RUN="$RUN" ERRFILE="$ERRFILE" SCAN_RC="$scan_rc" STARTED="$STARTED" \
+  # OSV refusing this network address (osv-refusal.sh): its stderr is Google's
+  # HTML error page, so the plain message and one probe line replace it in the
+  # run file, the log line and the printed lines. Any other failure keeps the
+  # scanner's own last lines, and nothing is probed.
+  _refused=""
+  if [ "$_have_refusal" = 1 ] && hg_osv_refused "$ERRFILE"; then
+    _refused="$(hg_osv_refused_msg)
+$(hg_osv_probe)"
+  fi
+  _first_err="$(RUN="$RUN" ERRFILE="$ERRFILE" SCAN_RC="$scan_rc" STARTED="$STARTED" REFUSED="$_refused" \
     STAMP="$STAMP" TARGET="$TARGET_STR" python3 <<'PYEOF' 2>/dev/null
 import json, os, time
 run = os.environ["RUN"]
@@ -2273,6 +2295,8 @@ try:
 except Exception:
     lines = []
 lines = [l for l in lines if l.strip() and not l.startswith("Scanned ")][-5:]
+if os.environ.get("REFUSED"):
+    lines = [l for l in os.environ["REFUSED"].split("\n") if l.strip()]
 prev = None
 try:
     with open(run) as f:
@@ -2293,12 +2317,16 @@ tmp = run + ".tmp"
 with open(tmp, "w") as f:
     json.dump(doc, f, indent=2)
 os.replace(tmp, run)
-print(lines[0] if lines else "no output")
+print(" ".join(lines) if os.environ.get("REFUSED") else (lines[0] if lines else "no output"))
 PYEOF
   )" || true
   [ -n "$_first_err" ] || _first_err="no output"
   echo "[$STAMP] FAILED rc=$scan_rc ($_first_err)" >> "$LOGDIR/osv-daily.log"
-  echo "✖ scan failed (rc=$scan_rc) — previous report and state kept"
+  # 127 is osv-scanner's own code for a general error, not "command not found".
+  _rc_text="rc=$scan_rc"
+  [ "$scan_rc" = 127 ] && _rc_text="rc=127, osv-scanner's code for a general error"
+  echo "✖ scan failed ($_rc_text) — previous report and state kept"
+  [ -z "$_refused" ] || printf '%s\n' "$_refused" | sed 's/^/  /'
   exit 0
 fi
 [ -s "$JSON" ] || { echo '{"results":[]}' > "$JSON"; }

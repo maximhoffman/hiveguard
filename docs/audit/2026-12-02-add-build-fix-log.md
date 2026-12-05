@@ -750,3 +750,52 @@ plugin whose exact name is trusted; kept closed on purpose until decided.
   A path with spaces is recognised (each prefix of the command line that ends
   at a space is tried); a guard linked from `~/bin`, a linked `safe-add` and a
   linked folder all resolve to the same real file (tests in guard.test.sh).
+
+## OSV refusing the network address: said plainly, 2026-12-05
+
+**Measured.** With the owner's VPN on, POST `/v1/query` and `/v1/querybatch` on
+`api.osv.dev` over IPv4 got HTTP 403 with Google's HTML error page; the same
+request with `curl -6` got 200, a GET of `/v1/vulns/<id>` got 200 over IPv4,
+and with the VPN off everything was 200. osv-scanner prints `client error:
+status="403 Forbidden" body=<!DOCTYPE html>…` and the whole page, and exits
+127. The 127 is osv-scanner's own code for a general error (2.7.0: a bad
+`--format` also exits 127), not the shell's "command not found". The daily
+scan failed from 22 Nov to 5 Dec with a line of the page's CSS as its reason,
+and `hiveguard scan` threw stderr away and said "done".
+
+**Built.** `bin/osv-refusal.sh` recognises the refusal (Google's 403 page for an
+OSV `/v1/` path, nothing looser), gives one plain message, and runs one probe:
+a fixed lodash 4.17.20 query, no project data, over `-4` and over `-6`, 5 s
+each, giving one line such as "Over IPv6 OSV answers; over IPv4 it refuses."
+The probe runs only after a recognised refusal. `daily`: the `FAILED` log line,
+`osv-run.json`'s error (so `hiveguard status`) and the printed lines carry the
+message and the probe line; the printed line explains 127. `scan`: any scanner
+failure is reported (its first error line, or the refusal message) and the run
+ends with exit 1 instead of "done". `add`: the not-checked reason names the
+refusal; outcome, exit code, retries and fail-closed stops are unchanged.
+Tests: `tests/osv-refused.test.sh`, `tests/add-gate.test.sh` (3, 3b, 3c, 4, x20).
+
+**Review fix wave.** The probe now passes `-q` as curl's very first argument
+(only there does curl skip `~/.curlrc`, whose proxy or `--resolve` lines could
+send the probe along another path than the scan); the test stub checks it.
+`daily` in a terminal hid its "Last output" lines for any Google "does not have
+permission" page, a looser rule than the one used for the failure record; it
+now loads the helper once and uses the same strict rule in both places, so a
+403 page for another path keeps the scanner's last lines (tested through
+script(1), which gives it a terminal). `scan` survives a missing helper (a
+leftover `~/bin/deps-audit` copy): a scanner failure is still reported with
+the generic line and exit 1. Its error line now also drops DEL, byte-wise in
+the C locale. New tests: exit 128 counts as an answer, ESC and DEL never reach
+the output, and two near misses (a 429 page for a `/v1/` path, a 403 page for
+another path) are not called a refusal.
+
+**Not built: retry over IPv6.** osv-scanner 2.7.0 has no flag or environment
+variable for the address family or the API host (`scan --help`; the API base
+`https://api.osv.dev` is a constant in the binary), and Go's resolver has no
+"prefer IPv6" switch. Forcing it would need a local proxy, `/etc/hosts` or
+resolver changes, all ruled out. **Not built either: offline databases** as a
+fallback (`--offline-vulnerabilities --download-offline-databases`): the
+download comes from a different host (Google Cloud Storage, not the refused
+API) and could work behind the VPN, but it is a large per-ecosystem download
+and changes what a scan means (data as old as the last download); worth a
+separate decision.
