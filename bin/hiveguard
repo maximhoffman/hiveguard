@@ -78,7 +78,9 @@ case "$cmd" in
       echo "⚠ git pull could not fast-forward — resolve it manually in $REPO" >&2; exit 1
     fi
     echo "🔧 Re-running the installer (symlinks + launchd agent)"
-    "$REPO/install.sh" "$@"
+    # An update never asks about the shell profile: it writes there only when
+    # given --wire-shell, and otherwise warns if the guard is not connected.
+    HIVEGUARD_INSTALL_FROM_UPDATE=1 "$REPO/install.sh" "$@"
     echo "✅ Updated. A new report appears on the next scan (or run: hiveguard daily)"
     ;;
   version|--version|-v)

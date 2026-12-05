@@ -972,3 +972,48 @@ Review fix wave (same day):
 - `hiveguard add pip` notes now say the guard does not see that install
   (pip runs by the interpreter's full path), instead of "does not cover
   'python -m pip'".
+
+## The installer connects the shell guard itself, 2026-12-06
+
+The fresh-install check of 5 Dec 2026 found that install.sh put every file in
+place but left the shell guard unconnected: the user had to add a line to the
+shell profile by hand, a clean Mac has no ~/.zshrc, and the instruction was
+one line among many. The user could believe installs were checked while
+nothing was.
+
+Owner decision (6 Dec 2026): the installer asks and connects the guard
+itself. It shows the exact lines and the file, asks for consent, and appends
+them between markers; when the guard ends up NOT connected, it says so loudly
+at the end.
+
+Built:
+- Connected means a line, not commented out, that sources
+  hiveguard-guard.sh or its former name bumblebee-guard.sh, in the login
+  shell's startup files (zsh: .zshenv/.zprofile/.zshrc/.zlogin in
+  $ZDOTDIR or ~; bash: ~/.bash_profile, ~/.bash_login, ~/.profile,
+  ~/.bashrc). A connected profile is never changed.
+- The file written: zsh → $ZDOTDIR/.zshrc or ~/.zshrc; bash → the first of
+  ~/.bash_profile, ~/.bash_login, ~/.profile that exists, else
+  ~/.bash_profile. macOS terminals open login shells, and a login bash reads
+  only that first file, not ~/.bashrc. Another shell: nothing written.
+- The block: `# >>> hiveguard shell guard >>>`, the README's PATH line (only
+  when ~/bin is not on PATH), `source "$HOME/bin/hiveguard-guard.sh"`,
+  `# <<< hiveguard shell guard <<<`. Appended only (a final newline added
+  first when missing), written through a symlinked profile, never twice (a
+  file that already has the begin marker gets no second block).
+- On a terminal: the file and block are shown, then `Connect the shell guard
+  now? [Y/n]` (Enter = yes). Without a terminal: nothing written unless
+  --wire-shell; --no-wire-shell skips the question.
+- `hiveguard update` never asks (HIVEGUARD_INSTALL_FROM_UPDATE=1): it writes
+  only with --wire-shell and otherwise shows the warning while the guard is
+  not connected. A user who said no sees the warning on each update, which
+  is the owner's "say so loudly"; there is no prompt to nag.
+- Not connected for any reason (no, no terminal, flag, other shell, a file
+  that cannot be written, a gutted block): a red framed block is the last
+  thing the installer prints, with the reason and the lines to add.
+- There is no uninstall script; the README says to delete the marked block.
+  Homebrew installs do not run install.sh; the formula's caveats still give
+  the line by hand.
+- Tests: tests/install.test.sh section C (HIVEGUARD_INSTALL_ASSUME_TTY=1 is
+  the test seam for the prompt; `hiveguard update` is run from a copy with a
+  stub git).

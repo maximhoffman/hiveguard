@@ -134,11 +134,44 @@ out:
 
 You can always change or remove the schedule afterwards with `hiveguard schedule`.
 
-**`~/bin` must be on your `PATH`.** If it isn't (the installer warns you), the commands
-only resolve by full path. Add this to your `~/.zshrc` and open a new terminal:
+**Connecting the shell guard (and `~/bin` on your `PATH`).** The shell guard checks
+installs typed in the terminal, but only once your shell profile loads it, and the
+commands only resolve by name once `~/bin` is on your `PATH`. Run on a terminal, the
+installer shows the file and the exact lines and asks `Connect the shell guard now?
+[Y/n]`; on yes it appends them to the end of that file between two marker lines:
 
 ```bash
-export PATH="$HOME/bin:$PATH"
+# >>> hiveguard shell guard >>>
+export PATH="$HOME/bin:$PATH"            # only when ~/bin is not on PATH yet
+source "$HOME/bin/hiveguard-guard.sh"
+# <<< hiveguard shell guard <<<
+```
+
+Then open a new terminal (the one you ran the installer in is not guarded yet).
+
+- **Which file:** your login shell decides. zsh → `~/.zshrc` (`$ZDOTDIR/.zshrc` when
+  `ZDOTDIR` is set). bash → `~/.bash_profile`, or `~/.bash_login` / `~/.profile` when
+  that is the one you have: macOS terminals open login shells, which read that file
+  and not `~/.bashrc`. Any other shell → nothing is written (the guard is zsh/bash only).
+- **Already connected:** a line that sources `hiveguard-guard.sh` or its former name
+  `bumblebee-guard.sh` (not commented out) counts, and the file is left as it is. A
+  second run never adds a second block.
+- **Your file stays yours:** the block is only appended; existing lines are never
+  changed or reordered, a symlinked profile (dotfiles repo) is written through the
+  link, and a file that cannot be written is left alone.
+- **Without a terminal** (a script, CI) nothing is written unless you pass
+  `--wire-shell`; `--no-wire-shell` skips the question. `hiveguard update` never asks:
+  it writes only with `--wire-shell`.
+- **When the guard ends up not connected** (you said no, no terminal, another shell, an
+  unwritable file), the installer's last output is a warning block saying installs are
+  NOT checked, with the lines to add by hand. `hiveguard update` repeats it while the
+  guard stays unconnected.
+- **To disconnect:** delete the lines from `# >>> hiveguard shell guard >>>` to
+  `# <<< hiveguard shell guard <<<`. There is no uninstall script.
+
+```bash
+./install.sh --wire-shell      # connect without asking
+./install.sh --no-wire-shell   # leave the shell profile alone (the warning still shows)
 ```
 
 A source install pulls the required tools yourself:
@@ -198,7 +231,9 @@ Everything below is **optional but recommended**:
 - **The shell guard** — checks `npm`, `pnpm`, `yarn`, `bun`, `pip` (also `pip3` and
   `python3 -m pip`), `go` and `cargo` installs typed in the terminal against
   [hiveguard's list of compromised packages](#hiveguards-list-of-compromised-packages).
-  It is part of hiveguard (no separate tool); source it in your shell:
+  It is part of hiveguard (no separate tool). A source install offers to connect it
+  to your shell profile ([see above](#from-source--development)); otherwise source it
+  in your shell yourself:
 
   ```bash
   # ~/.zshrc
@@ -390,8 +425,8 @@ Sourced in `~/.zshrc` (bash works too), the guard wraps `npm`, `pnpm`, `yarn`, `
 `~/bumblebee-src` catalogue, and `BB_CATALOG` is no longer read (hiveguard says so once
 when it is set). The guard's file is now `hiveguard-guard.sh`; an existing
 `source …/bumblebee-guard.sh` line in `~/.zshrc` keeps working, because that file now
-only loads the new guard. Nothing edits `~/.zshrc` for you; `hiveguard doctor` suggests
-the new line. To keep entries from an old catalogue, copy its `*.json` files into
+only loads the new guard: the installer counts it as connected and leaves the file
+alone, and `hiveguard doctor` suggests the new line. To keep entries from an old catalogue, copy its `*.json` files into
 `~/.hiveguard/compromised/`.
 
 ---
