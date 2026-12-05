@@ -3,8 +3,10 @@
 # *.test.sh). bash 3.2, safe under `set -u`.
 #
 # What a test gets:
-#   add_sandbox                 temp dir $SB with a copy of bin/ (the bumblebee
-#                               guard file as shipped), HOME=$SB/home,
+#   add_sandbox                 temp dir $SB with a copy of bin/ (the shell
+#                               guard as shipped), HOME=$SB/home (so the list of
+#                               compromised packages is $SB/home/.hiveguard/
+#                               compromised, absent until a test writes it),
 #                               HIVEGUARD_TOOL_PATH=$STUBS, cleanup trap.
 #                               HG_TEST_PATH = "$STUBS:$SB/sysbin": stubs plus
 #                               links to the system tools a run needs (jq from
@@ -90,6 +92,7 @@ add_sandbox() {
   export HIVEGUARD_STATE="$HOME/.hiveguard/osv-last-scan.json"
   export HIVEGUARD_ACKS="$HOME/.hiveguard/osv-acks.json"
   export HIVEGUARD_CONFIG="$HOME/.hiveguard/config"
+  unset BB_CATALOG HIVEGUARD_COMPROMISED HIVEGUARD_COMPROMISED_DOWNLOAD HIVEGUARD_GUARD_CONTEXT
   for t in $_ADD_TOOLS; do
     p="$(PATH="$_ADD_REAL_PATH" type -P "$t" 2>/dev/null)" || continue
     [ -n "$p" ] || continue

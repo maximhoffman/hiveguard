@@ -6,8 +6,10 @@
 # (add-resolve-node.sh, -pip.sh, …): its two functions return what the SR_*
 # variables say. The gate (bin/add-gate.sh) and the project helper
 # (bin/add-project.sh) are the real files; osv-scanner and the install
-# command are stubs. The bumblebee guard is the shipped file, untouched: in the
-# isolated HOME it says "Gate skipped" and passes the stub through.
+# command are stubs. The shell guard is the shipped file, untouched: after a
+# check it steps aside with one line ("the shell guard steps aside"); for an
+# unchecked install the isolated HOME has no list folder, so it says
+# "hiveguard: not checked" and passes the stub through as typed.
 #
 # Fully offline; nothing outside the sandbox is written.
 #
@@ -88,8 +90,8 @@ hg_plan_@FAM@() {
 hg_resolve_@FAM@() {
   _sr_rec resolve
   local lock b mode h
-  # Packages found in the bumblebee guard's catalogue (pip, design 16.6):
-  # SR_GUARD words, each "name@version", all from one catalogue file.
+  # Packages found on hiveguard's list of compromised packages (pip, design
+  # 16.6): SR_GUARD words, each "name@version", all from one list file.
   if [ -n "${SR_GUARD:-}" ]; then
     GUARD_HITS=()
     for h in $SR_GUARD; do GUARD_HITS+=("$h"$'\t'"/cat/x.json"); done
@@ -248,6 +250,8 @@ t() {  # label command… — ok when the command succeeds
   fi
 }
 cond() { eval "$1"; }   # one shell condition as a single argument of t
+G_ASIDE="hiveguard: the shell guard steps aside: hiveguard add checks this install itself"
+G_NCHK="⚠ hiveguard: not checked: "
 out_line() { printf '%s\n' "$ADD_OUT" | grep -F -x -q -- "$1"; }       # an exact stdout line
 any_has()  { printf '%s\n%s\n' "$ADD_OUT" "$ADD_ERR" | grep -F -q -- "$1"; }
 no_text()  { ! any_has "$1"; }
@@ -332,9 +336,13 @@ for state in clean warn crit mal unchecked nothing; do
     esac
     [ "$state" = clean ] || t "$c no line says clean" no_text "clean"
     # the guard is sourced only in the install branch
-    if [ "$want_inst" = no ]; then t "$c guard not sourced" no_text "Gate skipped"
-    else t "$c guard sourced for the install" err_has "Gate skipped"
-    fi
+    case "$want_inst" in
+      no)        t "$c guard not sourced" no_text "$G_ASIDE"
+                 t "$c … no guard check either" no_text "$G_NCHK" ;;
+      checked)   t "$c guard sourced, steps aside after the check" err_has "$G_ASIDE" ;;
+      unchecked) t "$c guard sourced, checks the unchecked install" err_has "$G_NCHK"
+                 t "$c … does not step aside" no_text "$G_ASIDE" ;;
+    esac
     # override and end lines
     case "$col" in co|coboth) t "$c check-only line" out_line "$L_CO" ;; *) t "$c no check-only line" no_text "$L_CO" ;; esac
     case "$state:$col" in
@@ -382,13 +390,13 @@ fresh; osv clean
 ADD_RC=0
 PATH="$HG_TEST_PATH" bash "$SB/bin/safe-add" npm left-pad > "$SB/merged" 2>&1 || ADD_RC=$?
 inst_ln="$(grep -n -F -- '→ installing' "$SB/merged" | head -n 1 | cut -d: -f1)"
-gate_ln="$(grep -n -F -- 'Gate skipped' "$SB/merged" | head -n 1 | cut -d: -f1)"
+gate_ln="$(grep -n -F -- "$G_ASIDE" "$SB/merged" | head -n 1 | cut -d: -f1)"
 t "merged run: installing line present" [ -n "$inst_ln" ]
 t "merged run: guard line present" [ -n "$gate_ln" ]
 t "guard line never before the installing line" [ "${gate_ln:-0}" -gt "${inst_ln:-999999}" ]
 
 # --- 3. loading: missing files, an empty tree, a resolver missing a function ---------
-for f in add-resolve-node.sh add-gate.sh add-project.sh add-compare.sh; do
+for f in add-resolve-node.sh add-gate.sh add-project.sh add-compare.sh add-catalogue.sh; do
   fresh; osv clean
   mv "$SB/bin/$f" "$SB/bin/$f.away"
   run_add npm left-pad
@@ -512,7 +520,8 @@ t "usage runs nothing" [ ! -e "$STUBS/sr.calls" ]
 run_add --help;                check "--help → exit 0" 0 "$ADD_RC"
 t "--help prints the header" any_has "Exit codes:"
 t "--help states the position rule" any_has "only before the manager name or right after it"
-t "--help names npm, pnpm, bun for the guard" any_has "(npm, pnpm, bun)"
+t "--help says the shell guard steps aside after a check" any_has "guard steps aside with one line"
+t "--help says add never downloads the list" any_has "never downloads the list"
 t "--help: a flag after the package is the manager's, with the example" \
   any_has "hiveguard add npm left-pad --force   passes --force to npm;"
 t "--help: the same flag before the package is hiveguard's" \
@@ -876,22 +885,22 @@ for m in pnpm yarn bun; do
   t "[$m] … nothing installed" installed_not
 done
 
-L_NOGUARD="bumblebee guard not found — installing without it"
+L_NOGUARD="hiveguard's shell guard not found — installing without it"
 fresh; osv clean
 run_add npm left-pad
 t "guard present → no guard-missing line" no_text "$L_NOGUARD"
-mv "$SB/bin/bumblebee-guard.sh" "$SB/guard.away"
+mv "$SB/bin/hiveguard-guard.sh" "$SB/guard.away"
 fresh; osv clean
 run_add npm left-pad
 check "guard absent → still installs" "install left-pad " "$(npm_argv)"
 t "… the guard-missing line" out_line "$L_NOGUARD"
 t "… after the installing line" \
   cond '[ "$(line_no "$L_NOGUARD")" -gt "$(line_no "→ installing: npm install left-pad")" ]'
-printf 'npm() {\n' > "$SB/bin/bumblebee-guard.sh"
+printf 'npm() {\n' > "$SB/bin/hiveguard-guard.sh"
 fresh; osv clean
 run_add npm left-pad
 t "guard that fails to load → the guard-missing line" out_line "$L_NOGUARD"
-mv "$SB/guard.away" "$SB/bin/bumblebee-guard.sh"
+mv "$SB/guard.away" "$SB/bin/hiveguard-guard.sh"
 
 fresh; osv clean
 stub_script npm <<'EOS'
@@ -979,13 +988,13 @@ nr_out="$(no_real -p "/usr/bin" sh; echo "rc=$?")"
 t "no_real: a host tool outside the sandbox fails loudly" cond 'case "$nr_out" in *"FAIL no_real: sh would run the REAL"*rc=1) true ;; *) false ;; esac'
 FAILED="$FAILED_BEFORE"
 
-# --- 21. packages in the bumblebee guard's catalogue (pip, design 16.6) ---------------
+# --- 21. packages on hiveguard's list of compromised packages (pip, design 16.6) ------
 # A hit is a malicious finding: exit 1, nothing installed; --force installs
 # (the rule for MAL); --check-only exit 1. When the scan could not run, --force
 # alone does not apply (it never covers "could not be checked"); with
 # --allow-unchecked as well the install runs.
-L_HIT="  ✖ evil-pkg@1.0.0 is in the bumblebee guard's catalogue of compromised packages (/cat/x.json)"
-L_GMAL="✖ findings: in the bumblebee guard's catalogue of compromised packages: 1 — install stopped. Override deliberately with --force"
+L_HIT="  ✖ evil-pkg@1.0.0 is on hiveguard's list of compromised packages (/cat/x.json)"
+L_GMAL="✖ findings: on hiveguard's list of compromised packages: 1 — install stopped. Override deliberately with --force"
 fresh; osv clean; export SR_GUARD="evil-pkg@1.0.0"
 run_add pip requests
 check "catalogue hit, clean scan → exit 1" 1 "$ADD_RC"
@@ -998,13 +1007,13 @@ t "… the hit line comes before the outcome line" cond '[ "$(line_no "$L_HIT")"
 fresh; osv clean; export SR_GUARD="evil-pkg@1.0.0 bad-two@2.0"
 run_add pip requests
 check "two hits → exit 1" 1 "$ADD_RC"
-t "… the count is 2" out_line "✖ findings: in the bumblebee guard's catalogue of compromised packages: 2 — install stopped. Override deliberately with --force"
-t "… the second hit line" out_line "  ✖ bad-two@2.0 is in the bumblebee guard's catalogue of compromised packages (/cat/x.json)"
+t "… the count is 2" out_line "✖ findings: on hiveguard's list of compromised packages: 2 — install stopped. Override deliberately with --force"
+t "… the second hit line" out_line "  ✖ bad-two@2.0 is on hiveguard's list of compromised packages (/cat/x.json)"
 
 fresh; osv mal; export SR_GUARD="evil-pkg@1.0.0"
 run_add pip requests
 check "catalogue hit and a MAL finding → exit 1" 1 "$ADD_RC"
-t "… both counted in the outcome line" out_line "✖ findings: MALICIOUS packages (MAL): 1; in the bumblebee guard's catalogue: 1 — install stopped. Override deliberately with --force"
+t "… both counted in the outcome line" out_line "✖ findings: MALICIOUS packages (MAL): 1; on hiveguard's list of compromised packages: 1 — install stopped. Override deliberately with --force"
 
 fresh; osv warn; export SR_GUARD="evil-pkg@1.0.0"
 run_add pip requests
@@ -1055,12 +1064,12 @@ check "… the checked (pinned) command ran" "install left-pad " "$(npm_argv)"
 fresh; osv clean; export SR_GUARD="evil-pkg@1.0.0" SR_RESOLVE=1
 run_add pip requests
 check "hits from a resolver that refused do not count → exit 3" 3 "$ADD_RC"
-t "… no hit line" no_text "bumblebee guard's catalogue"
+t "… no hit line" no_text "on hiveguard's list of compromised packages"
 
 fresh; osv clean
 run_add pip requests
 check "no hits → clean, exit 0" 0 "$ADD_RC"
-t "… no hit line" no_text "bumblebee guard's catalogue"
+t "… no hit line" no_text "on hiveguard's list of compromised packages"
 
 # A value from the caller's environment is not a hit.
 fresh; osv clean
@@ -1157,6 +1166,65 @@ cmp_setup extra; osv2 x-mal
 run_pj npm left-pad
 check "[cmp extra mal] exit 1" 1 "$ADD_RC"
 t "[cmp extra mal] malicious line" out_line "✖ findings in the packages added at install: MALICIOUS packages (MAL): 1 — they are installed; remove them"
+
+# hiveguard's list of compromised packages (design 16.6 c, every manager): the checked tree before
+# the install, the packages added at install after it.
+FCAT="$SB/flowcat"; mkdir -p "$FCAT"
+printf 'Error: network unreachable\n' > "$SPECS/x-err"
+fcat() {  # npm-package version… → the only catalogue file
+  local p="$1"; shift
+  jq -n --arg p "$p" '{schema_version: "0.2.0", entries: [{id: "x", ecosystem: "npm", package: $p, versions: $ARGS.positional}]}' --args "$@" > "$FCAT/a.json"
+}
+L_CAT_NOTE="note: hiveguard compared the checked versions with its list of compromised packages (1 entry for npm in $FCAT: 1 own file, the Datadog dataset not downloaded)"
+L_CAT_X="✖ findings in the packages added at install: on hiveguard's list of compromised packages: 1 — they are installed; remove them"
+
+cmp_setup equal; osv clean; export HIVEGUARD_COMPROMISED="$FCAT"; fcat left-pad 1.3.0
+run_pj npm left-pad
+check "[cat before] a checked package in the catalogue → exit 1" 1 "$ADD_RC"
+t "[cat before] the hit line" out_line "  ✖ left-pad@1.3.0 is on hiveguard's list of compromised packages ($FCAT/a.json)"
+t "[cat before] the outcome line" out_line "✖ findings: on hiveguard's list of compromised packages: 1 — install stopped. Override deliberately with --force"
+t "[cat before] the note" out_line "$L_CAT_NOTE"
+t "[cat before] nothing installed" cond '[ ! -f "$PJ/package-lock.json" ]'
+cmp_setup equal; osv clean; export HIVEGUARD_COMPROMISED="$FCAT"; fcat left-pad '*'
+run_pj --force npm left-pad
+check "[cat before] \"*\", --force → installed, exit 0" 0 "$ADD_RC"
+cmp_setup equal; osv clean; export HIVEGUARD_COMPROMISED="$FCAT"; fcat left-pad 1.3.1
+run_pj npm left-pad
+check "[cat before] another version → exit 0" 0 "$ADD_RC"
+t "[cat before] the note" out_line "$L_CAT_NOTE"
+cmp_setup equal; osv clean; export HIVEGUARD_COMPROMISED="$SB/nocat"
+run_pj npm left-pad
+check "[cat before] no catalogue → exit 0" 0 "$ADD_RC"
+L_NOCAT="note: hiveguard's list of compromised packages was not consulted (there is no list folder at $SB/nocat yet: run \`hiveguard list update\`, or put your own files there)"
+t "[cat before] the not-consulted note" out_line "$L_NOCAT"
+
+cmp_setup extra; osv2 x-clean; export HIVEGUARD_COMPROMISED="$FCAT"; fcat evil 1.0.0
+run_pj npm left-pad
+check "[cat after] an added package in the catalogue → exit 1" 1 "$ADD_RC"
+t "[cat after] the hit line" out_line "  ✖ evil@1.0.0 is on hiveguard's list of compromised packages ($FCAT/a.json)"
+t "[cat after] the outcome line" out_line "$L_CAT_X"
+t "[cat after] no clean line" no_text "are clean"
+t "[cat after] the hit before the count line" cond '[ "$(line_no "  ✖ evil@1.0.0 is on hiveguard'"'"'s list of compromised packages ($FCAT/a.json)")" -lt "$(line_no "checked after the install: 1 packages (npm)")" ]'
+cmp_setup extra; osv2 x-mal; export HIVEGUARD_COMPROMISED="$FCAT"; fcat evil 1.0.0
+run_pj npm left-pad
+check "[cat after] and MAL → exit 1" 1 "$ADD_RC"
+t "[cat after] both counted" out_line "✖ findings in the packages added at install: MALICIOUS packages (MAL): 1; on hiveguard's list of compromised packages: 1 — they are installed; remove them"
+cmp_setup extra; osv2 x-clean; export HIVEGUARD_COMPROMISED="$FCAT"; fcat evil 1.0.0
+run_pj --force npm left-pad
+check "[cat after] --force → exit 0" 0 "$ADD_RC"
+t "[cat after] accepting line" out_line "--force: accepting the findings above"
+cmp_setup extra; stub_osv_seq 0 "$SPECS/clean" "" 128 "$SPECS/x-clean" "$SPECS/x-err"; export HIVEGUARD_COMPROMISED="$FCAT"; fcat evil 1.0.0
+run_pj npm left-pad
+check "[cat after] scan fails → exit 1 (the hit decides)" 1 "$ADD_RC"
+t "[cat after] scan fails: the outcome line" out_line "$L_CAT_X"
+cmp_setup extra; stub_osv_seq 0 "$SPECS/clean" "" 128 "$SPECS/x-clean" "$SPECS/x-err"; export HIVEGUARD_COMPROMISED="$FCAT"; fcat evil 1.0.0
+run_pj --force npm left-pad
+check "[cat after] scan fails, --force → exit 3" 3 "$ADD_RC"
+cmp_setup extra; osv2 x-clean; export HIVEGUARD_COMPROMISED="$FCAT"; fcat evil 2.0.0
+run_pj npm left-pad
+check "[cat after] another version → exit 0" 0 "$ADD_RC"
+t "[cat after] the note" out_line "$L_CAT_NOTE"
+unset HIVEGUARD_COMPROMISED
 
 printf 'Error: network unreachable\n' > "$SPECS/x-err"
 cmp_setup extra; stub_osv_seq 0 "$SPECS/clean" "" 128 "$SPECS/x-clean" "$SPECS/x-err"

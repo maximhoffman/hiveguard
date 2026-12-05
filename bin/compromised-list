@@ -1,0 +1,778 @@
+#!/usr/bin/env bash
+# hiveguard list — hiveguard's own list of compromised packages.
+#
+# One folder (HIVEGUARD_COMPROMISED, default ~/.hiveguard/compromised): your
+# own files (*.json at the top) and the datasets hiveguard downloads itself
+# (downloaded/, written only by hiveguard). `hiveguard add`, the shell guard
+# and the comparison after an install read both.
+#
+#   hiveguard list              # what is on the list: sources, entries per ecosystem, age
+#   hiveguard list status       # the same
+#   hiveguard list update       # download the open Datadog dataset now (npm, PyPI)
+#
+# The daily scan and `hiveguard scan` download it by themselves (at most every
+# 6 hours); `hiveguard add` never downloads, it says when the copy is missing
+# or older than 7 days. Switch every download off with the line
+# compromised_download=0 in ~/.hiveguard/config.
+#
+# Used by the shell guard (not for typing):
+#   hiveguard list check-command <manager> <arguments…>   the packages named on an install command
+#   hiveguard list check-project <manager> [--global]     the project's lockfile, after an install
+#   hiveguard list check-pip-plan <report.json>           pip's install plan (--dry-run --report)
+#   hiveguard list canary                                 self-test of the reader (doctor)
+#   hiveguard list verify                                 the real reader on every file of the list (doctor)
+# Exit codes of the checks: 0 checked, nothing listed; 1 listed (stop);
+# 2 not checked (and why); 3 checked, with a warning; 4 not an install
+# command (check-command: run it as typed).
+# From the shell guard: HIVEGUARD_GUARD_SEEN holds the "not checked" reasons
+# this shell has already shown (one per line; a repeat is one dim line), and
+# with HIVEGUARD_GUARD_NOTES=3 each new reason is written to fd 3.
+#
+# Data source: Datadog's "Malicious Software Packages" dataset,
+# https://github.com/DataDog/malicious-software-packages-dataset,
+# Copyright 2023-Present Datadog, Inc., Apache License 2.0.
+set -uo pipefail
+
+# --- where this script lives (following symlinks) -----------------------------
+src="$0"; hops=0
+while [ -L "$src" ] && [ "$hops" -lt 10 ]; do
+  t="$(readlink "$src")"
+  case "$t" in /*) src="$t" ;; *) src="$(cd "$(dirname "$src")" && pwd)/$t" ;; esac
+  hops=$((hops + 1))
+done
+HERE="$(cd "$(dirname "$src")" && pwd)"
+
+# shellcheck disable=SC1091
+. "$HERE/add-gate.sh" && . "$HERE/add-compare.sh" && . "$HERE/add-catalogue.sh" \
+  || { echo "hiveguard list: its helpers could not be loaded from $HERE" >&2; exit 2; }
+
+# --- the Datadog dataset: fixed source, fixed limits --------------------------
+DD_HOST="raw.githubusercontent.com"
+DD_PATH="/DataDog/malicious-software-packages-dataset/main/samples"
+DD_ECOS="npm pypi"
+DD_MAX_BYTES=33554432        # 32 MiB per manifest (npm was 1.8 MB on 2026-12-05)
+DD_CONNECT_TIMEOUT=15
+DD_MAX_TIME=120
+DD_AUTO_HOURS=6              # --auto: skip when downloaded less than this ago
+DD_UA="hiveguard-list-update"
+DD_LOCK_MIN=10               # an update lock older than this many minutes is stale
+DD_NOTICE="Malicious Software Packages
+Copyright 2023-Present Datadog, Inc.
+This product includes software developed at Datadog (https://www.datadoghq.com/).
+Source: https://github.com/DataDog/malicious-software-packages-dataset
+Licence: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+hiveguard downloads samples/npm/manifest.json and samples/pypi/manifest.json
+and keeps them here converted to the list's entries form."
+
+# --- output -----------------------------------------------------------------
+if [ -t 2 ] || [ "${HIVEGUARD_COLOR:-}" = 1 ]; then
+  C_R=$'\033[31m'; C_Y=$'\033[33m'; C_G=$'\033[32m'; C_B=$'\033[1m'; C_D=$'\033[2m'; C_RB=$'\033[41m\033[1m'; C_0=$'\033[0m'
+else
+  C_R=''; C_Y=''; C_G=''; C_B=''; C_D=''; C_RB=''; C_0=''
+fi
+err()   { printf '%s\n' "$*" >&2; }
+clean() { local s="${1//[[:cntrl:]]/?}"; [ "${#s}" -gt 200 ] && s="${s:0:200}…"; printf '%s' "$s"; }
+nchk() {
+  local r="$*"
+  case $'\n'"${HIVEGUARD_GUARD_SEEN:-}"$'\n' in
+    *$'\n'"$r"$'\n'*) err "${C_D}hiveguard: not checked (as before): ${r%%;*}${C_0}"; return 0 ;;
+  esac
+  err "${C_Y}⚠ hiveguard: not checked: $r${C_0}"
+  if [ "${HIVEGUARD_GUARD_NOTES:-}" = 3 ]; then { printf '%s\n' "$r" >&3; } 2>/dev/null || :; fi
+  return 0
+}
+warnl() { err "${C_Y}⚠ hiveguard: $*${C_0}"; }
+okl()   { err "${C_G}✓ hiveguard: $*${C_0}"; }
+banner() {
+  err ""
+  err "${C_RB}  ⛔ hiveguard: COMPROMISED PACKAGE  ${C_0}"
+  err "${C_B}$*${C_0}"
+}
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/hiveguard-list.XXXXXX")" || { echo "hiveguard list: no temporary folder" >&2; exit 2; }
+LOCK=""; LOCK_OWNED=""
+_cleanup() { rm -rf "$WORK"; [ -z "$LOCK_OWNED" ] || rm -rf "$LOCK"; LOCK_OWNED=""; }
+trap _cleanup EXIT
+# bash 3.2 runs no EXIT trap when a signal ends it: Ctrl-C, kill and a closed
+# terminal release the lock and the temp folder here.
+trap '_cleanup; trap - EXIT; exit 130' INT
+trap '_cleanup; trap - EXIT; exit 143' TERM
+trap '_cleanup; trap - EXIT; exit 129' HUP
+
+now() { date +%s; }
+fmt_time() {  # epoch → "YYYY-MM-DD HH:MM" (BSD or GNU date); "?" when not a time
+  [ -n "$1" ] && [ -z "${1//[0-9]/}" ] || { printf '?'; return 0; }
+  date -r "$1" '+%Y-%m-%d %H:%M' 2>/dev/null || date -d "@$1" '+%Y-%m-%d %H:%M' 2>/dev/null || printf '?'
+}
+sha256() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1; else sha256sum "$1" | cut -d' ' -f1; fi; }
+config_shown() { clean "${HIVEGUARD_CONFIG:-$HOME/.hiveguard/config}"; }
+
+# eco_of <manager> — the list's ecosystem and the words for it.
+eco_of() {
+  case "$1" in
+    npm|pnpm|yarn|bun) printf 'npm\n' ;;
+    pip|pip3) printf 'pypi\n' ;;
+    go) printf 'go\n' ;;
+    *) return 1 ;;
+  esac
+}
+
+# summary <eco> — "N entries for <eco>: <sources>" after a check that read the list.
+summary() {
+  local w=entries
+  [ "$HG_CAT_N" = 1 ] && w=entry
+  hg_cat_src "$1"
+  printf '%s %s for %s: %s' "$HG_CAT_N" "$w" "$1" "$HG_CAT_SRC"
+}
+
+# npk <file> — "N package(s)" for the lines of a tree file.
+npk() { local n; n="$(wc -l < "$1" | tr -d ' ')"; [ "$n" = 1 ] && printf '1 package' || printf '%s packages' "$n"; }
+
+# preflight — 0 when the list can be read at all; else the not-checked line.
+preflight() {
+  if ! command -v jq >/dev/null 2>&1; then nchk "jq is not installed (brew install jq)"; return 1; fi
+  if ! _hg_cat_files; then nchk "$HG_CAT_WHY"; return 1; fi
+  return 0
+}
+
+# report_hits <when> — the banner and one line per hit; <when> before|after.
+report_hits() {
+  local h nv
+  banner "$2"
+  for h in "${GUARD_HITS[@]}"; do
+    nv="${h%%$'\t'*}"
+    case "$nv" in
+      *@\*) err "  ${C_R}✖${C_0} $(clean "${nv%@\*}"): every version is on hiveguard's list of compromised packages ($(clean "${h#*$'\t'}"))" ;;
+      *)    err "  ${C_R}✖${C_0} $(clean "$nv") is on hiveguard's list of compromised packages ($(clean "${h#*$'\t'}"))" ;;
+    esac
+  done
+}
+
+# =============================================================================
+# check-command <manager> <arguments…>
+# =============================================================================
+# The packages named on a raw install command. A name with an exact version
+# that is listed, or a name whose every version is listed: stop (1). A name
+# with some versions listed and no exact version asked for: a warning (3).
+# Nothing named: 0, silently (the lockfile check after the install covers it).
+# Not an install command: 4, silently. A command whose shape hiveguard cannot
+# read (an unknown flag before the subcommand of an install): 2, said.
+_is_exact() {  # <eco> <version>
+  case "$1" in
+    npm)  printf '%s' "$2" | LC_ALL=C grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]*)?$' ;;
+    go)   printf '%s' "$2" | LC_ALL=C grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]*)?$' ;;
+    pypi) printf '%s' "$2" | LC_ALL=C grep -Eq '^[A-Za-z0-9.+!_-]+$' ;;
+    *) return 1 ;;
+  esac
+}
+# _vflag <manager> <eco> <flag> — 0 when the flag takes the next argument.
+_vflag() {
+  [ "$1:$3" = pnpm:-w ] && return 1        # pnpm: -w is --workspace-root
+  case "$2:$3" in
+    npm:--prefix|npm:--registry|npm:--tag|npm:--workspace|npm:-w|npm:--cache|npm:--userconfig|npm:--globalconfig|npm:--omit|npm:--include|npm:--install-strategy|npm:--before|npm:--save-prefix|npm:--loglevel|npm:--otp|npm:--dir|npm:-C|npm:--filter|npm:-F|npm:--cwd|npm:--config|npm:--location|npm:--script-shell|npm:--node-options|npm:--auth-type|npm:--scope) return 0 ;;
+    pypi:-r|pypi:--requirement|pypi:-c|pypi:--constraint|pypi:-e|pypi:--editable|pypi:-i|pypi:--index-url|pypi:--extra-index-url|pypi:-f|pypi:--find-links|pypi:-t|pypi:--target|pypi:--prefix|pypi:--root|pypi:--python|pypi:--platform|pypi:--python-version|pypi:--implementation|pypi:--abi|pypi:--src|pypi:--upgrade-strategy|pypi:--trusted-host|pypi:--cert|pypi:--client-cert|pypi:--proxy|pypi:--retries|pypi:--timeout|pypi:--log|pypi:--cache-dir|pypi:--report|pypi:--only-binary|pypi:--no-binary|pypi:--progress-bar|pypi:--root-user-action|pypi:--config-settings|pypi:-C|pypi:--global-option|pypi:--exists-action|pypi:--keyring-provider|pypi:--use-feature|pypi:--use-deprecated|pypi:--log-file|pypi:--local-log) return 0 ;;
+    go:-modfile|go:-o|go:-C|go:-pkgdir|go:-tags|go:-ldflags|go:-gcflags|go:-asmflags|go:-mod|go:-p|go:-exec|go:-toolexec|go:-overlay|go:-pgo|go:-buildmode|go:-compiler|go:-installsuffix) return 0 ;;
+  esac
+  return 1
+}
+# _bflag <eco> <flag> — 0 for a flag known to take no value.
+_bflag() {
+  case "$1:$2" in
+    npm:-g|npm:--global|npm:-D|npm:--save-dev|npm:-S|npm:--save|npm:-O|npm:--save-optional|npm:-P|npm:--save-prod|npm:-E|npm:--save-exact|npm:-B|npm:--save-bundle|npm:-f|npm:--force|npm:-s|npm:--silent|npm:-q|npm:--quiet|npm:-d|npm:-dd|npm:-ddd|npm:--verbose|npm:--json|npm:-y|npm:--yes|npm:--legacy-peer-deps|npm:--strict-peer-deps|npm:--ignore-scripts|npm:--dry-run|npm:--offline|npm:--prefer-offline|npm:--prefer-online|npm:--no-*|npm:-r|npm:--recursive|npm:--frozen-lockfile|npm:--production|npm:--workspaces|npm:-ws|npm:--include-workspace-root|npm:--color|npm:-w) return 0 ;;
+    pypi:-q|pypi:--quiet|pypi:-v|pypi:--verbose|pypi:--isolated|pypi:--require-virtualenv|pypi:--no-input|pypi:--no-cache-dir|pypi:--disable-pip-version-check|pypi:--no-color|pypi:--debug|pypi:--user|pypi:-U|pypi:--upgrade|pypi:--pre|pypi:--no-deps|pypi:--force-reinstall|pypi:--no-python-version-warning|pypi:-qq|pypi:-vv|pypi:-qqq|pypi:-vvv|pypi:--break-system-packages) return 0 ;;
+    go:-x|go:-v|go:-n|go:-u|go:-t|go:-d|go:-a|go:-race|go:-msan|go:-asan|go:-trimpath|go:-json|go:-insecure|go:-buildvcs|go:-cover) return 0 ;;
+  esac
+  return 1
+}
+# _bundle <eco> <flag> — 0 for a bundle of short boolean flags (-gD, -Dg):
+# every letter a known one.
+_bundle() {
+  local b="${2#-}" c
+  case "$2" in --*|-) return 1 ;; esac
+  [ "${#b}" -ge 2 ] || return 1
+  while [ -n "$b" ]; do
+    c="${b%"${b#?}"}"; b="${b#?}"
+    _bflag "$1" "-$c" || return 1
+  done
+  return 0
+}
+# _canon <manager> <word> — the install command a word means, or 1.
+_canon() {
+  case "$1:$2" in
+    npm:install|npm:i|npm:in|npm:ins|npm:inst|npm:insta|npm:instal|npm:isnt|npm:isnta|npm:isntal|npm:isntall|npm:add) printf 'install' ;;
+    npm:ci|npm:clean-install|npm:ic|npm:install-clean|npm:isntall-clean) printf 'ci' ;;
+    npm:it|npm:install-test) printf 'install-test' ;;
+    npm:cit|npm:install-ci-test|npm:clean-install-test|npm:sit) printf 'install-ci-test' ;;
+    npm:update|npm:up|npm:upgrade|npm:udpate) printf 'update' ;;
+    pnpm:add|pnpm:install|pnpm:i|pnpm:update|pnpm:up|pnpm:upgrade) printf '%s' "$2" ;;
+    yarn:add|yarn:install|yarn:up|yarn:upgrade) printf '%s' "$2" ;;
+    bun:add|bun:a|bun:install|bun:i|bun:update) printf '%s' "$2" ;;
+    pip:install|pip3:install) printf 'install' ;;
+    go:get|go:install) printf '%s' "$2" ;;
+    *) return 1 ;;
+  esac
+}
+# _find_sub <manager> <eco> <arguments…> — the subcommand after the global
+# flags. Sets SUB (as typed), SUBI (its position), SUBC (the install command
+# it means; empty when not an install) and AMBIG (an unknown flag before the
+# subcommand of a command that holds an install word: its shape is unclear).
+_find_sub() {
+  local mgr="$1" eco="$2" i=0 skip=0 a unk="" w after=""
+  shift 2
+  SUB=""; SUBI=0; SUBC=""; AMBIG=""
+  for a in "$@"; do
+    i=$((i + 1))
+    if [ "$skip" = 1 ]; then skip=0; continue; fi
+    case "$a" in
+      -*=*) continue ;;
+      -*) if _vflag "$mgr" "$eco" "$a"; then skip=1
+          elif ! _bflag "$eco" "$a" && ! _bundle "$eco" "$a"; then [ -n "$unk" ] || unk="$a"; fi
+          continue ;;
+    esac
+    SUB="$a"; SUBI="$i"; break
+  done
+  SUBC="$(_canon "$mgr" "$SUB")" || SUBC=""
+  if [ "$mgr" = yarn ] && [ -z "$SUB" ]; then SUBC=install; fi    # a bare `yarn` installs
+  if [ "$mgr" = yarn ] && [ "$SUB" = global ]; then               # yarn 1: yarn global add x
+    i=0
+    for a in "$@"; do
+      i=$((i + 1)); [ "$i" -gt "$SUBI" ] || continue
+      case "$a" in -*) continue ;; esac
+      if [ "$a" = add ]; then SUB="global add"; SUBI="$i"; SUBC=install; fi
+      break
+    done
+  fi
+  if [ "$mgr" = go ] && [ "$SUB" = mod ]; then
+    i=0
+    for a in "$@"; do
+      i=$((i + 1)); [ "$i" -gt "$SUBI" ] || continue
+      case "$a" in -*) continue ;; esac
+      after="$a"; break
+    done
+    case "$after" in tidy|download) SUBC=mod ;; esac
+  fi
+  if [ -n "$unk" ]; then
+    for w in "$@"; do
+      if _canon "$mgr" "$w" >/dev/null || { [ "$mgr" = go ] && [ "$w" = mod ]; }; then AMBIG="$unk"; break; fi
+    done
+  fi
+  return 0
+}
+check_command() {
+  local mgr="${1:-}" eco a spec name ver skip=0 n=0 odd=0 shown="" rc=0 h i=0
+  shift || true
+  eco="$(eco_of "$mgr")" || { nchk "$(clean "$mgr") is not a manager hiveguard's list covers"; return 2; }
+  _find_sub "$mgr" "$eco" "$@"
+  if [ -n "$AMBIG" ]; then
+    nchk "hiveguard could not tell which $mgr command this is ($(clean "$AMBIG") before it)"; return 2
+  fi
+  [ -n "$SUBC" ] || return 4
+  : > "$WORK/pairs"; : > "$WORK/names"; : > "$WORK/odd"
+  for a in "$@"; do
+    i=$((i + 1))
+    [ "$i" -gt "$SUBI" ] || continue
+    if [ "$skip" = 1 ]; then skip=0; continue; fi
+    [ "$SUBC" = mod ] && continue            # go mod tidy/download: no names
+    case "$a" in
+      -*=*) continue ;;
+      -*) _vflag "$mgr" "$eco" "$a" && skip=1; continue ;;
+    esac
+    spec="$a"
+    case "$eco" in
+      npm)
+        case "$spec" in
+          *:*|.*|/*|~*|*.tgz|*.tar.gz) printf '%s\n' "$spec" >> "$WORK/odd"; continue ;;
+          @*/*) name="${spec#@}"; case "$name" in *@*) ver="${name#*@}"; name="@${name%%@*}" ;; *) ver=""; name="@$name" ;; esac ;;
+          */*) printf '%s\n' "$spec" >> "$WORK/odd"; continue ;;
+          *@*) name="${spec%%@*}"; ver="${spec#*@}" ;;
+          *) name="$spec"; ver="" ;;
+        esac
+        # npm reads "=1.2.3" and "v1.2.3" as the version 1.2.3
+        ver="${ver#=}"
+        case "$ver" in v[0-9]*) ver="${ver#v}" ;; esac ;;
+      pypi)
+        case "$spec" in
+          *://*|.*|/*|~*|*.whl|*.tar.gz|*.zip|*@*) continue ;;   # paths, archives, URLs: the plan check covers them
+        esac
+        name="$(printf '%s' "$spec" | LC_ALL=C sed -E 's/\[.*$//; s/[ ;<>=!~].*$//')"
+        ver=""
+        case "$spec" in *===*) ver="${spec#*===}" ;; *==*) ver="${spec#*==}" ;; esac
+        case "$ver" in *[,\;\ *]*) ver="" ;; esac
+        [ -n "$name" ] || continue ;;
+      go)
+        case "$spec" in .*|/*|~*) continue ;; esac
+        case "$spec" in *@*) name="${spec%%@*}"; ver="${spec#*@}" ;; *) name="$spec"; ver="" ;; esac ;;
+    esac
+    n=$((n + 1))
+    shown="${shown:+$shown, }$(clean "$spec")"
+    if [ -n "$ver" ] && _is_exact "$eco" "$ver"; then
+      printf '%s\t%s\n' "$name" "$ver" >> "$WORK/pairs"
+    else
+      printf '%s\t*\n' "$name" >> "$WORK/pairs"
+      printf '%s\n' "$name" >> "$WORK/names"
+    fi
+  done
+  # The list must be readable for any install, named packages or not: the
+  # guard installs plainly (and says so) when it is not.
+  preflight || return 2
+  if [ -s "$WORK/odd" ]; then
+    odd=1
+    while IFS= read -r a; do
+      nchk "$(clean "$a") is not a registry package name (git, path, URL, archive or alias); the lockfile check after the install covers what it brings"
+    done < "$WORK/odd"
+  fi
+  [ "$n" -gt 0 ] || { [ "$odd" = 1 ] && return 3; return 0; }
+  hg_cat_check "$eco" "$WORK/pairs" "$WORK"
+  if [ "${#GUARD_HITS[@]}" -gt 0 ]; then
+    report_hits before "$mgr $(clean "$SUB") stopped before anything was downloaded:"
+    err "Nothing was installed."
+    return 1
+  fi
+  if [ "$HG_CAT_OK" != 1 ]; then nchk "$HG_CAT_WHY"; return 2; fi
+  hg_cat_lookup "$eco" "$WORK/names" "$WORK"
+  local when="is checked after the install, before install scripts run"
+  [ "$eco" = pypi ] && when="is checked in pip's install plan next"
+  [ "$eco" = go ] && when="is checked in go.mod after the command"
+  for h in ${HG_CAT_SOME[@]+"${HG_CAT_SOME[@]}"}; do
+    warnl "$(clean "${h%%$'\t'*}"): some versions are on its list of compromised packages (${h#*$'\t'}), and no exact version was asked for — the version $mgr picks $when; to check first: hiveguard add $mgr $(clean "${h%%$'\t'*}")"
+    rc=3
+  done
+  # pip: versions on the command line are compared as written (==1.0 is not
+  # 1.0.0), so its verdict is the plan check's, never a green line here.
+  if [ "$rc" != 3 ] && [ "$eco" != pypi ]; then
+    okl "checked $shown against its list of compromised packages: not listed ($(summary "$eco"))"
+  fi
+  [ "$odd" = 1 ] && rc=3
+  return "$rc"
+}
+
+# =============================================================================
+# check-project <manager> [--global]
+# =============================================================================
+# The project's lockfile (npm: also the hidden node_modules/.package-lock.json,
+# and the global one with --global; go: go.mod), read with the comparison's
+# lockfile readers. It is looked for in the current folder and upward to the
+# project: the first folder with the manager's manifest (package.json; go:
+# go.mod is both). There the walk stops, unless a folder above declares
+# workspaces (a package.json with "workspaces", a pnpm-workspace.yaml): then
+# the lockfile is the workspace root's. Never above the nearest folder with
+# .git, the home folder or /. The line names the file checked.
+# _find_lock <manager> — sets LOCKF (absolute), LOCKK (its kind), LOCKS (as
+# printed: relative to the current folder), LOCKSTOP (the last folder looked
+# at) and LOCKWHY (why the walk stopped: limit, project, workspace). 0 found,
+# 1 not, 2 a binary bun.lockb.
+_lock_in() {  # <manager> <folder> <ups> — 0 found (sets LOCK*), 1 not, 2 bun.lockb
+  local mgr="$1" d="$2" ups="$3" a
+  case "$mgr" in
+    npm)
+      for a in npm-shrinkwrap.json package-lock.json node_modules/.package-lock.json; do
+        if [ -f "$d/$a" ]; then
+          LOCKF="$d/$a"; LOCKK=package-lock.json; [ "$a" = npm-shrinkwrap.json ] && LOCKK=npm-shrinkwrap.json
+          LOCKS="$ups$a"; return 0
+        fi
+      done ;;
+    pnpm) [ -f "$d/pnpm-lock.yaml" ] && { LOCKF="$d/pnpm-lock.yaml"; LOCKK=pnpm-lock.yaml; LOCKS="${ups}pnpm-lock.yaml"; return 0; } ;;
+    yarn) [ -f "$d/yarn.lock" ] && { LOCKF="$d/yarn.lock"; LOCKK=yarn.lock; LOCKS="${ups}yarn.lock"; return 0; } ;;
+    bun)  [ -f "$d/bun.lock" ] && { LOCKF="$d/bun.lock"; LOCKK=bun.lock; LOCKS="${ups}bun.lock"; return 0; }
+          [ -f "$d/bun.lockb" ] && return 2 ;;
+    go)   [ -f "$d/go.mod" ] && { LOCKF="$d/go.mod"; LOCKK=go.mod; LOCKS="${ups}go.mod"; return 0; } ;;
+  esac
+  return 1
+}
+_workspace_root() {  # <folder> — 0 when it declares workspaces
+  [ -f "$1/pnpm-workspace.yaml" ] && return 0
+  [ -f "$1/package.json" ] && jq -e 'type == "object" and has("workspaces")' "$1/package.json" >/dev/null 2>&1
+}
+_find_lock() {
+  local mgr="$1" d="$PWD" ups="" proj="" r
+  LOCKF=""; LOCKK=""; LOCKS=""; LOCKSTOP="$PWD"; LOCKWHY=limit
+  while :; do
+    LOCKSTOP="$d"
+    if [ -z "$proj" ]; then
+      _lock_in "$mgr" "$d" "$ups"; r=$?
+      [ "$r" = 1 ] || return "$r"
+      # the project's folder: the walk goes on only to a workspace root
+      if [ "$mgr" != go ]; then
+        if _workspace_root "$d"; then LOCKWHY=workspace; return 1; fi
+        [ -f "$d/package.json" ] && { proj="$d"; LOCKWHY=project; }
+      fi
+    elif _workspace_root "$d"; then
+      LOCKWHY=workspace
+      _lock_in "$mgr" "$d" "$ups"; return $?
+    elif [ -f "$d/package.json" ]; then
+      LOCKSTOP="$proj"; return 1          # another project above: not ours
+    fi
+    if [ -e "$d/.git" ] || [ "$d" = "${HOME:-/nonexistent}" ] || [ "$d" = / ]; then
+      [ -z "$proj" ] || LOCKSTOP="$proj"
+      return 1
+    fi
+    d="${d%/*}"; [ -n "$d" ] || d=/
+    ups="../$ups"
+  done
+}
+check_project() {
+  local mgr="${1:-}" global="" eco f="" kind="" shown="" root what where
+  [ "${2:-}" = --global ] && global=1
+  eco="$(eco_of "$mgr")" || { nchk "$(clean "$mgr") is not a manager hiveguard's list covers"; return 2; }
+  if [ -n "$global" ]; then
+    if [ "$mgr" = npm ] && root="$(command npm root -g 2>/dev/null)" && [ -f "$root/.package-lock.json" ]; then
+      f="$root/.package-lock.json"; kind=package-lock.json; shown=".package-lock.json"
+    else
+      nchk "the packages of a global $mgr install (there is no lockfile to read)"; return 2
+    fi
+  else
+    _find_lock "$mgr"
+    case "$?" in
+      0) f="$LOCKF"; kind="$LOCKK"; shown="$LOCKS" ;;
+      2) nchk "bun.lockb is a binary lockfile; hiveguard reads the text bun.lock (bun 1.2 and later)"; return 2 ;;
+      *)
+        case "$mgr" in
+          npm) what="package-lock.json" ;;
+          go) what="go.mod" ;;
+          *) what="$mgr lockfile" ;;
+        esac
+        case "$LOCKWHY" in
+          project)
+            where="$(clean "$LOCKSTOP")"
+            [ "$LOCKSTOP" = "$PWD" ] || where="$where (the folder of the nearest package.json; hiveguard does not look above it)" ;;
+          workspace) where="the workspace root $(clean "$LOCKSTOP")" ;;
+          *)
+            where="$(clean "$PWD")"
+            [ "$LOCKSTOP" = "$PWD" ] || where="$where or a folder above it (up to $(clean "$LOCKSTOP"))" ;;
+        esac
+        nchk "there is no $what in $where"
+        return 2 ;;
+    esac
+  fi
+  preflight || return 2
+  if [ "$kind" = go.mod ]; then
+    TREE_LOCKS=("$f")
+    hg_cat_tree "$WORK/tree" || { nchk "go.mod could not be read"; return 2; }
+  else
+    hg_cmp_read "$f" "$kind" "$WORK/tree" || { nchk "$(clean "${HG_CMP_WHY:-the lockfile could not be read}")"; return 2; }
+  fi
+  hg_cat_check "$eco" "$WORK/tree" "$WORK"
+  if [ "${#GUARD_HITS[@]}" -gt 0 ]; then
+    report_hits after "found in $(clean "$shown") after $mgr installed:"
+    return 1
+  fi
+  if [ "$HG_CAT_OK" != 1 ]; then nchk "$HG_CAT_WHY"; return 2; fi
+  okl "checked $(clean "$shown") ($(npk "$WORK/tree")) against its list of compromised packages: none listed ($(summary "$eco"))"
+  return 0
+}
+
+# =============================================================================
+# check-pip-plan <report.json>
+# =============================================================================
+check_pip_plan() {
+  local r="${1:-}"
+  if [ ! -f "$r" ]; then nchk "pip's install plan could not be read"; return 2; fi
+  preflight || return 2
+  if ! jq -r '.install[]?.metadata | [.name, .version] | map(tostring | gsub("[\\t\\n\\r]"; " ")) | @tsv' "$r" > "$WORK/tree" 2>/dev/null; then
+    nchk "pip's install plan could not be read"; return 2
+  fi
+  hg_cat_check pypi "$WORK/tree" "$WORK"
+  if [ "${#GUARD_HITS[@]}" -gt 0 ]; then
+    report_hits before "pip install stopped before anything was installed:"
+    err "Install cancelled."
+    return 1
+  fi
+  if [ "$HG_CAT_OK" != 1 ]; then nchk "$HG_CAT_WHY"; return 2; fi
+  okl "checked pip's plan ($(npk "$WORK/tree")) against its list of compromised packages: none listed ($(summary pypi))"
+  return 0
+}
+
+# =============================================================================
+# update
+# =============================================================================
+# dd_convert <eco> <manifest> <out> — a Datadog manifest (an object: package
+# name → null, every version, or a list of versions) as a file of the list's
+# form. Control characters in names and versions become "?". 1 when the file
+# is not of that shape.
+_DD_JQ='
+def clean: gsub("[\u0000-\u001f\u007f]"; "?");
+if type != "object" then error("not an object") else . end
+| if length == 0 then error("empty") else . end
+| to_entries
+| if all(.[]; (.value == null) or ((.value | type) == "array" and all(.value[]; type == "string")))
+  then . else error("shape") end
+| {source: "Datadog malicious-software-packages-dataset", ecosystem: $eco,
+   entries: [ .[] | {ecosystem: $eco, package: (.key | clean),
+                     versions: (if .value == null or (.value | length) == 0 then ["*"] else [ .value[] | clean ] end)} ]}'
+dd_convert() {
+  jq -c --arg eco "$1" "$_DD_JQ" "$2" > "$3" 2>/dev/null && [ -s "$3" ]
+}
+
+# state_write <file> key=value… — rewrite the state file, keeping other keys.
+state_write() {
+  local f="$1" tmp kv; shift
+  tmp="$(mktemp "$f.XXXXXX")" || return 1
+  { [ -f "$f" ] && cat "$f"; for kv in "$@"; do printf '%s\n' "$kv"; done; } \
+    | LC_ALL=C awk -F= '{ k = $1; v[k] = substr($0, length(k) + 2); if (!(k in o)) { o[k] = ++n; ks[n] = k } }
+                       END { for (i = 1; i <= n; i++) print ks[i] "=" v[ks[i]] }' > "$tmp" \
+    && mv -f "$tmp" "$f" || { rm -f "$tmp"; return 1; }
+}
+
+# dd_fetch <eco> <dl folder> — one manifest; 0 on success.
+dd_fetch() {
+  local eco="$1" dl="$2" url code size raw json st prev old sha t msg rc n
+  url="https://$DD_HOST$DD_PATH/$eco/manifest.json"
+  st="$dl/datadog-$eco.state"
+  raw="$(mktemp "$dl/.datadog-$eco.raw.XXXXXX")" || { err "  ✖ $eco: hiveguard could not write in $(clean "$dl")"; return 1; }
+  json="$(mktemp "$dl/.datadog-$eco.json.XXXXXX")" || { rm -f "$raw"; err "  ✖ $eco: hiveguard could not write in $(clean "$dl")"; return 1; }
+  t="$(now)"
+  msg=""
+  code="$(curl -q -sS --proto '=https' --proto-redir '=https' --max-redirs 0 \
+            --connect-timeout "$DD_CONNECT_TIMEOUT" --max-time "$DD_MAX_TIME" \
+            --max-filesize "$DD_MAX_BYTES" -A "$DD_UA" -H 'Accept: application/json' \
+            -o "$raw" -w '%{http_code}' "$url" 2> "$WORK/curl.err")"; rc=$?
+  if [ "$rc" != 0 ]; then
+    case "$rc" in
+      28) msg="the download took longer than ${DD_MAX_TIME}s" ;;
+      63) msg="the file is larger than $((DD_MAX_BYTES / 1048576)) MiB" ;;
+      6|7) msg="$DD_HOST could not be reached (offline?)" ;;
+      *) msg="curl failed ($(clean "$(hg_first_line "$WORK/curl.err" '.')"))" ;;
+    esac
+  elif [ "$code" != 200 ]; then
+    case "$code" in 3*) msg="the server answered HTTP $code (a redirect; hiveguard does not follow redirects)" ;;
+                    *) msg="the server answered HTTP $(clean "$code")" ;; esac
+  else
+    size="$(wc -c < "$raw" | tr -d ' ')"
+    if [ "${size:-0}" -gt "$DD_MAX_BYTES" ]; then msg="the file is larger than $((DD_MAX_BYTES / 1048576)) MiB"
+    elif ! dd_convert "$eco" "$raw" "$json"; then msg="the file is not the dataset's manifest (JSON of the expected shape)"
+    fi
+  fi
+  if [ -z "$msg" ]; then
+    n="$(jq '.entries | length' "$json" 2>/dev/null)" || n=""
+    prev="$(hg_list_state "$st" entries)"
+    case "$n" in ''|*[!0-9]*) msg="the converted file could not be counted" ;; esac
+    if [ -z "$msg" ] && [ -f "$dl/datadog-$eco.json" ]; then
+      case "$prev" in ''|*[!0-9]*) ;; *)
+        if [ "$((n * 2))" -lt "$prev" ]; then msg="the new file has $n entries, fewer than half of the $prev before; the previous copy is kept"; fi ;;
+      esac
+    fi
+  fi
+  if [ -n "$msg" ]; then
+    rm -f "$raw" "$json"
+    state_write "$st" "tried=$t" "error=$msg" || :
+    err "  ${C_R}✖${C_0} $eco: not updated: $msg$( [ -f "$dl/datadog-$eco.json" ] && printf '; the previous copy stays in use')"
+    return 1
+  fi
+  sha="$(sha256 "$raw")"
+  old="$(hg_list_state "$st" sha)"
+  rm -f "$raw"
+  chmod 644 "$json" 2>/dev/null
+  if ! mv -f "$json" "$dl/datadog-$eco.json"; then
+    rm -f "$json"; state_write "$st" "tried=$t" "error=the file could not be put in place" || :
+    err "  ${C_R}✖${C_0} $eco: not updated: the file could not be put in place"; return 1
+  fi
+  if [ "$sha" != "$old" ] || [ -z "$(hg_list_state "$st" changed)" ]; then
+    state_write "$st" "source=$url" "fetched=$t" "changed=$t" "entries=$n" "sha=$sha" "tried=$t" "error=" || :
+    err "  ${C_G}✓${C_0} $eco: $n entries (new content)"
+  else
+    state_write "$st" "source=$url" "fetched=$t" "entries=$n" "tried=$t" "error=" || :
+    err "  ${C_G}✓${C_0} $eco: $n entries (same content as before; it last changed $(hg_list_age "$(hg_list_state "$st" changed)"))"
+  fi
+  return 0
+}
+
+cmd_update() {
+  local auto="" quiet="" a dir dl eco fail=0 t f young=1
+  for a in "$@"; do
+    case "$a" in
+      --auto) auto=1 ;;
+      --quiet) quiet=1 ;;
+      -h|--help) awk -v pretty=0 -f "$HERE/help.awk" "$src"; return 0 ;;
+      *) err "hiveguard list update: unknown argument: $(clean "$a")"; return 2 ;;
+    esac
+  done
+  dir="$(hg_list_dir)"; dl="$dir/downloaded"
+  if ! hg_list_download_on; then
+    if [ -n "$auto" ]; then
+      [ -n "$quiet" ] || err "${C_D}hiveguard list: downloading is switched off (compromised_download in $(config_shown)); the list was not updated${C_0}"
+      return 0
+    fi
+    err "hiveguard list: downloading is switched off (compromised_download in $(config_shown)); nothing was downloaded."
+    err "Remove that line, or set compromised_download=1, to allow it."
+    return 1
+  fi
+  if [ -n "$auto" ]; then
+    t="$(now)"
+    for eco in $DD_ECOS; do
+      f="$(hg_list_state "$dl/datadog-$eco.state" fetched)"
+      case "$f" in ''|*[!0-9]*) young=0 ;; *) [ $((t - f)) -lt $((DD_AUTO_HOURS * 3600)) ] || young=0 ;; esac
+    done
+    [ "$young" = 1 ] && return 0
+  fi
+  if ! command -v jq >/dev/null 2>&1; then err "hiveguard list: jq is not installed (brew install jq); nothing was downloaded"; return 1; fi
+  if ! command -v curl >/dev/null 2>&1; then err "hiveguard list: curl is not installed; nothing was downloaded"; return 1; fi
+  ( umask 022; mkdir -p "$dl" ) 2>/dev/null || { err "hiveguard list: the folder $(clean "$dl") could not be made"; return 1; }
+  # One update at a time (the daily scan and a manual one): a mkdir lock; a
+  # lock older than DD_LOCK_MIN minutes is left from a killed run and taken
+  # over: moved aside in one rename (of two runs that both saw it stale, only
+  # one can move it), checked again once moved (a fresh lock moved by mistake
+  # goes back), then removed.
+  LOCK="$dl/.update.lock"
+  if ! mkdir "$LOCK" 2>/dev/null; then
+    local aside="$LOCK.stale.$$"
+    if [ -n "$(find "$LOCK" -maxdepth 0 -mmin +"$DD_LOCK_MIN" 2>/dev/null)" ] && mv "$LOCK" "$aside" 2>/dev/null; then
+      if [ -n "$(find "$aside" -maxdepth 0 -mmin +"$DD_LOCK_MIN" 2>/dev/null)" ]; then
+        rm -rf "$aside"
+      else
+        mv "$aside" "$LOCK" 2>/dev/null || rm -rf "$aside"
+      fi
+    fi
+    if mkdir "$LOCK" 2>/dev/null; then
+      :
+    else
+      t="$(cat "$LOCK/since" 2>/dev/null)"
+      if [ -n "$auto" ]; then
+        [ -n "$quiet" ] || err "${C_D}hiveguard list: another update is running (since $(hg_list_age "$t")); this one steps back${C_0}"
+        return 0
+      fi
+      err "hiveguard list: another update is running (since $(hg_list_age "$t")); nothing was changed"
+      return 1
+    fi
+  fi
+  LOCK_OWNED=1
+  now > "$LOCK/since" 2>/dev/null || :
+  [ -f "$dl/NOTICE-datadog.txt" ] || printf '%s\n' "$DD_NOTICE" > "$dl/NOTICE-datadog.txt" 2>/dev/null || :
+  if [ -n "$quiet" ]; then
+    for eco in $DD_ECOS; do dd_fetch "$eco" "$dl" 2>/dev/null || fail=1; done
+    [ "$fail" = 0 ] || err "hiveguard list: the Datadog dataset could not be fully updated (hiveguard list status)"
+  else
+    err "${C_B}hiveguard list: downloading the Datadog dataset (https://$DD_HOST$DD_PATH/…)${C_0}"
+    for eco in $DD_ECOS; do dd_fetch "$eco" "$dl" || fail=1; done
+  fi
+  return "$fail"
+}
+
+# =============================================================================
+# status
+# =============================================================================
+cmd_status() {
+  local dir dl eco st f ch tr er n own=0 counts
+  dir="$(hg_list_dir)"; dl="$dir/downloaded"
+  printf '%shiveguard'"'"'s list of compromised packages%s — %s\n' "$C_B" "$C_0" "$(clean "$dir")"
+  if [ ! -d "$dir" ]; then
+    printf '  the folder does not exist yet: run `hiveguard list update`, or put your own files there\n'
+  else
+    for f in "$dir"/*.json; do [ -e "$f" ] && own=$((own + 1)); done
+    printf '  your own files (*.json in that folder): %s\n' "$own"
+    if [ "$own" -gt 0 ] && command -v jq >/dev/null 2>&1; then
+      counts="$(jq -r '.entries[]? | .ecosystem | strings | ascii_downcase' "$dir"/*.json 2>/dev/null | sort | uniq -c | awk '{ printf "%s%s %s", (NR > 1 ? ", " : ""), $2, $1 }')"
+      printf '    entries: %s\n' "${counts:-none readable}"
+    fi
+  fi
+  printf '  the Datadog dataset (Apache-2.0, Datadog, Inc.; npm and PyPI):\n'
+  for eco in $DD_ECOS; do
+    st="$dl/datadog-$eco.state"
+    if [ -f "$dl/datadog-$eco.json" ]; then
+      n="$(hg_list_state "$st" entries)"; f="$(hg_list_state "$st" fetched)"; ch="$(hg_list_state "$st" changed)"
+      printf '    %-4s  %s entries, downloaded %s (%s), content last changed %s\n' "$eco" "${n:-?}" \
+        "$(hg_list_age "$f")" "$(fmt_time "$f")" "$(hg_list_age "$ch")"
+      hg_list_age "$f" >/dev/null
+      [ "$HG_LIST_AGE_DAYS" -ge 0 ] && [ "$HG_LIST_AGE_DAYS" -le "$HG_LIST_STALE_DAYS" ] \
+        || printf '          %sthis copy is older than %s days: run `hiveguard list update`%s\n' "$C_Y" "$HG_LIST_STALE_DAYS" "$C_0"
+    else
+      printf '    %-4s  not downloaded\n' "$eco"
+    fi
+    er="$(hg_list_state "$st" error)"; tr="$(hg_list_state "$st" tried)"
+    [ -z "$er" ] || printf '          %slast attempt (%s) failed: %s%s\n' "$C_Y" "$(hg_list_age "$tr")" "$(clean "$er")" "$C_0"
+  done
+  if hg_list_download_on; then
+    printf '  downloading: on (the daily scan and `hiveguard scan` refresh it; `hiveguard list update` now)\n'
+  else
+    printf '  downloading: off (compromised_download in %s)\n' "$(config_shown)"
+  fi
+  [ -n "${BB_CATALOG:-}" ] && printf '  %sBB_CATALOG is set but no longer read%s\n' "$C_Y" "$C_0"
+  return 0
+}
+
+# =============================================================================
+# canary — the reader against a built-in fixture: exactly one hit, or 1.
+# =============================================================================
+cmd_canary() {
+  local d="$WORK/canary" got
+  mkdir -p "$d/list/downloaded" || { err "canary: no work folder"; return 1; }
+  command -v jq >/dev/null 2>&1 || { err "canary: jq is not installed"; return 1; }
+  printf '{"entries":[{"ecosystem":"npm","package":"hiveguard-canary-own","versions":["2.0.0"]},{"ecosystem":"pypi","package":"hiveguard-canary-own","versions":["*"]}]}\n' > "$d/list/own.json"
+  printf '{"@hiveguard-canary/scoped":null,"hiveguard-canary-dd":["9.9.9"]}\n' > "$d/manifest.json"
+  dd_convert npm "$d/manifest.json" "$d/list/downloaded/datadog-npm.json" || { err "canary: the dataset converter failed"; return 1; }
+  printf '@hiveguard-canary/scoped\t1.0.0\nhiveguard-canary-dd\t1.0.0\nhiveguard-canary-own\t1.0.0\nunrelated\t1.0.0\n' > "$d/tree"
+  HIVEGUARD_COMPROMISED="$d/list" hg_cat_check npm "$d/tree" "$d"
+  got="${GUARD_HITS[*]-}"
+  if [ "$HG_CAT_OK" = 1 ] && [ "${#GUARD_HITS[@]}" = 1 ] && [ "${GUARD_HITS[0]%%$'\t'*}" = "@hiveguard-canary/scoped@1.0.0" ] && [ "$HG_CAT_N" = 3 ]; then
+    printf 'canary: one hit, as expected\n'; return 0
+  fi
+  err "canary: expected exactly one hit (@hiveguard-canary/scoped@1.0.0 of 3 entries), got ${#GUARD_HITS[@]} (${got//$'\t'/ }; read: $HG_CAT_OK; entries: $HG_CAT_N${HG_CAT_WHY:+; $HG_CAT_WHY})"
+  return 1
+}
+
+# =============================================================================
+# verify — the real reader on every file of the real list, one by one, with
+# an empty tree: each must be read; a downloaded dataset must have entries.
+# One line per file ("ok  <file>: …" or "✖ <file>: …") on stdout; 1 when a
+# file fails, 2 when there is nothing to read (the reason on stdout).
+# =============================================================================
+cmd_verify() {
+  local f rel e ecos dir t line ok fail=0 w
+  command -v jq >/dev/null 2>&1 || { printf 'jq is not installed\n'; return 2; }
+  if ! _hg_cat_files; then printf '%s\n' "$HG_CAT_WHY"; return 2; fi
+  local files=("${_HG_CAT_FILES[@]}"); dir="$HG_CAT_DIR"
+  for f in "${files[@]}"; do
+    rel="${f#"$dir"/}"
+    t="$WORK/verify"; rm -rf "$t"; mkdir -p "$t/list/downloaded" || return 2
+    : > "$t/empty"
+    case "$rel" in
+      downloaded/*)
+        # the checks read only downloaded/datadog-<ecosystem>.json
+        e="${rel#downloaded/datadog-}"; e="${e%.json}"
+        if [ "$rel" != "downloaded/datadog-$e.json" ] || ! _hg_cat_rules "$e" >/dev/null 2>&1; then
+          printf '✖ %s: not read: unknown dataset name\n' "$(clean "$rel")"; fail=1; continue
+        fi
+        ecos="$e"
+        ln -s "$f" "$t/list/downloaded/${f##*/}" ;;
+      *)
+        ln -s "$f" "$t/list/${f##*/}"
+        ecos="$(jq -r '[.entries[]? | .ecosystem? | strings | ascii_downcase] | unique | .[]' "$f" 2>/dev/null | tr -d '\r' | tr '\n' ' ')"
+        [ -n "${ecos// /}" ] || ecos=npm ;;
+    esac
+    line=""; ok=1
+    for e in $ecos; do
+      _hg_cat_rules "$e" >/dev/null 2>&1 || continue      # an ecosystem hiveguard does not check
+      HIVEGUARD_COMPROMISED="$t/list" hg_cat_check "$e" "$t/empty" "$t"
+      case "$HG_CAT_WHY" in
+        *"could not be read"*)
+          printf '✖ %s: the reader could not read it (not valid JSON, or not in the list'"'"'s form)\n' "$(clean "$rel")"; ok=0; break ;;
+      esac
+      if [ "$HG_CAT_N" = 0 ]; then
+        case "$rel" in downloaded/datadog-*) printf '✖ %s: no entries for %s\n' "$(clean "$rel")" "$e"; ok=0; break ;; esac
+        continue
+      fi
+      w=entries; [ "$HG_CAT_N" = 1 ] && w=entry
+      line="${line:+$line, }$HG_CAT_N $w for $e"
+    done
+    if [ "$ok" = 1 ]; then
+      printf 'ok  %s: %s\n' "$(clean "$rel")" "${line:-no entries for an ecosystem hiveguard checks}"
+    else
+      fail=1
+    fi
+  done
+  return "$fail"
+}
+
+# =============================================================================
+sub="${1:-status}"; [ $# -gt 0 ] && shift
+case "$sub" in
+  status) cmd_status ;;
+  update) cmd_update "$@" ;;
+  check-command) check_command "$@" ;;
+  check-project) check_project "$@" ;;
+  check-pip-plan) check_pip_plan "$@" ;;
+  canary) cmd_canary ;;
+  verify) cmd_verify ;;
+  -h|--help|help)
+    if [ -t 1 ]; then awk -v pretty=1 -f "$HERE/help.awk" "$src"; else awk -v pretty=0 -f "$HERE/help.awk" "$src"; fi ;;
+  *) echo "hiveguard list: unknown command: $(clean "$sub") (see: hiveguard list --help)" >&2; exit 2 ;;
+esac

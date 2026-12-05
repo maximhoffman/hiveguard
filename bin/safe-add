@@ -6,8 +6,8 @@
 # checks that tree; a gate decides whether the scanner answered for all of it.
 # Every run ends in exactly one of three outcomes:
 #   checked and clean   no known vulnerabilities in the tree → install
-#   findings            MAL- (malicious), a package in the bumblebee guard's
-#                       catalogue (pip) or CVSS ≥ 9 → stop (unless --force);
+#   findings            MAL- (malicious), a package on hiveguard's list of
+#                       compromised packages or CVSS ≥ 9 → stop (unless --force);
 #                       anything else → warning, install
 #   could not be checked  manager missing, resolver failed, an argument the
 #                       check does not understand, the scanner did not answer
@@ -51,8 +51,13 @@
 #   not apply) — in all these cases the install is already in place.
 #
 # The check calls the managers directly with their own safety switches and
-# installs nothing. The install that follows goes through the bumblebee guard
-# where the guard covers the manager (npm, pnpm, bun).
+# installs nothing. The install that follows goes through hiveguard's shell
+# guard (hiveguard-guard.sh) where it covers the manager: after a check the
+# guard steps aside with one line (HIVEGUARD_GUARD_CONTEXT=add: add checked the
+# whole tree before and compares the installed one after); an unchecked
+# install (--allow-unchecked) gets the guard's own checks. `hiveguard add`
+# never downloads the list (`hiveguard list update` does); its note says when
+# the downloaded copy is missing or old.
 #
 # Environment: HIVEGUARD_ADD_TIMEOUT (seconds per resolver call and per scan,
 # default 300), HIVEGUARD_TOOL_PATH (folders put in front of PATH; tests).
@@ -212,7 +217,7 @@ unset _HG_ABS_USER_PATH
 RED=$'\033[31m'; GRN=$'\033[32m'; YEL=$'\033[33m'; DIM=$'\033[2m'; BLD=$'\033[1m'; NC=$'\033[0m'
 
 # This script's own folder, following symlinks: the helpers, the resolvers and
-# the bumblebee guard (under Homebrew: libexec/bin) lie next to it.
+# the shell guard (under Homebrew: libexec/bin) lie next to it.
 _hg_self_dir() {
   local src="$0" target n=0
   while [ -L "$src" ]; do
@@ -306,9 +311,10 @@ UNCHECKED_REASON=""
 UNCHECKED_HINT=""
 INSTALL_ARGV=()
 INSTALL_ARGV_UNCHECKED=()
-# GUARD_HITS: packages of the resolved tree that the bumblebee guard's
-# catalogue lists, one "name@version<TAB>catalogue file" each (pip, design
-# 16.6 c). Read only after a resolution that succeeded (_hg_guard_hits).
+# GUARD_HITS: packages of the resolved tree that hiveguard's list of
+# compromised packages lists, one "name@version<TAB>source" each (every
+# manager the list has an ecosystem for, design 16.6 c; add-catalogue.sh). Read
+# only after a resolution that succeeded (_hg_guard_hits).
 GUARD_HITS=()
 _HG_RESOLVED=0
 _V_PKGS=0; _V_TOTAL=0; _V_MAL=0; _V_CRIT=0; _V_HIGH=0
@@ -371,7 +377,9 @@ _hg_trust_read() {
 
 # --- loading (step 4, plan §2.1) ------------------------------------------------
 # The gate, the project helper, the comparison after the install
-# (add-compare.sh) and exactly one resolver file. Any of them
+# (add-compare.sh), hiveguard's list of compromised packages (add-catalogue.sh)
+# and exactly one
+# resolver file. Any of them
 # missing, failing to load, or a function missing → "could not be checked".
 # The gate's and the project helper's functions are made read-only right after
 # their files are sourced, and their text is recorded: the resolver, sourced
@@ -386,7 +394,7 @@ _hg_fn_sum() {  # the text of the helper functions, as one checksum
 _hg_load() {
   local f fn before
   before=" $(compgen -A function | tr '\n' ' ') "
-  for f in add-gate.sh add-project.sh add-compare.sh; do
+  for f in add-gate.sh add-project.sh add-compare.sh add-catalogue.sh; do
     [ -f "$HG_BIN/$f" ] || return 1
     # shellcheck disable=SC1090
     . "$HG_BIN/$f" || return 1
@@ -403,7 +411,7 @@ _hg_load() {
   # shellcheck disable=SC1090
   . "$HG_BIN/$f" || return 1
   for fn in hg_gate_scan hg_project_verify hg_cmp_read hg_cmp_diff hg_cmp_tree \
-            "hg_plan_$_HG_FAM" "hg_resolve_$_HG_FAM"; do
+            hg_cat_check hg_cat_note "hg_plan_$_HG_FAM" "hg_resolve_$_HG_FAM"; do
     declare -F "$fn" >/dev/null 2>&1 || return 1
   done
   return 0
@@ -607,6 +615,7 @@ _hg_check() {
     [ "$rc" = 0 ] || { _hg_fail; return 0; }
   fi
 
+  _hg_cat_tree
   [ -n "${TREE_WHERE:-}" ] && say "${DIM}${TREE_WHERE}${NC}"
   _hg_notes
   [ -n "${TREE_NOLOCK:-}" ] \
@@ -659,8 +668,30 @@ _hg_check() {
   return 0
 }
 
-# --- the bumblebee guard's catalogue (pip, design 16.6 c) ----------------------
-# A package of the resolved tree that the guard's catalogue lists is a
+# --- hiveguard's list of compromised packages (design 16.6 c) -------------------
+# pip's resolver compares its tree itself (its note speaks of `python -m
+# pip`). For gem, Composer, Go, uv and the npm family, safe-add does it here,
+# on the files the gate is about to scan (TREE_LOCKS), never on a fresh
+# resolution: GUARD_HITS is set from the list alone (whatever a resolver
+# left there does not count), and the note (with the list's sources and their
+# age, and a line when the downloaded copy is missing or old) joins the
+# resolver's notes. cargo: the list has no crates ecosystem; nothing is compared.
+_hg_cat_tree() {
+  local e t="" d="$TMP/catalogue"
+  e="$(hg_cat_eco "$_HG_MGR")" || return 0
+  GUARD_HITS=()
+  mkdir -p "$d" 2>/dev/null || d="$TMP"
+  hg_cat_tree "$d/pairs.tsv" && t="$d/pairs.tsv"
+  hg_cat_check "${e%% *}" "$t" "$d"
+  hg_cat_note "${e#* }"
+  TREE_NOTES+=("$HG_CAT_NOTE")
+  hg_cat_extra "${e%% *}"
+  TREE_NOTES+=(${HG_CAT_EXTRA[@]+"${HG_CAT_EXTRA[@]}"})
+  return 0
+}
+
+# --- hiveguard's list of compromised packages: the hits -------------------------
+# A package of the resolved tree that the list names is a
 # malicious finding, whatever the scan answered: one line each, then the state
 # is block-mal. When the scan itself could not run, the state is block-mal too
 # (_HG_GUARD_UNCH=1): the finding needs --force and the unchecked rest needs
@@ -675,7 +706,7 @@ _hg_guard_hits() {
   for h in ${GUARD_HITS[@]+"${GUARD_HITS[@]}"}; do
     nv="${h%%$'\t'*}"; f="${h#*$'\t'}"
     [ "$f" != "$h" ] || f="file unknown"
-    say "  ${RED}${BLD}✖${NC} ${nv//[[:cntrl:]]/?} is in the bumblebee guard's catalogue of compromised packages (${f//[[:cntrl:]]/?})"
+    say "  ${RED}${BLD}✖${NC} ${nv//[[:cntrl:]]/?} is on hiveguard's list of compromised packages (${f//[[:cntrl:]]/?})"
     _HG_GUARD_N=$((_HG_GUARD_N + 1))
   done
   [ "$_HG_GUARD_N" -gt 0 ] || return 0
@@ -763,9 +794,19 @@ _hg_cmp_inline_ids() {  # file cap
   printf '%s' "$out"
 }
 # The extra pairs' scan could not run: the install stays in place, exit 3.
+# A package added at install that hiveguard's list names is a malicious
+# finding even when the scan could not run: exit 1 (--force: the scan's 3).
+_HG_CMP_CATN=0
+_hg_cmp_cat_line() {
+  say "${RED}${BLD}✖ findings in the packages added at install: on hiveguard's list of compromised packages: ${_HG_CMP_CATN} — they are installed; remove them${NC}"
+}
 _hg_cmp_unchecked() {  # reason
   say "${RED}✖ NOT CHECKED after install: ${1:-internal: no reason was given}${NC}"
   say "the install is in place; the packages listed above were not checked"
+  if [ "$_HG_CMP_CATN" -gt 0 ]; then
+    _hg_cmp_cat_line
+    [ "$_HG_FORCE" = 1 ] || hg_exit 1
+  fi
   hg_exit 3
 }
 _hg_cmp_cannot() {  # reason
@@ -850,6 +891,20 @@ _hg_compare() {
   _hg_cmp_say_list "$d/extra" 10
   say "${YEL}the install has ALREADY happened: install scripts of these packages may have run${NC}"
   say "${DIM}checking the ${nl} new packages now…${NC}"
+  # The new packages against hiveguard's list first (design 16.6 c):
+  # each one listed is a malicious finding.
+  local ce h
+  _HG_CMP_CATN=0
+  if ce="$(hg_cat_eco "$_HG_MGR")"; then
+    GUARD_HITS=()
+    hg_cat_check "${ce%% *}" "$d/extra" "$d"
+    for h in ${GUARD_HITS[@]+"${GUARD_HITS[@]}"}; do
+      say "  ${RED}${BLD}✖${NC} ${h%%$'\t'*} is on hiveguard's list of compromised packages (${h#*$'\t'})"
+      _HG_CMP_CATN=$((_HG_CMP_CATN + 1))
+    done
+    hg_cat_note "${ce#* }"
+    say "${DIM}${HG_CAT_NOTE}${NC}"
+  fi
   hg_cmp_tree "$_HG_CMP_NAME" "$d/extra" "$d/scan" \
     || _hg_cmp_unchecked "internal: the new packages could not be handed to the scanner"
   UNCHECKED_REASON=""; UNCHECKED_HINT=""; GATE_JSON=""; GATE_COUNT=""
@@ -862,13 +917,18 @@ _hg_compare() {
   [ "$((10#$GATE_COUNT))" -ge 1 ] || _hg_cmp_unchecked "internal: the gate counted no packages"
   say "checked after the install: $GATE_COUNT packages ($_HG_MGR)"
   _hg_verdict || _hg_cmp_unchecked "internal: the gate's answer could not be read"
+  [ "$_HG_CMP_CATN" -gt 0 ] && _HG_VERDICT=block-mal
   case "$_HG_VERDICT" in
     clean)
       say "${GRN}✓ the packages added at install are clean — no known vulnerabilities${NC}" ;;
     warn)
       say "${YEL}⚠ findings in the packages added at install: ${_V_TOTAL} known vulnerabilities in ${_V_PKGS} packages (high: ${_V_HIGH}), none critical${NC}" ;;
     block-mal|block-critical)
-      if [ "$_HG_VERDICT" = block-mal ]; then
+      if [ "$_HG_CMP_CATN" -gt 0 ] && [ "$_V_MAL" -gt 0 ]; then
+        say "${RED}${BLD}✖ findings in the packages added at install: MALICIOUS packages (MAL): ${_V_MAL}; on hiveguard's list of compromised packages: ${_HG_CMP_CATN} — they are installed; remove them${NC}"
+      elif [ "$_HG_CMP_CATN" -gt 0 ]; then
+        _hg_cmp_cat_line
+      elif [ "$_HG_VERDICT" = block-mal ]; then
         say "${RED}${BLD}✖ findings in the packages added at install: MALICIOUS packages (MAL): ${_V_MAL} — they are installed; remove them${NC}"
       else
         say "${RED}✖ findings in the packages added at install: critical (CVSS≥9): ${_V_CRIT} — they are installed; remove or update them${NC}"
@@ -942,9 +1002,9 @@ hg_decide() {
       fi ;;
     block-critical|block-mal)
       if [ "$state" = block-mal ] && [ "$_HG_GUARD_N" -gt 0 ] && [ "$_V_MAL" -gt 0 ]; then
-        say "${RED}${BLD}✖ findings: MALICIOUS packages (MAL): ${_V_MAL}; in the bumblebee guard's catalogue: ${_HG_GUARD_N} — install stopped. Override deliberately with --force${NC}"
+        say "${RED}${BLD}✖ findings: MALICIOUS packages (MAL): ${_V_MAL}; on hiveguard's list of compromised packages: ${_HG_GUARD_N} — install stopped. Override deliberately with --force${NC}"
       elif [ "$state" = block-mal ] && [ "$_HG_GUARD_N" -gt 0 ]; then
-        say "${RED}${BLD}✖ findings: in the bumblebee guard's catalogue of compromised packages: ${_HG_GUARD_N} — install stopped. Override deliberately with --force${NC}"
+        say "${RED}${BLD}✖ findings: on hiveguard's list of compromised packages: ${_HG_GUARD_N} — install stopped. Override deliberately with --force${NC}"
       elif [ "$state" = block-mal ]; then
         say "${RED}${BLD}✖ findings: MALICIOUS packages (MAL): ${_V_MAL} — install stopped. Override deliberately with --force${NC}"
       else
@@ -997,7 +1057,7 @@ hg_decide() {
 # Reached only from hg_decide's answer. The install runs in a subshell with the
 # environment as it was before anything was loaded (exported variables, PATH,
 # umask, IFS, the folder; functions a resolver left are removed), and the
-# bumblebee guard is sourced there and nowhere earlier.
+# shell guard is sourced there and nowhere earlier.
 #
 # _hg_install_cwd — the empty folder a resolver asked the install to run from
 # (INSTALL_CWD; pip, design 16.2 b): it must be a real folder directly inside
@@ -1049,8 +1109,8 @@ _hg_install() {
   else
     [ "$keep" = 1 ] || _hg_cleanup || :
   fi
-  if [ -f "$HG_BIN/bumblebee-guard.sh" ]; then guard="$HG_BIN/bumblebee-guard.sh"
-  elif [ -f "$HOME/bin/bumblebee-guard.sh" ]; then guard="$HOME/bin/bumblebee-guard.sh"
+  if [ -f "$HG_BIN/hiveguard-guard.sh" ]; then guard="$HG_BIN/hiveguard-guard.sh"
+  elif [ -f "$HOME/bin/hiveguard-guard.sh" ]; then guard="$HOME/bin/hiveguard-guard.sh"
   fi
   say "${BLD}→ installing: ${cmd}${NC}"
   _HG_INSTALLING=1
@@ -1076,9 +1136,12 @@ _hg_install() {
       ''|file) ;;
       *) printf 'hiveguard add: %s is not a program here (%s)\n' "${argv[0]}" "$(type -t "${argv[0]}")" >&2; exit 126 ;;
     esac
+    # After a check the guard steps aside (add checked this install itself);
+    # an unchecked install gets the guard's own checks.
+    if [ "$mode" = checked ]; then export HIVEGUARD_GUARD_CONTEXT=add; else unset HIVEGUARD_GUARD_CONTEXT; fi
     # shellcheck disable=SC1090
     if [ -n "$guard" ] && . "$guard" 2>/dev/null && declare -F npm >/dev/null 2>&1; then :
-    else say "${DIM}bumblebee guard not found — installing without it${NC}"
+    else say "${DIM}hiveguard's shell guard not found — installing without it${NC}"
     fi
     "${argv[@]}"
   ) || rc=$?

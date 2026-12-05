@@ -39,6 +39,8 @@ command -v jq >/dev/null || { echo "FAIL jq not installed"; exit 1; }
 # --- isolated scaffold (plan section 2.4, copied) ----------------------------
 T="$(cd "$(mktemp -d)" && pwd -P)"; trap 'rm -rf "$T"' EXIT
 export HOME="$T/home"; mkdir -p "$HOME/.hiveguard" "$T/stubs" "$T/proj/app/.git"
+# hiveguard never downloads its list of compromised packages in a test.
+export HIVEGUARD_COMPROMISED_DOWNLOAD=0
 export HIVEGUARD_CONFIG="$HOME/.hiveguard/config"           HIVEGUARD_MARKERS="$HOME/.hiveguard/osv-markers.tsv"
 export HIVEGUARD_PAUSES="$HOME/.hiveguard/strict-pauses.tsv" HIVEGUARD_COVERAGE="$HOME/.hiveguard/osv-coverage.tsv"
 export HIVEGUARD_STRICT_ATTEMPTS="$HOME/.hiveguard/strict-attempts.tsv"

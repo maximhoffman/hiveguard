@@ -1258,6 +1258,39 @@ uv_stub; uvsf req "$SB/fx/req-httpie.txt"; osv "$SB/fx/spec-httpie"
 run_add uv httpie
 check "P13 tool form: nothing about the comparison" "0 1" "$ADD_RC $(! has 'installed tree' "$ADD_OUT" && ! has 'could not compare' "$ADD_OUT" && echo 1)"
 
+# --- P14. hiveguard's list of compromised packages (design 16.6 c): ecosystem pypi, both forms ----------------------
+# Names in PyPI's normal form, versions as written; the requirements list
+# (tool form) or the checked uv.lock (project form) before the install, the
+# packages `uv add` added after it.
+UCAT="$SB/ucat"; mkdir -p "$UCAT"; export HIVEGUARD_COMPROMISED="$UCAT"
+ucat() {  # package version…
+  local p="$1"; shift
+  jq -n --arg p "$p" '{schema_version: "0.2.0", entries: [{id: "x", ecosystem: "pypi", package: $p, versions: $ARGS.positional}]}' --args "$@" > "$UCAT/a.json"
+}
+U_NOTE="note: hiveguard compared the checked versions with its list of compromised packages (1 entry for Python in $UCAT: 1 own file, the Datadog dataset not downloaded)"
+ucat Charset_Normalizer 3.4.4
+uv_stub; uvsf req "$SB/fx/req-httpie.txt"; osv "$SB/fx/spec-httpie"
+run_add uv httpie
+check "P14 tool form: a dependency listed → exit 1" 1 "$ADD_RC"
+check "P14 tool form: the hit line" "has \"  ✖ charset-normalizer@3.4.4 is on hiveguard's list of compromised packages ($UCAT/a.json)\" \"\$ADD_OUT\""
+check "P14 tool form: the note" "has \"\$U_NOTE\" \"\$ADD_OUT\""
+check "P14 tool form: one uv call (no install)" 1 "$(stub_calls uv)"
+ucat requests 2.34.2
+uv_stub; uvsf lock "$AFTER"; uvsf instlock "$AFTER"; osv "$SB/fx/spec-after"
+run_add uv add requests
+check "P14 project form: the checked uv.lock has it → exit 1" 1 "$ADD_RC"
+check "P14 project form: the hit line" "has \"  ✖ requests@2.34.2 is on hiveguard's list\" \"\$ADD_OUT\""
+cp "$BEFORE" "$P1/uv.lock"
+ucat Six '*'
+uv_stub; uvsf lock "$AFTER"; uvsf instlock "$SB/fx/after-forked.lock.toml"
+stub_reset osv-scanner; rm -f "$STUBS/osv.L"; stub_osv_seq 0 "$SB/fx/spec-after" "" 0 "$SB/fx/spec-forked" ""
+run_add uv add requests
+check "P14 added at install (Six \"*\"): exit 1" 1 "$ADD_RC"
+check "P14 added at install: the hit line" "has \"  ✖ six@1.16.0 is on hiveguard's list of compromised packages ($UCAT/a.json)\" \"\$ADD_OUT\""
+check "P14 added at install: the outcome line" "has \"✖ findings in the packages added at install: on hiveguard's list of compromised packages: 1 — they are installed; remove them\" \"\$ADD_OUT\""
+cp "$BEFORE" "$P1/uv.lock"
+unset HIVEGUARD_COMPROMISED
+
 # --- no real uv ran: a real uv would have written its cache under the sandbox HOME --------------
 check "no real uv: no uv cache or data under the sandbox HOME" \
   "[ ! -e \"\$HOME/.cache/uv\" ] && [ ! -e \"\$HOME/.local/share/uv\" ] && [ ! -e \"\$HOME/Library/Caches/uv\" ]"

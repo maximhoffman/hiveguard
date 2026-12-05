@@ -4245,7 +4245,7 @@ stage.
 - **Decided by the owner, 2026-12-03: (a), keep.** (c) stays on the fix log as a
   later refinement.
 
-### 16.6 The bumblebee guard and `python -m pip`
+### 16.6 The bumblebee guard and `python -m pip` (now: hiveguard's list of compromised packages)
 
 - The fact: the guard wraps the command `pip`. hiveguard installs with `<python>
   -m pip`, so that the Python that was checked is the one that installs. The guard
@@ -4281,6 +4281,129 @@ stage.
   never stops the run and is never called consulted: the note says why; a hit in
   the files that could be read still counts. The unchecked install after a
   refused argument compares nothing and keeps its note.
+- **Extended to every manager the catalogue covers, 2026-12-04 (owner).** Why:
+  OSV, which the scan reads, knows 0 of 700 Packagist, 0 of 155 RubyGems and 0
+  of 2 Go catalogue entries, and 63% of the npm ones. One shared reader
+  (`bin/add-catalogue.sh`, loaded with the gate and made read-only like it)
+  serves pip and the others; pip's lines are unchanged. For gem (`rubygems`),
+  Composer (`packagist`), Go (`go`), uv (`pypi`) and npm, pnpm, Yarn, bun
+  (`npm`), safe-add compares the files the gate is about to scan (the checked
+  lockfile, requirements list, `Gemfile.lock` or `go.mod`; never a fresh
+  resolution) and adds a note: `note: hiveguard compared the checked versions
+  with the bumblebee guard's catalogue of compromised packages (N entries for
+  <npm|Python|RubyGems|Packagist|Go> in <folder>)` or `note: the bumblebee
+  guard's catalogue of compromised packages was not consulted (<why>)`. A hit
+  has the same meaning, line and flags as for pip. Matching per ecosystem:
+  `pypi` PEP 503 names, versions as written; `npm` names exactly, versions as
+  written; `rubygems` names in lower case (rubygems.org refuses names that
+  differ only in case; the guard folds them too), versions as written;
+  `packagist` names in lower case, one leading `v` of a version dropped on both
+  sides (the catalogue holds both `v3.4.5` and `3.12.1` for one package); `go`
+  module paths exactly, one leading `v` dropped on both sides. A catalogue
+  version `*` matches every version of the name, pip included (before, pip
+  compared it as the literal version `*`). cargo is not compared: schema 0.2.0
+  has no crates ecosystem (the catalogue keeps its crates outside `.entries`).
+  After the install (16.11 b: npm, pnpm, Yarn, bun, Composer, `uv add`), the
+  packages only the install brought are compared before their scan verdict: a
+  hit prints its line and `✖ findings in the packages added at install: in the
+  bumblebee guard's catalogue of compromised packages: N — they are installed;
+  remove them` (with a MAL finding as well: `MALICIOUS packages (MAL): X; in
+  the bumblebee guard's catalogue: N — …`); exit 1, `--force` accepts it. If
+  the second scan cannot run, a hit still ends the run with 1 (with `--force`:
+  the scan's 3).
+- **hiveguard's own list, bumblebee dropped, 2026-12-05 (owner).** The two
+  bullets above stay as history; their folder and wording changed:
+  - **The list.** One folder, `~/.hiveguard/compromised/` (`HIVEGUARD_COMPROMISED`
+    moves it; empty reads as unset). Own files: every `*.json` at its top level,
+    `{entries: [{ecosystem, package, versions[]}]}` (`"*"` = every version; the
+    old catalogue files read the same). `downloaded/` holds the Datadog
+    Malicious Software Packages Dataset (Apache-2.0) for npm and pypi, written
+    only by hiveguard: `datadog-<eco>.json` in the same form (a `null` version
+    list in the manifest becomes `["*"]`), a `.state` file (fetched, content
+    changed, entries, sha, last error) and `NOTICE-datadog.txt`. `BB_CATALOG`
+    is no longer read; when it is set, one note says so.
+  - **Wording.** `✖ <name>@<version> is on hiveguard's list of compromised
+    packages (<own file> | the Datadog dataset)`; `note: hiveguard compared the
+    checked versions with its list of compromised packages (N entries for <eco>
+    in <folder>: K own files, the Datadog dataset downloaded <age> | not
+    downloaded)`; `note: hiveguard's list of compromised packages was not
+    consulted (<why>)`, an empty or missing folder included (never a stop). pip:
+    `note: hiveguard's shell guard does not cover 'python -m pip'; …`. The
+    outcome lines say `on hiveguard's list of compromised packages: N`.
+    Matching rules unchanged.
+  - **Downloads.** Only the daily scan and `hiveguard scan` (at most every 6
+    hours) and `hiveguard list update` (at once) download; `hiveguard add` and
+    the shell guard never do. add adds a note when the npm or pypi copy is
+    missing or older than 7 days; `hiveguard list status` shows the download
+    time and the time the content last changed, so an old copy is told from an
+    unchanged upstream. Rules: HTTPS only (`--proto =https`), the fixed host
+    `raw.githubusercontent.com` and fixed paths, no redirects, 32 MiB, 15 s
+    connect and 120 s total, generic User-Agent, a temp file, `jq` shape check,
+    conversion, atomic rename; a result under half the previous entries is
+    refused; a failure keeps the previous copy, is reported, never fatal.
+    Opt-out: `compromised_download=0` in `~/.hiveguard/config` (or
+    `HIVEGUARD_COMPROMISED_DOWNLOAD=0`).
+  - **The shell guard** (`bin/hiveguard-guard.sh`; `bumblebee-guard.sh` is now a
+    loader of it, so an existing `~/.zshrc` line keeps working) needs no binary:
+    it calls `bin/compromised-list`. A listed exact version or a name with every
+    version listed: banner, nothing downloaded, return 2. Some versions listed
+    and none asked: a warning naming them and `hiveguard add <mgr> <name>`.
+    npm, pnpm, yarn, bun: install with `--ignore-scripts`, then the lockfile is
+    checked; clean → `<mgr> rebuild`; a hit → scripts not run, roll-back
+    advice, return 2; a lockfile check that cannot run → scripts not run, a
+    hint to rebuild. pip:
+    names, then `--dry-run --report` (pip ≥ 23). go: names before, `go.mod`
+    after. A check that cannot run: `⚠ hiveguard: not checked: <reason>`
+    (yellow), the command as typed. Inside `hiveguard add` after a check
+    (`HIVEGUARD_GUARD_CONTEXT=add`) the guard steps aside with one line; an
+    unchecked install gets the guard's own checks.
+  - **doctor** reads the list folder, own files' form, the download age and
+    last error, the opt-out, `jq`, and a canary (a built-in fixture list that
+    must give exactly one hit). install.sh links `hiveguard-guard.sh`, keeps an
+    existing old link, never edits `~/.zshrc`.
+  - **Amended 2026-12-05 (review of the list):**
+    - No entries for the ecosystem = not checked (exit 2, "hiveguard's list has
+      no entries for <eco>"; add: "not consulted"), never "compared" with zero.
+      The guard says a given "not checked" reason in yellow once per shell, then
+      one dim line (`HG_GUARD_SEEN`, kept across a helpers-only reload; lost
+      only with the shell's variables, which makes it yellow again).
+    - check-command reads flags before the subcommand and npm's aliases; exit 4
+      = not an install (run as typed); an unknown flag before an install word =
+      not checked. npm `v1.2.3` and `=1.2.3` are 1.2.3. pip: no green line from
+      the command line (versions compared as written); the plan gives the
+      verdict. go: only `get`, `install`, `mod tidy|download`.
+    - check-project walks up from the current folder to the lockfile (pnpm: also
+      stops at `pnpm-workspace.yaml`), never above a `.git` folder, `$HOME` or
+      `/`, and names the file it read.
+    - After the install: `npm|pnpm rebuild` (`-g` for a global install); yarn
+      2+ installs with `YARN_ENABLE_SCRIPTS=false` and runs `yarn rebuild`; yarn
+      1 uses `--ignore-scripts` and says its scripts did not run (`yarn install
+      --force`); an unreadable yarn version = not checked.
+    - `HIVEGUARD_GUARD_CONTEXT=add` is honoured only in a non-interactive shell.
+    - `hiveguard list verify` (and doctor) runs the real reader on each real
+      file; a downloaded dataset must have entries. The canary stays.
+    - The reader skips `downloaded/datadog-<other>.json`; the lookup reuses the
+      check's jq output. `update` takes a `mkdir` lock (stale after 10 min).
+    - pip's `--dry-run --report` builds source distributions before the plan is
+      checked: the guard is not "before any code runs" for pip; `hiveguard add
+      pip` is.
+  - **Amended 2026-12-05 (re-review of the list):**
+    - `HIVEGUARD_GUARD_CONTEXT=add` also needs hiveguard's own safe-add (the
+      one next to the guard, by resolved path) as this shell or one of up to
+      four processes above it (`/proc`, else `ps -o ppid=,command=`); otherwise
+      it is ignored with one dim line and the guard checks.
+    - check-project stops at the nearest `package.json` (go: `go.mod`) and goes
+      above it only to a workspace root (`workspaces`, `pnpm-workspace.yaml`);
+      otherwise "not checked", naming where it stopped.
+    - Own files: control characters become `?` (as in the conversion); the
+      reader's empty-tree line has no tab and is skipped, so no entry can match
+      it. `downloaded/`: only `datadog-<eco>.json` is read; verify and doctor
+      name any other file ("not read: unknown dataset name").
+    - `update` releases its lock and temp folder on INT, TERM and HUP; a stale
+      lock is taken over by one atomic `mv`.
+    - Command shapes: leading flags for pip and go, bundled short flags,
+      `yarn global add`; `--ignore-scripts` before `--`; no go.mod check after
+      `go install`; a version or help flag passes only when it is alone.
 
 ### 16.7 Three entries in your Go module cache
 

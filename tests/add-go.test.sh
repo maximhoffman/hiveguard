@@ -5,9 +5,9 @@
 # The real safe-add, gate and project helper run in the sandbox; `go` and
 # osv-scanner are stubs. The go stub branches on its verb (version, env,
 # mod init, mod edit, get, list, install), is steered by files in $STUBS, and
-# records argv, cwd, environment and folder listing per call. The bumblebee
-# guard is the shipped file, untouched: in the isolated HOME it says "Gate
-# skipped" and passes the install through to the stub.
+# records argv, cwd, environment and folder listing per call. The shell
+# guard is the shipped file, untouched: after hiveguard's own check it steps
+# aside with one line and passes the install through to the stub.
 #
 # Fully offline; nothing outside the sandbox is written.
 #
@@ -933,6 +933,37 @@ mk_go; run_add go https://rsc.io/quote
 check "no label for a URL (not a readable word)" '! has "hiveguard add: checking"'
 mk_go; run_add go 'a b*'
 check "no label for an unreadable word" '! has "hiveguard add: checking"'
+
+echo "--- 24. hiveguard's list of compromised packages (design 16.6 c)"
+# Ecosystem go: module paths exactly, a leading v dropped on both sides; the
+# require lines of the go.mod the scanner reads.
+GOCAT="$SB/gocat"; mkdir -p "$GOCAT"; export HIVEGUARD_COMPROMISED="$GOCAT"
+gocat() {  # module version…
+  local p="$1"; shift
+  jq -n --arg p "$p" '{schema_version: "0.2.0", entries: [{id: "x", ecosystem: "go", package: $p, versions: $ARGS.positional}]}' --args "$@" > "$GOCAT/a.json"
+}
+GO_NOTE="note: hiveguard compared the checked versions with its list of compromised packages (1 entry for Go in $GOCAT: 1 own file)"
+gocat rsc.io/sampler v1.3.0
+mk_go; osv_keep 0 "$SPEC_A3"
+run_add go rsc.io/quote@v1.5.2
+check "cat: a dependency listed → exit 1" 1 "$ADD_RC"
+check "cat: the hit line" "line_in \"  ✖ rsc.io/sampler@v1.3.0 is on hiveguard's list of compromised packages ($GOCAT/a.json)\" \"\$ADD_OUT\""
+check "cat: the note" 'line_in "$GO_NOTE" "$ADD_OUT"'
+check "cat: install not run" "" "$(go_call install)"
+gocat golang.org/x/text 0.0.0-20170915032832-14c0d48ead0c
+mk_go; osv_keep 0 "$SPEC_A3"
+run_add go rsc.io/quote@v1.5.2
+check "cat: the catalogue without v, go.mod with v → exit 1" 1 "$ADD_RC"
+gocat RSC.io/quote '*'
+mk_go; osv_keep 0 "$SPEC_A3"
+run_add go rsc.io/quote@v1.5.2
+check "cat: module paths are exact (RSC.io is not rsc.io) → exit 0" 0 "$ADD_RC"
+check "cat: … the note" 'line_in "$GO_NOTE" "$ADD_OUT"'
+gocat rsc.io/quote '*'
+mk_go; osv_keep 0 "$SPEC_A3"
+run_add go rsc.io/quote@v1.5.2
+check "cat: \"*\" → exit 1" 1 "$ADD_RC"
+unset HIVEGUARD_COMPROMISED
 assert_tree_unchanged "$WORK" "$SB/work.before"
 
 add_done

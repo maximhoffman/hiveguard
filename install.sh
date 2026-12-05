@@ -37,10 +37,6 @@ need brew        "install Homebrew: https://brew.sh"
 need jq          "brew install jq"
 need osv-scanner "brew install osv-scanner"
 need gh          "brew install gh   (optional: brew-changelog uses it)"
-command -v bumblebee >/dev/null 2>&1 && ok "bumblebee" \
-  || warn "bumblebee binary not found — install-time gating is optional; see README (Prerequisites)"
-[ -d "$HOME/bumblebee-src/threat_intel" ] && ok "bumblebee catalog (~/bumblebee-src)" \
-  || warn "bumblebee threat catalog not found — clone it, see README"
 
 if [ "${#MISSING[@]}" -gt 0 ]; then
   echo; warn "Resolve the above, then re-run. Required: jq, osv-scanner."
@@ -93,16 +89,30 @@ case ":$PATH:" in
      echo "     export PATH=\"\$HOME/bin:\$PATH\"    # in ~/.zshrc, then open a new terminal" ;;
 esac
 
-# ── 3. bumblebee guard (install-time gate) ──────────────────────────────────
-say "bumblebee guard (shell install-gate)"
-GUARD="$BIN/bumblebee-guard.sh"
-ln -sf "$REPO/bin/bumblebee-guard.sh" "$GUARD"; ok "guard → $GUARD"
-if ! grep -q 'bumblebee-guard.sh' "$HOME/.zshrc" 2>/dev/null; then
-  warn "Not sourced in ~/.zshrc. Add this line to enable install-time gating:"
-  echo "     source \"$GUARD\""
-else
-  ok "already sourced in ~/.zshrc"
+# ── 3. shell guard (install-time check) ─────────────────────────────────────
+# hiveguard's own guard: npm, pnpm, yarn, bun, pip, go and cargo typed in the
+# terminal are checked against hiveguard's list of compromised packages. The
+# guard's former file name (bumblebee-guard.sh) stays as a link when it is
+# already there, so an existing ~/.zshrc line keeps working; this script never
+# edits ~/.zshrc.
+say "Shell guard (install-time check)"
+GUARD="$BIN/hiveguard-guard.sh"
+ln -sf "$REPO/bin/hiveguard-guard.sh" "$GUARD"; ok "guard → $GUARD"
+if [ -L "$BIN/bumblebee-guard.sh" ]; then
+  ln -sf "$REPO/bin/bumblebee-guard.sh" "$BIN/bumblebee-guard.sh"
+  ok "the guard's former file name still works → $BIN/bumblebee-guard.sh"
 fi
+if grep -q 'hiveguard-guard\.sh' "$HOME/.zshrc" 2>/dev/null; then
+  ok "already sourced in ~/.zshrc"
+elif grep -q 'bumblebee-guard\.sh' "$HOME/.zshrc" 2>/dev/null; then
+  ok "sourced in ~/.zshrc under the guard's former file name (it loads the new guard)"
+  echo "     when convenient, replace that line with:  source \"$GUARD\""
+else
+  warn "Not sourced in ~/.zshrc. Add this line to check installs typed in the terminal:"
+  echo "     source \"$GUARD\""
+fi
+mkdir -p "${HIVEGUARD_COMPROMISED:-$HOME/.hiveguard/compromised}"
+ok "list of compromised packages: ${HIVEGUARD_COMPROMISED:-$HOME/.hiveguard/compromised} (fill it: hiveguard list update)"
 
 # ── 3b. strict mode (terminal guard) ────────────────────────────────────────
 # Off by default. A flag decides non-interactively; otherwise ask, but only

@@ -1123,6 +1123,39 @@ run_add npm left-pad
 t "cmp npm, no lockfile after the install: said, never equal" outl "could not compare the installed tree with the checked one: the project has no package-lock.json after the install (~/p1/package-lock.json)"
 t "cmp npm, no lockfile after the install: no equals line" nouth "installed tree equals"
 
+# --- 14f. hiveguard's list of compromised packages (design 16.6 c): npm and pnpm ------------------------
+# Ecosystem npm: names exactly, versions as written; the checked lockfile
+# before the install, the packages the install added after it.
+NCAT="$SB/ncat"; mkdir -p "$NCAT"; export HIVEGUARD_COMPROMISED="$NCAT"
+ncat() {  # package version…
+  local p="$1"; shift
+  jq -n --arg p "$p" '{schema_version: "0.2.0", entries: [{id: "x", ecosystem: "npm", package: $p, versions: $ARGS.positional}]}' --args "$@" > "$NCAT/a.json"
+}
+N_NOTE="note: hiveguard compared the checked versions with its list of compromised packages (1 entry for npm in $NCAT: 1 own file, the Datadog dataset not downloaded)"
+ncat left-pad 1.3.0
+clr; nstub npm 0 "$(cpto "$NPML" package-lock.json)" "$(cpto "$NPML" package-lock.json)"; osv "$SP_LP"
+run_add npm left-pad
+check "cat npm: the package named is listed → exit 1" 1 "$ADD_RC"
+t "cat npm: the hit line" outl "  ✖ left-pad@1.3.0 is on hiveguard's list of compromised packages ($NCAT/a.json)"
+t "cat npm: the note" outl "$N_NOTE"
+t "cat npm: nothing installed" eval '[ ! -f "$P/package-lock.json" ]'
+rm -f "$P/package-lock.json"
+ncat Left-Pad 1.3.0
+clr; nstub pnpm 0 "$(cpto "$PNPL" pnpm-lock.yaml)" "$(cpto "$PNPL" pnpm-lock.yaml)"; osv "$SP_LP"
+run_add pnpm left-pad
+check "cat pnpm: Left-Pad is not left-pad (npm names are exact) → exit 0" 0 "$ADD_RC"
+t "cat pnpm: the note" outl "$N_NOTE"
+rm -f "$P/pnpm-lock.yaml"
+ncat ms 2.0.0
+clr; nstub pnpm 0 "$(cpto "$PNPL" pnpm-lock.yaml)" "$(cpto "$SB/pnpm-peer-ms.yaml" pnpm-lock.yaml)"
+stub_osv_seq 0 "$SP_LP" "" 0 "$SP_MS" ""; osv_keep
+run_add pnpm left-pad
+check "cat pnpm: a package added at install is listed → exit 1" 1 "$ADD_RC"
+t "cat pnpm: the hit line" outl "  ✖ ms@2.0.0 is on hiveguard's list of compromised packages ($NCAT/a.json)"
+t "cat pnpm: the outcome line" outl "✖ findings in the packages added at install: on hiveguard's list of compromised packages: 1 — they are installed; remove them"
+rm -f "$P/pnpm-lock.yaml"
+unset HIVEGUARD_COMPROMISED
+
 # --- 15. names and state (rules 2, 3): a static check of the resolver's text ----------
 # Comment lines and single-quoted text (awk and jq programs) are left out.
 SRC="$(grep -v -E '^[[:space:]]*#' "$HG_REPO/bin/add-resolve-node.sh" | sed "s/'[^']*'/''/g")"

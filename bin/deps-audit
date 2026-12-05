@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # deps-audit — scan dependencies for known vulnerabilities and malicious packages.
 # Layer 1: osv-scanner (OSV vulnerability database: npm, PyPI, Go, Rust, ...).
-# Layer 2: a fresh bumblebee threat catalog (known-compromised packages).
+# Layer 2: a fresh copy of the Datadog dataset in hiveguard's list of
+#          compromised packages (`hiveguard list update --auto`), which
+#          `hiveguard add` and the shell guard read.
 #
 # Usage:
 #   deps-audit                 # scan the project in the current directory (lockfiles)
 #   deps-audit <path>          # scan a project at <path>
 #   deps-audit --global        # scan global installs (npm -g, uv tools)
-#   deps-audit --no-refresh    # don't refresh the bumblebee catalog first
+#   deps-audit --no-refresh    # don't refresh hiveguard's list of compromised packages first
 #
 # Run it BEFORE and AFTER updating dependencies to compare what changed.
 set -euo pipefail
@@ -28,12 +30,12 @@ done
 
 command -v osv-scanner >/dev/null || { echo "osv-scanner not found (brew install osv-scanner)"; exit 1; }
 
-# --- Layer 2: bumblebee threat catalog --------------------------------------
-if [ "$REFRESH" -eq 1 ] && [ -d "$HOME/bumblebee-src/.git" ]; then
-  echo "🐝 bumblebee: refreshing threat catalog..."
-  git -C "$HOME/bumblebee-src" pull --quiet 2>/dev/null \
-    && echo "   catalog up to date" \
-    || echo "   could not refresh (offline?) — using what's on disk" >&2
+# --- Layer 2: hiveguard's list of compromised packages ----------------------
+# At most every 6 hours; never fatal (a failure keeps the previous copy and is
+# said); compromised_download=0 in ~/.hiveguard/config switches it off.
+if [ "$REFRESH" -eq 1 ]; then
+  here="$(cd "$(dirname "$0")" && pwd)"
+  "$here/compromised-list" update --auto </dev/null || true
 fi
 
 # --- Layer 1: osv-scanner ---------------------------------------------------

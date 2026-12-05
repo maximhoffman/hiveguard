@@ -1278,6 +1278,33 @@ stub_osv 1 "$SB/spec-after"
 run_add composer monolog/monolog
 check "10b unreadable after: exit 0" 0 "$ADD_RC"
 check "10b unreadable after: could not compare" "has 'could not compare the installed tree with the checked one: the installed composer.lock' \"\$ADD_OUT\""
+# hiveguard's list of compromised packages (design 16.6 c): ecosystem packagist, names in lower
+# case, a leading v of a version on either side dropped; before the install on
+# the checked composer.lock, after it on the packages the install added.
+CCAT="$SB/ccat"; mkdir -p "$CCAT"; export HIVEGUARD_COMPROMISED="$CCAT"
+ccat() {  # package version…
+  local p="$1"; shift
+  jq -n --arg p "$p" '{schema_version: "0.2.0", entries: [{id: "x", ecosystem: "packagist", package: $p, versions: $ARGS.positional}, {id: "y", ecosystem: "npm", package: "psr/log", versions: ["1.1.4"]}]}' --args "$@" > "$CCAT/a.json"
+}
+ccat Monolog/Monolog v2.11.1
+newproj "$CP" "$HG_FIX/composer-project-before.lock.json"; cd "$CP" || exit 1
+cz "$AFTERC" 0; cp "$SB/fx/after-dev.lock.json" "$STUBS/cz.instlock"
+stub_osv 1 "$SB/spec-after"
+run_add composer monolog/monolog
+check "10c catalogue, checked tree: exit 1" 1 "$ADD_RC"
+check "10c catalogue: the hit line (v2.11.1 in the catalogue, 2.11.1 in the lock)" "has \"  ✖ monolog/monolog@2.11.1 is on hiveguard's list of compromised packages ($CCAT/a.json)\" \"\$ADD_OUT\""
+check "10c catalogue: the note (npm entries not counted)" "has \"note: hiveguard compared the checked versions with its list of compromised packages (1 entry for Packagist in $CCAT: 1 own file)\" \"\$ADD_OUT\""
+check "10c catalogue: the resolves-again note stays" "has \"\$N_AGAIN\" \"\$ADD_OUT\""
+check "10c catalogue: install stopped" "has \"✖ findings: on hiveguard's list of compromised packages: 1 — install stopped. Override deliberately with --force\" \"\$ADD_OUT\""
+ccat psr/container '*'
+newproj "$CP" "$HG_FIX/composer-project-before.lock.json"; cd "$CP" || exit 1
+cz "$AFTERC" 0; cp "$SB/fx/after-dev.lock.json" "$STUBS/cz.instlock"
+stub_reset osv-scanner; stub_osv_seq 1 "$SB/spec-after" "" 0 "$SB/spec-cont" ""
+run_add composer monolog/monolog
+check "10c catalogue, added at install (\"*\"): exit 1" 1 "$ADD_RC"
+check "10c catalogue after: the hit line" "has \"  ✖ psr/container@2.0.2 is on hiveguard's list of compromised packages ($CCAT/a.json)\" \"\$ADD_OUT\""
+check "10c catalogue after: the outcome line" "has \"✖ findings in the packages added at install: on hiveguard's list of compromised packages: 1 — they are installed; remove them\" \"\$ADD_OUT\""
+unset HIVEGUARD_COMPROMISED
 cd "$SB/work" || exit 1
 cz "$HG_FIX/composer-bare-monolog.lock.json" 0
 stub_osv 0 "$SB/spec-monolog"

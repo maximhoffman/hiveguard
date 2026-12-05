@@ -58,9 +58,12 @@ class Hiveguard < Formula
         brew install gh                 # richer `hiveguard brew` changelogs
         brew install terminal-notifier  # desktop alerts on findings
 
-      Install-time gating (bumblebee) is a separate upstream tool. To enable the
-      shell guard, add to ~/.zshrc:
-        source "#{opt_libexec}/bin/bumblebee-guard.sh"
+      The shell guard checks npm, pnpm, yarn, bun, pip, go and cargo installs
+      typed in the terminal against hiveguard's list of compromised packages
+      (~/.hiveguard/compromised; fill it with: hiveguard list update). To
+      enable it, add to ~/.zshrc:
+        source "#{opt_libexec}/bin/hiveguard-guard.sh"
+      An existing line that sources bumblebee-guard.sh keeps working.
 
       Want a terminal reminder when you cd into a project hiveguard flagged?
       Add the line `hiveguard mark hook` prints to ~/.zshrc the same way.
