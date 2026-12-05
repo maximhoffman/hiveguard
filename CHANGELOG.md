@@ -7,7 +7,15 @@ adhere to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
-
+- **Composer: an allowed plugin that is not installed no longer stops the check.** A
+  plugin allowed in `config.allow-plugins` that is installed nowhere (not in
+  `composer.lock`, not in `vendor/composer/installed.json`) and is not part of the new
+  tree cannot act; the check goes on and a dim note says so. Fresh Symfony skeletons,
+  which pre-allow `php-http/discovery`, now pass. A plugin that arrives with the package
+  being added (e.g. `php-http/discovery` via `openai-php/client`) stops after the
+  resolve with its own reason and a hint; nothing is installed. Projects without a
+  lockfile, with a custom vendor folder, or that are plugins themselves keep the old
+  stop.
 - **`hiveguard add` is 2 to 7 seconds faster.** Commands that hiveguard runs
   under a time limit (the package manager, the scanner) now return as soon as
   they finish. Each used to cost at least one second, because hiveguard looked
