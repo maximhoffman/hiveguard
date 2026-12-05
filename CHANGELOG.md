@@ -80,6 +80,23 @@ adhere to [Semantic Versioning](https://semver.org/).
   once a second whether the command had ended. The time limit, its result and
   the clean-up of a hung command's process tree are unchanged. The test suites
   for `add` drop from about 75 minutes to 25.
+- **A refusal by OSV is named plainly.** Behind some VPN or proxy exit
+  addresses the vulnerability service (api.osv.dev) answers with HTTP 403 and
+  Google's error page. The daily scan, `hiveguard scan` and `hiveguard add` now
+  say "OSV refused this network address", advise turning the VPN off or
+  excluding api.osv.dev, and add one line on which address family answers
+  (for example "Over IPv6 OSV answers; over IPv4 it refuses"). The daily log
+  used to show a fragment of that page's styling as the reason. The check of
+  the address family is one fixed query sent only after a recognised refusal;
+  it carries no project data. hiveguard does not retry over IPv6:
+  `osv-scanner` has no setting for it. `hiveguard add` still ends as "could
+  not be checked", with the same exit code.
+- **`rc=127` in the daily scan is explained.** It is `osv-scanner`'s own code
+  for a general error, not "command not found"; the failure line now says so.
+- **`hiveguard scan` reports a scanner failure.** It used to drop the scanner's
+  errors and print "done" even when nothing had been checked. It now prints
+  the failure and exits 1. A scanner exit of 1 (vulnerabilities found) or 128
+  (no package sources) is still an answer.
 
 ### Removed
 
