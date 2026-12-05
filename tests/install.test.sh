@@ -423,6 +423,15 @@ check_file "C15 PATH line kept when ~/bin is only on the installer's PATH" "$BLO
 mkdir -p "$T/w.compath"; orig=$'# export PATH="$HOME/bin:$PATH"\n'; printf '%s' "$orig" > "$T/w.compath/.zshrc"
 run_w compath /bin/zsh '' 0 --wire-shell
 check_file "C15 a commented PATH line does not count" "$orig$BLOCK" "$HOME/.zshrc"
+mkdir -p "$T/w.binx"; orig=$'export PATH=$PATH:~/binx:$HOME/bin2\n'; printf '%s' "$orig" > "$T/w.binx/.zshrc"
+run_w binx /bin/zsh '' 0 --wire-shell
+check_file "C15 ~/binx and \$HOME/bin2 are not ~/bin" "$orig$BLOCK" "$HOME/.zshrc"
+mkdir -p "$T/w.binsl"; orig=$'export PATH="$PATH:${HOME}/bin/"\n'; printf '%s' "$orig" > "$T/w.binsl/.zshrc"
+run_w binsl /bin/zsh '' 0 --wire-shell
+check_file "C15 \${HOME}/bin/ with a trailing slash counts" "$orig$BLOCK_NOPATH" "$HOME/.zshrc"
+mkdir -p "$T/w.binend"; orig=$'path+=(~/bin)\n'; printf '%s' "$orig" > "$T/w.binend/.zshrc"
+run_w binend /bin/zsh '' 0 --wire-shell
+check_file "C15 zsh path+=(~/bin) counts" "$orig$BLOCK_NOPATH" "$HOME/.zshrc"
 
 # C17. lines that mention the guard but do not load it
 mkdir -p "$T/w.fake"
@@ -440,7 +449,9 @@ check_file "C17 echo/export/alias/here-document lines do not count" "$orig$BLOCK
 # C17b. forms that do load it
 for form in '. ~/bin/hiveguard-guard.sh' '[ -f ~/bin/hiveguard-guard.sh ] && source ~/bin/hiveguard-guard.sh' \
   '[[ -r "$HOME/bin/hiveguard-guard.sh" ]] && . "$HOME/bin/hiveguard-guard.sh"' \
-  'if true; then source ${HOME}/bin/hiveguard-guard.sh; fi' "source '$T/w.form/bin/hiveguard-guard.sh'"; do
+  'if true; then source ${HOME}/bin/hiveguard-guard.sh; fi' "source '$T/w.form/bin/hiveguard-guard.sh'" \
+  'case $- in *i*) source ~/bin/hiveguard-guard.sh ;; esac' \
+  $'case $- in\n  *i*) . "$HOME/bin/hiveguard-guard.sh" ;;\nesac'; do
   rm -rf "$T/w.form"; mkdir -p "$T/w.form"; printf '%s\n' "$form" > "$T/w.form/.zshrc"
   run_w form /bin/zsh '' 0
   hasnt "C17b counts: $form" "$LOUD" "$OUT"
