@@ -467,3 +467,106 @@ removed or set to false; (2) a root constraint outside the pin, which Flex lets
 through with a warning, fails the check's resolve and stops; (3) Flex without a
 pin also sets `COMPOSER_PREFER_DEV_OVER_PRERELEASE`, which the check does not;
 it only matters when a dev and a prerelease version compete.
+
+## Owner decisions of 2026-12-04 (not built yet)
+
+1. **Composer plugins the check does not know (Symfony skeleton,
+   `php-http/discovery`): configurable, agreed.** The developer lists the
+   plugins they trust in hiveguard's settings. For a listed plugin the check
+   runs instead of stopping, the output says the plugin may add packages
+   beyond the checked tree, and the comparison after the install (16.11 b)
+   reports and scans whatever it added. Nothing in the developer's project is
+   switched off: the install runs with the project's plugins as before. To do
+   first: a live probe of what `php-http/discovery` does at install. Cost if a
+   trusted plugin is bad: the extra packages are seen after the install, not
+   before.
+2. **The bumblebee catalogue is not hiveguard's list.** It is the
+   `threat_intel` folder of the open project
+   https://github.com/perplexityai/bumblebee, one file per known campaign,
+   kept by that project. Seen on 2026-12-04: code commits up to 2026-12-02, the
+   last catalogue entry added on 2026-10-08, one catalogue branch of
+   2026-11-17 not merged. It is a curated list of specific campaigns, not a
+   feed of fresh advisories. Extending the catalogue check to gem and Composer
+   is open, not decided.
+
+### Later the same day: two probes and what the owner decided
+
+3. **Catalogue against OSV (measured 2026-12-04).** 2570 package and version
+   pairs of the bumblebee catalogue were queried at api.osv.dev: OSV knows
+   1088 (42%). npm 1072 of 1697, PyPI 16 of 16, Packagist 0 of 700 (four
+   `laravel-lang` packages), RubyGems 0 of 155, Go 0 of 2; controls with
+   known-vulnerable packages confirmed the three ecosystems answer. Another
+   382 entries are editor extensions, which OSV does not hold. For 625 npm
+   misses "OSV knows nothing of the package" was shown on a sample of 15 only.
+   **Decision: the catalogue check is extended from pip to the other
+   managers** (gem, Composer, Go, the npm family, uv), for the whole checked
+   tree.
+4. **`php-http/discovery` probed live** (Docker, Composer 2.11.3, PHP 8.5.13,
+   discovery 1.21.0, skeletons 7.4.* and 8.1.*). The stock skeleton only
+   pre-allows the plugin; it is not installed. Libraries such as
+   `openai-php/client` bring it in; then, after the install, it picks a
+   missing HTTP client or message factory, writes it into composer.json and
+   runs a second install: `require openai-php/client` gave 5 packages more
+   than the plugin-less resolution. A run without install shows nothing (the
+   plugin reads only installed packages), so the addition can be seen only
+   afterwards; a later plain `composer update` adds the same packages.
+   Requiring the implementations explicitly, or pinning them in
+   `extra.discovery`, makes both trees equal.
+   **Decision (variant 2):** a plugin that is allowed but present neither in
+   the project's lockfile nor in the checked tree does not stop the check.
+   A plugin that is present, or arrives with the added package, stops the
+   check unless the developer listed it as trusted; then the check runs with
+   a warning and the comparison after the install reports and scans what it
+   added. In both cases the output says how to make the result predictable
+   (require the HTTP client explicitly). Where the trusted list is written is
+   still open.
+5. **The shell guard reports "clean" without checking (found 2026-12-04).**
+   Fact: the guard (`bin/bumblebee-guard.sh`, hiveguard's own file) calls the
+   upstream `bumblebee` binary and discards its stderr. The owner's binary is
+   v0.1.1; every catalogue file in `~/bumblebee-src/threat_intel` has
+   `schema_version` 0.2.0. A run on an empty folder ends with
+   `unsupported exposure catalog schema_version "0.2.0" (supported: "0.1.0")`,
+   exit 2. `_bb_scan_dir` counts zero findings and the guard prints
+   `bumblebee: clean` for npm, pnpm and bun installs. The pip catalogue check
+   of 1.11.0 reads the files itself and is not affected. Since when: not
+   established (schema 0.2.0 merged upstream on 2026-07-16).
+   Research the same day (`docs/research/2026-12-04-*.md`): the catalogue is a
+   hand-kept retelling of public vendor write-ups; the binary is an endpoint
+   inventory scanner, not an install gate.
+   **Decision:** remove the upstream binary from the guard. The guard reads
+   the catalogue files itself, as the pip check does; a check that cannot run
+   is said as such, never as "clean". hiveguard stops advising to install the
+   binary; the catalogue stays an optional source. Built after the catalogue
+   check for all managers lands, since it reuses that reader.
+6. **Bumblebee is dropped as a data source too (owner, 2026-12-04, later).**
+   Fact: upstream treats its shipped catalogue as an example and "trusted
+   operator input"; freshness is meant to come from the operator's own
+   intelligence (a paid feed, a security team). A lone developer has neither,
+   so the shipped catalogue as the only source is late by design.
+   **Decision:** hiveguard ends its use of bumblebee: neither the binary nor
+   its catalogue as a named source. The mechanism stays: hiveguard compares
+   the tree with its own list, in a format it controls. Two follow-ups:
+   read bumblebee's source once for scanning practices worth taking over;
+   research which sources (feeds, news, advisories, possibly not open) report
+   confirmed compromises fast enough to build hiveguard's own list from.
+   The catalogue check for all managers that is being built keeps its value
+   as that mechanism; its default source and wording change afterwards.
+7. **Where the trusted Composer plugins are listed (owner, 2026-12-04).**
+   Options were the developer's own hiveguard settings (`~/.hiveguard/config`)
+   or a file inside the project. A list inside the project is written by the
+   project's author, so a foreign or compromised repository could declare its
+   own plugins trusted. **Decision:** the developer's own settings; a
+   project-level list may be added later, only with the developer's
+   confirmation.
+8. **Where hiveguard's own list of compromised packages comes from (owner,
+   2026-12-05).** Measured the day before (`docs/research/2026-12-04-fast-sources-and-measured-delay.md`):
+   OSV learns of npm and PyPI compromises in 1.3 to 4.4 hours as a rule, news
+   in 10 to 32 hours; the Datadog dataset (npm, PyPI) is open but syncs
+   unevenly (a 29-day gap in November 2026). Options were an empty personal
+   folder, a list kept by hiveguard's maintainers, or automatic download of
+   open datasets. **Decision:** automatic download now: hiveguard keeps its
+   own list folder, fills it from the open Datadog dataset by itself, and
+   reads the developer's own entries from the same place. A list kept by hand
+   in hiveguard's repository is not built. The check for all managers that
+   read bumblebee's folder is rebased onto this folder before it is merged;
+   no text about bumblebee goes to main with it.
