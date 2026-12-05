@@ -6,6 +6,16 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Composer: trusted plugins.** List the plugins you trust in your own settings,
+  `composer_trusted_plugins=vendor/name …` in `~/.hiveguard/config` (or
+  `HIVEGUARD_CONFIG`); never a file of the project. A trusted plugin the project allows
+  no longer stops the check: a visible warning says it runs at install, and after the
+  install whatever it added is listed and scanned. Entries are exact names; wildcard and
+  malformed entries are ignored with a note. The stop for an untrusted plugin shows the
+  line that would trust it. The stops for a project without a lockfile, with a custom
+  vendor folder, that is a plugin itself or that uses the merge plugin still apply.
+
 ### Changed
 - **Composer: an allowed plugin that is not installed no longer stops the check.** A
   plugin allowed in `config.allow-plugins` that is installed nowhere (not in

@@ -4177,7 +4177,38 @@ stage.
   (Docker, 8.1.* skeleton): `add composer monolog/monolog` passed the gate with
   the note, came out clean and installed (installed tree equal to the checked
   one, 33 packages); `add composer openai-php/client` stopped with the new
-  reason, nothing installed. Not in scope: a "trusted plugins" setting.
+  reason, nothing installed.
+- Trusted plugins (built 2026-12-05, owner's variant 2, second half). The user
+  lists them in their OWN hiveguard settings (`HIVEGUARD_CONFIG`, default
+  `~/.hiveguard/config`; a file of the project never counts):
+  `composer_trusted_plugins=<vendor/name> …`, space-separated, compared in lower
+  case; read as data before anything is loaded (never sourced), the last line
+  with the key wins, read only for `add composer`, then read-only. An entry with
+  `*`, or one that is not a package name, is ignored with a yellow note naming it
+  (control characters shown as `?`); a settings path that is not a readable
+  regular file trusts nothing, with a note; an empty or missing key changes
+  nothing. A trusted plugin installed (lock or installed list) or arriving does
+  not stop: the check goes on, still with `--no-plugins`, and prints a yellow
+  `⚠ plugin '<name>' is allowed by this project and trusted in your hiveguard
+  settings (<path>); it runs at install and may add packages the check did not
+  see; the installed tree is compared with the checked one afterwards`, plus the
+  php-http/discovery hint for that plugin; `--check-only` prints the same. Under
+  a wildcard a plugin-type package passes only when its exact name is trusted.
+  After the install `_hg_compare` lists and scans what was added (exit 0 clean,
+  1 findings, 3 scan failed). When the comparison cannot run, the existing rule
+  holds (exit 0) and a yellow `⚠ what the trusted plugin '<name>' may have added
+  at install was not compared with the checked tree and not checked` follows, so
+  the run does not read as clean. The fail-closed stops stay for trusted plugins
+  (no lock, vendor-dir / `COMPOSER_VENDOR_DIR`, a plugin root, merge-plugin),
+  with the hint `trusting a plugin in your hiveguard settings does not lift this
+  stop: …` when a trust list is set. An untrusted plugin's stop gets the hint
+  `to trust it, put this line in your hiveguard settings (<path>):
+  composer_trusted_plugins=<current list> <name>`. Live (Docker `composer:2`
+  2.11.3, 8.1.* skeleton, `php-http/discovery` trusted): `add composer
+  openai-php/client` warned, came out clean (5 packages), installed; the
+  comparison listed the 4 packages discovery added (`nyholm/psr7`,
+  `psr/http-factory`, `symfony/http-client`, `symfony/http-client-contracts`),
+  scanned them clean, exit 0.
 
 ### 16.4 uv tool form: the stop inside projects — lifted, to confirm
 

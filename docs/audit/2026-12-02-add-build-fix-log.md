@@ -623,3 +623,32 @@ right status every time, on both. Test 19g guards it.
 Measured on an Apple M4 Max: `tests/add-go.test.sh` 586 s before, 116 s
 after; checks over 2 s 104 before, 3 after (the time-limit test and load
 noise).
+
+## Composer: trusted plugins from the user's settings (16.3, variant 2, second half), 2026-12-05
+
+Open point (2) of the "allowed plugin that is installed nowhere" section is
+closed. Owner decision: the developer lists the
+plugins they trust in their own hiveguard settings, never in the project:
+`composer_trusted_plugins=vendor/name …` in `~/.hiveguard/config` (or
+`HIVEGUARD_CONFIG`). safe-add reads the key as data before the resolver loads
+(never sourced; last line wins; exact names in lower case; entries with `*` or
+not a package name ignored with a yellow note naming them; an unreadable file
+trusts nothing, with a note) and makes the result read-only. A trusted plugin
+that is installed or arrives no longer stops: the check runs on without
+plugins, prints a yellow warning (plus the php-http/discovery hint), and the
+comparison after the install lists and scans what the plugin added with its
+usual exits (0 / 1 / 3). When that comparison cannot run, exit stays 0 as for
+every such case, and a second yellow line says what the trusted plugin may
+have added was not compared and not checked. Under a wildcard a plugin-type
+package passes only by its exact trusted name. Fail-closed stops are kept for
+trusted plugins (no lock, custom vendor folder, a plugin root, merge-plugin),
+with a "does not lift this stop" hint when a trust list exists. An untrusted
+plugin's stop now shows the exact line that would trust it. Tests:
+`tests/add-composer.test.sh` section 7d and the new hint checks in 7c.
+Live in Docker (`composer:2` 2.11.3, 8.1.* skeleton, discovery trusted):
+`openai-php/client` warned, checked clean (5 packages), installed; the
+comparison listed `nyholm/psr7`, `psr/http-factory`, `symfony/http-client`,
+`symfony/http-client-contracts` and scanned them clean, exit 0.
+
+Open: the no-lock and custom-vendor-folder stops could be relaxed for a
+plugin whose exact name is trusted; kept closed on purpose until decided.
