@@ -775,6 +775,20 @@ ends with exit 1 instead of "done". `add`: the not-checked reason names the
 refusal; outcome, exit code, retries and fail-closed stops are unchanged.
 Tests: `tests/osv-refused.test.sh`, `tests/add-gate.test.sh` (3, 3b, 3c, 4, x20).
 
+**Review fix wave.** The probe now passes `-q` as curl's very first argument
+(only there does curl skip `~/.curlrc`, whose proxy or `--resolve` lines could
+send the probe along another path than the scan); the test stub checks it.
+`daily` in a terminal hid its "Last output" lines for any Google "does not have
+permission" page, a looser rule than the one used for the failure record; it
+now loads the helper once and uses the same strict rule in both places, so a
+403 page for another path keeps the scanner's last lines (tested through
+script(1), which gives it a terminal). `scan` survives a missing helper (a
+leftover `~/bin/deps-audit` copy): a scanner failure is still reported with
+the generic line and exit 1. Its error line now also drops DEL, byte-wise in
+the C locale. New tests: exit 128 counts as an answer, ESC and DEL never reach
+the output, and two near misses (a 429 page for a `/v1/` path, a 403 page for
+another path) are not called a refusal.
+
 **Not built: retry over IPv6.** osv-scanner 2.7.0 has no flag or environment
 variable for the address family or the API host (`scan --help`; the API base
 `https://api.osv.dev` is a constant in the binary), and Go's resolver has no
