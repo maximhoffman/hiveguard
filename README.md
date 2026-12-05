@@ -159,7 +159,7 @@ Then open a new terminal (the one you ran the installer in is not guarded yet).
   - bash on Linux → `~/.bashrc`: Linux terminals start non-login shells, which read it.
   - Any other shell → nothing is written (the guard is zsh/bash only).
 - **Already connected:** a line, not commented out, that runs `source` or `.` (at the
-  start of the line or after `&&`, `||`, `;`, `then`, `do`, `else`, `{`) on a file named
+  start of the line or after `&&`, `||`, `;`, `then`, `do`, `else`, `{`, or a case pattern's `)`) on a file named
   `hiveguard-guard.sh` or its former name `bumblebee-guard.sh`, and that file exists.
   `~`, `$HOME` and `${HOME}` are expanded; a path with another variable counts when
   hiveguard's own guard file exists. Lines that only mention the guard (`echo …`,

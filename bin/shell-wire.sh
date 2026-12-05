@@ -21,7 +21,7 @@
 #   other → nothing is written or counted.
 # - A line counts when, not commented out and not inside a here-document, a
 #   `source` or `.` command (at the start, or after `&&`, `||`, `;`, `then`,
-#   `do`, `else`, `{`) names a file called hiveguard-guard.sh or
+#   `do`, `else`, `{`, or a case pattern's `)`) names a file called hiveguard-guard.sh or
 #   bumblebee-guard.sh. A line ending in a carriage return (CRLF file) does
 #   not count: the shell would read the return as part of the file name.
 # - Connected = such a line names a file that exists. `~`, `$HOME` and
@@ -88,11 +88,21 @@ hg_wire_lines() {
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     if awk -v home="$HOME/bin" '
+        # Is p a whole path element of t: followed by an optional "/", then
+        # end of line, ":", a quote, ")" or whitespace (so ~/binx is not ~/bin)?
+        function elem(t, p,   i, c) {
+          while ((i = index(t, p)) > 0) {
+            t = substr(t, i + length(p))
+            c = substr(t, 1, 1); if (c == "/") c = substr(t, 2, 1)
+            if (c == "" || c ~ /[:"\047) \t]/) return 1
+          }
+          return 0
+        }
         { sub(/\r$/, ""); t = $0; sub(/^[ \t]+/, "", t)
           if (t ~ /^#/) next
           if (t !~ /PATH=/ && t !~ /path=\(/ && t !~ /path\+=\(/) next
-          if (index(t, "$HOME/bin") || index(t, "${HOME}/bin") || index(t, "~/bin") \
-              || index(t, home)) { f = 1; exit } }
+          if (elem(t, "$HOME/bin") || elem(t, "${HOME}/bin") || elem(t, "~/bin") \
+              || elem(t, home)) { f = 1; exit } }
         END { exit f ? 0 : 1 }' "$f" 2>/dev/null; then
       has_path=1; break
     fi
@@ -134,7 +144,9 @@ hg_wire_sources() {
       if (!crlf) {
         if (match(t, /^(source|\.)[ \t]+/)) want(substr(t, RLENGTH + 1))
         s = " " t
-        while (match(s, /(&&|\|\||;|[ \t]then|[ \t]do|[ \t]else|[{])[ \t]*(source|\.)[ \t]+/)) {
+        # `)` ends a case pattern (`*i*) source …`); `$(source …)` is not
+        # matched, as `source` there follows `(`, not `)`.
+        while (match(s, /(&&|\|\||;|[ \t]then|[ \t]do|[ \t]else|[{)])[ \t]*(source|\.)[ \t]+/)) {
           s = substr(s, RSTART + RLENGTH)
           want(s)
         }
