@@ -750,3 +750,50 @@ plugin whose exact name is trusted; kept closed on purpose until decided.
   A path with spaces is recognised (each prefix of the command line that ends
   at a space is tried); a guard linked from `~/bin`, a linked `safe-add` and a
   linked folder all resolve to the same real file (tests in guard.test.sh).
+
+## The shell guard with a pip that cannot plan (pip 21), 2026-12-05
+
+Observed on a bare macOS 15.6.1: Apple's Command Line Tools ship pip 21.2.4,
+which has no `--dry-run --report`. The guard printed `not checked: pip could
+not compute an install plan …` and installed as typed. The names typed on the
+command line were already checked before the plan (a listed one stopped the
+install), but the line said "not checked", the names inside `-r` files were
+not read at all, and `-e`, paths and URLs passed without a word.
+
+**Owner decision, 5 Dec 2026.** With a pip that cannot plan, the guard checks
+at least the packages NAMED on the command line against the list. A named
+package that is listed (every version, or the exact version typed) stops the
+install before it runs, with the same block message and exit code as the pip
+plan block. Otherwise the install runs as typed, and one line says plainly
+that only the named packages were checked, that their dependencies were NOT
+checked, and that pip 23 or later is needed for a full check
+(`python -m pip install -U pip`). That line is yellow and never looks like the
+green "checked" line. A check that could not run is said and does not block.
+
+Built:
+- `hiveguard list check-pip-names <reason> <hint> <pip arguments…>`, called by
+  the guard when the plan fails (and when it has no temporary file for it):
+  the names typed and those of the requirement files (`-r FILE`, `-rFILE`,
+  `--requirement[=]FILE`, and `-r` lines inside them, relative to the file
+  naming them; at most 20 files, 5 levels). Lines: continuations joined,
+  comments, `-c` and other option lines dropped, markers and `--hash` removed.
+  Names in PyPI's normal form through the list reader's existing PEP 503 match
+  (no second normaliser); the spec parser is now one helper (`_pypi_spec`)
+  shared with check-command.
+- A hit: the banner, `pip install stopped before anything was installed:`,
+  `Install cancelled.`, exit 2 from the guard.
+- Otherwise `⚠ hiveguard: partly checked: only the packages named (…) were
+  checked against its list of compromised packages, none listed (…)`, then,
+  when they apply, `not checkable by name, NOT checked: -e …, <path>, <URL>`,
+  `requirement file X could not be read, NOT checked`, `some versions of X are
+  on the list (…): the version pip picks was NOT checked (to check first:
+  hiveguard add pip X)`, then `their dependencies were NOT checked: <reason>;
+  for a full check, upgrade pip: python -m pip install -U pip; pip installs as
+  typed`.
+- A range or no version, with only some versions listed: not stopped (as for
+  npm); named in the partial line. Nothing checkable by name (`pip install
+  ./pkg`, `-e .` alone): today's `not checked` line, unchanged.
+- pip 23 and later: unchanged (requirement files are still read only by the
+  plan). The "some versions" warning before the plan now adds "(pip 23 or
+  later; with an older pip, it is not)".
+- Not extended: only `pip` is wrapped; `pip3`, `python -m pip`, `uv` are not.

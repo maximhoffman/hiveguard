@@ -314,11 +314,44 @@ gb bash pip install requests
 check "pip: a clean plan → the install" "0|2|install requests" "$RC|$(stub_calls pip)|$(argv_of pip 2)"
 check "… no green line from the command line (the plan decides)" '! has "✓ hiveguard: checked requests"'
 check "… the green plan line" 'has "✓ hiveguard: checked pip'"'"'s plan (1 package) against its list of compromised packages: none listed (2 entries for pypi: 1 own file, the Datadog dataset not downloaded)"'
+# pip that cannot plan (pip 21 of Apple's Command Line Tools): the names typed,
+# and those of the requirement files, are checked; the line says it is partial
 export PIPFAIL=1
 gb bash pip install requests
-unset PIPFAIL
-check "pip: no plan → not checked, installs as typed" "0|2|install requests" "$RC|$(stub_calls pip)|$(argv_of pip 2)"
+check "pip: no plan → the named package checked, installs as typed" "0|2|install requests" "$RC|$(stub_calls pip)|$(argv_of pip 2)"
+check "… exactly one warning line, and it is the partial-check line" "1|1" \
+  "$(printf '%s\n' "$OUT" | grep -c '^⚠')|$(printf '%s\n' "$OUT" | grep -c '^⚠ hiveguard: partly checked: ')"
+check "… the partial-check line" 'has "⚠ hiveguard: partly checked: only the packages named (requests) were checked against its list of compromised packages, none listed (2 entries for pypi: 1 own file, the Datadog dataset not downloaded); their dependencies were NOT checked: pip could not compute an install plan (--dry-run --report needs pip 23 or later); for a full check, upgrade pip: python -m pip install -U pip; pip installs as typed"'
+check "… no green line, no 'not checked'" '! has "✓" && ! has "not checked"'
+printf 'requests>=2 ; python_version > "3" # web\n# a comment\n\n-e ./local\ngit+https://example.com/x.git\nflask[async] == 3.0 \\\n    --hash=sha256:abc\n--index-url https://pypi.org/simple\n-c constraints.txt\n-r more.txt\n' > "$P/req.txt"
+printf 'six\n' > "$P/more.txt"
+gb bash pip install -r req.txt ./pkg
+check "pip, no plan, -r: the file's names and a nested file's are checked" "0|2|install -r req.txt ./pkg" "$RC|$(stub_calls pip)|$(argv_of pip 2)"
+check "… names what it read and what it could not" 'has "⚠ hiveguard: partly checked: only the packages named (requests, flask, six) were checked against its list of compromised packages, none listed (2 entries for pypi: 1 own file, the Datadog dataset not downloaded); not checkable by name, NOT checked: -e ./local, git+https://example.com/x.git, ./pkg; their dependencies were NOT checked"'
+printf 'requests\nEvil.Py == 1.0  --hash=sha256:abc\n' > "$P/req.txt"
+gb bash pip install -r req.txt
+check "pip, no plan: a listed exact version in a requirement file stops (PEP 503 names)" "2|1" "$RC|$(stub_calls pip)"
+check "… the block" 'has "⛔ hiveguard: COMPROMISED PACKAGE" && has "pip install stopped before anything was installed:" && has "  ✖ Evil.Py@1.0 is on hiveguard'"'"'s list" && has "Install cancelled."'
+printf 'bad_all>=2\n' > "$P/more.txt"; printf -- '-r more.txt\n' > "$P/req.txt"
+gb bash pip install -rreq.txt
+check "pip, no plan: -rFILE, a nested file, every version listed: stops" "2|1" "$RC|$(stub_calls pip)"
+mkdir -p "$P/reqs"; printf -- '-r inner.txt\n' > "$P/reqs/outer.txt"; printf 'bad-all\n' > "$P/reqs/inner.txt"
+gb bash pip install --requirement=reqs/outer.txt
+check "pip, no plan: a nested -r is read next to the file that names it" "2|1" "$RC|$(stub_calls pip)"
+gb bash pip install -r missing.txt requests
+check "pip, no plan: an unreadable requirement file is named" "0|2" "$RC|$(stub_calls pip)"
+check "… in the partial line" 'has "partly checked: only the packages named (requests) were checked" && has "; requirement file missing.txt could not be read, NOT checked;"'
+own b.json "$(entry pypi some-py 1.0 2.0)"
+gb bash pip install some_py requests
+check "pip, no plan: some versions listed, none asked → named in the partial line" "0|2" "$RC|$(stub_calls pip)"
+check "… the version pip picks was not checked" 'has "; some versions of some_py are on the list (1.0, 2.0): the version pip picks was NOT checked (to check first: hiveguard add pip some_py);"'
+rm -f "$LIST/b.json"
+gb bash pip install ./pkg
+check "pip, no plan, nothing named: today's not-checked line, installs as typed" "0|2|install ./pkg" "$RC|$(stub_calls pip)|$(argv_of pip 2)"
 check "… says why" 'has "⚠ hiveguard: not checked: pip could not compute an install plan (--dry-run --report needs pip 23 or later); pip installs as typed"'
+check "… nothing partial" '! has "partly checked"'
+unset PIPFAIL
+rm -rf "$P/req.txt" "$P/more.txt" "$P/reqs"
 
 # --- go -------------------------------------------------------------------------
 gb bash go get example.com/evil@v1.2.3

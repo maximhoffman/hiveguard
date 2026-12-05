@@ -73,7 +73,8 @@ of installs typed in the terminal against hiveguard's list of compromised packag
 | Homebrew — brew | ❌ | ❌ | use `hiveguard brew` |
 
 ¹ via `cargo audit`, when it is installed.  ³ needs pip 23 or newer for the install
-plan; with an older pip only the named packages are checked.  ⁴ the named modules
+plan; with an older pip only the packages named (on the command and in `-r` files) are
+checked, and the guard says so.  ⁴ the named modules
 before, `go.mod` after.  ² "full tree" = the manager's own resolver works out everything
 the install would bring and OSV scans all of it, not only the package you named. What a
 clean answer still does not cover is listed under
@@ -334,12 +335,23 @@ straight through; `gem` and `composer` are not wrapped.
   versions on the command line are compared as written), then pip's own install plan
   (`--dry-run --report`, pip 23 or newer), which gives the verdict. Computing that plan
   **builds source distributions, which runs their build code before the plan is
-  checked**; for a check before any code runs, use `hiveguard add pip …`. **go**: `go
+  checked**; for a check before any code runs, use `hiveguard add pip …`. **A pip that
+  cannot compute the plan** (older than 23, such as the pip 21 of Apple's Command Line
+  Tools): the packages named on the command and in its requirement files (`-r`, and the
+  `-r` lines inside them) are checked; a listed one stops the install as above.
+  Otherwise one yellow line says the check was partial: `⚠ hiveguard: partly checked:
+  only the packages named (…) were checked …; their dependencies were NOT checked: pip
+  could not compute an install plan (…); for a full check, upgrade pip: python -m pip
+  install -U pip; pip installs as typed`. It also names what could not be checked by
+  name (`-e`, paths, URLs, requirement files it could not read) and names with only
+  some versions listed. With nothing checkable by name (`pip install ./pkg`) it stays
+  `not checked`. Only `pip` itself is wrapped: `pip3`, `python -m pip`, `uv add` and
+  `uv pip install` are not. **go**: `go
   get`, `go install`, `go mod tidy` and `go mod download` only (the named modules first,
   then `go.mod`, except after `go install`, which builds outside the project); `go build` and every other command are untouched. **cargo**: `cargo
   audit` when it is installed.
 - **A check that cannot run** (no `jq`, an unreadable list, no entries for the
-  ecosystem, an older pip) says `⚠ hiveguard: not checked: <reason>` in yellow the first
+  ecosystem, an older pip with nothing named) says `⚠ hiveguard: not checked: <reason>` in yellow the first
   time in a shell, then one dim line for the same reason (`hiveguard: not checked (as
   before): hiveguard's list has no entries for go`). A green line appears only after a
   real check against at least one entry.

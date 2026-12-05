@@ -20,7 +20,11 @@
 #                         real install. Computing that plan builds source
 #                         distributions, which runs their build code BEFORE
 #                         the plan is checked: for "nothing runs before the
-#                         check", use `hiveguard add pip …`.
+#                         check", use `hiveguard add pip …`. A pip that
+#                         cannot plan (older than 23): the names typed and
+#                         those in -r files are checked, the dependencies
+#                         are not, and one yellow "partly checked" line says
+#                         so. Only `pip` is wrapped (not pip3, python -m pip).
 #   go                    `go get`, `go install`, `go mod tidy|download`: the
 #                         modules named on the command before, go.mod after;
 #                         every other go command is untouched.
@@ -333,13 +337,18 @@ _hg_guard_pip() {
     2|4) command "$mgr" "$@"; return $? ;;
   esac
   report="$(mktemp "${TMPDIR:-/tmp}/hiveguard-pip-plan.XXXXXX")" || {
-    _hg_guard_nchk "no temporary file for pip's install plan; $mgr installs as typed"
+    _hg_guard_list check-pip-names "no temporary file for pip's install plan" "" "$@"
+    [ $? = 1 ] && return 2
     command "$mgr" "$@"; return $?
   }
   _hg_guard_info "computing pip's install plan (--dry-run) and checking it against hiveguard's list..."
   if ! _hg_guard_run_extra "$mgr" 4 --dry-run --quiet --report "$report" "$@" >/dev/null 2>&1; then
     rm -f "$report"
-    _hg_guard_nchk "pip could not compute an install plan (--dry-run --report needs pip 23 or later); $mgr installs as typed"
+    # No plan (pip older than 23): the names typed and in -r files are checked;
+    # the line says the dependencies were not (owner decision, 5 Dec 2026).
+    _hg_guard_list check-pip-names "pip could not compute an install plan (--dry-run --report needs pip 23 or later)" \
+      "for a full check, upgrade pip: python -m pip install -U pip" "$@"
+    [ $? = 1 ] && return 2
     command "$mgr" "$@"; return $?
   fi
   _hg_guard_list check-pip-plan "$report"; rc=$?
