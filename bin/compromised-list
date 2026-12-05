@@ -518,9 +518,14 @@ PIP_REQ_MAX=20     # requirement files read for one command, nested ones include
 PIP_REQ_DEPTH=5    # how deep -r lines inside requirement files are followed
 PN_SHOW=8          # names shown in the partial line before "and N more"
 PN_SHOW_ODD=5      # not-checkable items and unread files shown, the same way
-# pip install's long options (optparse also takes an unambiguous prefix of one).
-PIP_LONG_VAL="--requirement --constraint --editable --index-url --extra-index-url --find-links --target --prefix --root --python --platform --python-version --implementation --abi --src --upgrade-strategy --trusted-host --cert --client-cert --proxy --retries --timeout --log --log-file --local-log --cache-dir --report --only-binary --no-binary --progress-bar --root-user-action --config-settings --global-option --install-option --exists-action --keyring-provider --use-feature --use-deprecated --group"
-PIP_LONG_BOOL="--quiet --verbose --isolated --require-virtualenv --no-input --no-cache-dir --disable-pip-version-check --no-color --debug --user --upgrade --pre --no-deps --force-reinstall --no-python-version-warning --break-system-packages --no-index --require-hashes --prefer-binary --ignore-installed --ignore-requires-python --no-build-isolation --use-pep517 --no-use-pep517 --check-build-dependencies --compile --no-compile --no-warn-script-location --no-warn-conflicts --dry-run --no-clean --help --version"
+# pip install's long options and pip's general ones, written from pip's
+# documented option list (pip was not run for it); optparse also takes an
+# unambiguous prefix of one. A value option listed here wrongly would hide the
+# name after it, so only sure ones are here. Any option not in either list,
+# or an ambiguous prefix, falls under the rule in check_pip_names: the
+# argument after it is still checked as a name and named as uncertain.
+PIP_LONG_VAL="--requirement --constraint --editable --index-url --extra-index-url --find-links --target --prefix --root --python --platform --python-version --implementation --abi --src --upgrade-strategy --trusted-host --cert --client-cert --proxy --retries --resume-retries --timeout --log --log-file --local-log --cache-dir --report --only-binary --no-binary --progress-bar --root-user-action --config-settings --global-option --install-option --exists-action --keyring-provider --use-feature --use-deprecated --group"
+PIP_LONG_BOOL="--quiet --verbose --isolated --require-virtualenv --no-input --no-cache-dir --disable-pip-version-check --no-color --debug --user --no-user --upgrade --pre --no-deps --force-reinstall --no-python-version-warning --break-system-packages --no-index --require-hashes --prefer-binary --ignore-installed --ignore-requires-python --no-build-isolation --use-pep517 --no-use-pep517 --check-build-dependencies --compile --no-compile --no-warn-script-location --no-warn-conflicts --dry-run --no-clean --help --version"
 
 # _pip_req_lines <file> <mode file|cmd> <no-version names file> — one awk
 # pass. Every requirement written by name goes straight to $WORK/pairs (name
@@ -535,16 +540,16 @@ PIP_LONG_BOOL="--quiet --verbose --isolated --require-virtualenv --no-input --no
 # Both modes: markers (;…) and spaces removed; file mode also per-line options
 # such as --hash.
 _pip_req_lines() {
-  LC_ALL=C awk -v mode="$2" -v nn="$3" -v nx="$WORK/names-x" -v pairs="$WORK/pairs" -v show="$PN_SHOW" '
+  LC_ALL=C awk -v mode="$2" -v nn="$3" -v nx="${4:-$WORK/names-x}" -v pairs="$WORK/pairs" -v show="$PN_SHOW" '
     function spec(s,   name, ver, i, b, k) {
-      if (s ~ /:\/\// || s ~ /^[.\/~]/ || s ~ /\.(whl|zip)$/ || s ~ /\.tar\.gz$/ || index(s, "@") || index(s, "${")) { print "O\t" s; return }
+      if (s ~ /:\/\// || s ~ /^[.\/~]/ || s ~ /\.(whl|zip)$/ || s ~ /\.tar\.gz$/ || index(s, "@") || index(s, "${")) { if (mode != "cmdu") print "O\t" s; return }
       name = s; sub(/\[.*$/, "", name); sub(/[;<>=!~].*$/, "", name)
-      if (name == "") { print "O\t" s; return }
+      if (name == "") { if (mode != "cmdu") print "O\t" s; return }
       ver = ""
       if ((i = index(s, "===")) > 0) ver = substr(s, i + 3)
       else if ((i = index(s, "==")) > 0) ver = substr(s, i + 2)
       if (ver ~ /[,;*]/) ver = ""
-      n++; if (n <= show) print "F\t" name
+      n++; if (n <= show && mode != "cmdu") print "F\t" name
       if (ver != "" && ver ~ /^[A-Za-z0-9.+!_-]+$/) {
         print name "\t" ver >> pairs
         if (ver ~ /^[0-9]+(\.[0-9]+)*$/) {
@@ -597,11 +602,11 @@ _pn_more() {  # <shown> <count> <cap> — "a, b, and N more"
 # records of _pip_req_lines into the counters.
 _pn_read() {
   local tag val out
-  out="$(_pip_req_lines "$1" "$2" "$3")" || return 1
+  out="$(_pip_req_lines "$1" "$2" "$3" "${6:-}")" || return 1
   while IFS=$'\t' read -r tag val; do
     case "$tag" in
       F) [ "$PN_SHOWN_N" -ge "$PN_SHOW" ] || { PN_SHOWN="${PN_SHOWN:+$PN_SHOWN, }$(clean "$val")"; PN_SHOWN_N=$((PN_SHOWN_N + 1)); } ;;
-      N) PN_N=$((PN_N + val)) ;;
+      N) if [ "$2" = cmdu ]; then PN_U=$((PN_U + val)); else PN_N=$((PN_N + val)); fi ;;
       O) _pn_odd "$val" ;;
       X) _pn_odd "-e $val" ;;
       R) _pn_req "$val" "$4" $(($5 + 1)) ;;
@@ -641,13 +646,27 @@ _pn_long() {
 }
 _pn_takes_value() { case " $PIP_LONG_VAL " in *" $1 "*) return 0 ;; esac; return 1; }
 
+# _pn_nchk <reason> — no package name was checked: the plain not-checked line,
+# naming what could not be checked by name and the unread requirement files.
+_pn_nchk() {
+  local t="$1"
+  [ "$PN_ODD_N" = 0 ] || t="$t; not checkable by name: $(_pn_more "$PN_ODD" "$PN_ODD_N" "$PN_SHOW_ODD")"
+  case "$PN_UNREAD_N" in
+    0) ;;
+    1) t="$t; requirement file $PN_UNREAD could not be read" ;;
+    *) t="$t; requirement files $(_pn_more "$PN_UNREAD" "$PN_UNREAD_N" "$PN_SHOW_ODD") could not be read" ;;
+  esac
+  nchk "$t; pip installs as typed"
+}
+
 check_pip_names() {
   local why="${1:-}" hint="${2:-}" a i=0 next="" unk="" s c line="" h some="" verdict="none listed" f
   [ $# -ge 2 ] && shift 2
-  PN_N=0; PN_SHOWN=""; PN_SHOWN_N=0; PN_ODD=""; PN_ODD_N=0; PN_UNREAD=""; PN_UNREAD_N=0; PN_FILES=0
+  PN_N=0; PN_U=0; PN_SHOWN=""; PN_SHOWN_N=0; PN_ODD=""; PN_ODD_N=0; PN_UNREAD=""; PN_UNREAD_N=0; PN_FILES=0
   _find_sub pip pypi "$@"
   if [ -n "$AMBIG" ] || [ "$SUBC" != install ]; then nchk "$why; pip installs as typed"; return 2; fi
-  : > "$WORK/pairs"; : > "$WORK/names-c"; : > "$WORK/names-f"; : > "$WORK/names-x"; : > "$WORK/cmd"
+  : > "$WORK/pairs"; : > "$WORK/names-c"; : > "$WORK/names-f"; : > "$WORK/names-x"; : > "$WORK/names-u"
+  : > "$WORK/cmd"; : > "$WORK/cmd-u"
   for a in "$@"; do
     i=$((i + 1))
     [ "$i" -gt "$SUBI" ] || continue
@@ -655,8 +674,17 @@ check_pip_names() {
       r) next=""; _pn_req "$a" "$PWD" 1; continue ;;
       e) next=""; _pn_odd "-e $a"; continue ;;
       v) next=""; continue ;;
-      u) next=""
-         case "$a" in -*) ;; *) _pn_odd "$a (after $unk)"; continue ;; esac ;;
+      u) # After an option it cannot read, the argument may be that option's
+         # value or a package: it is checked as a name all the same (a value
+         # that happens to equal a listed name stops the install: an accepted
+         # false block), and named as uncertain, never as a checked name.
+         next=""
+         case "$a" in
+           -*) ;;
+           *) _pn_odd "$a (after $unk)"
+              case "$a" in *$'\n'*|*$'\r'*) ;; *) printf '%s\n' "$a" >> "$WORK/cmd-u" ;; esac
+              continue ;;
+         esac ;;
     esac
     case "$a" in
       --) ;;
@@ -697,14 +725,8 @@ check_pip_names() {
     esac
   done
   [ -s "$WORK/cmd" ] && _pn_read "$WORK/cmd" cmd "$WORK/names-c" "$PWD" 0
-  if [ "$PN_N" -le 0 ]; then
-    case "$PN_UNREAD_N" in
-      0) nchk "$why; pip installs as typed" ;;
-      1) nchk "$why; requirement file $PN_UNREAD could not be read; pip installs as typed" ;;
-      *) nchk "$why; requirement files $(_pn_more "$PN_UNREAD" "$PN_UNREAD_N" "$PN_SHOW_ODD") could not be read; pip installs as typed" ;;
-    esac
-    return 2
-  fi
+  [ -s "$WORK/cmd-u" ] && _pn_read "$WORK/cmd-u" cmdu "$WORK/names-u" "$PWD" 0 "$WORK/names-u"
+  if [ "$PN_N" -le 0 ] && [ "$PN_U" -le 0 ]; then _pn_nchk "$why"; return 2; fi
   preflight || return 2
   hg_cat_check pypi "$WORK/pairs" "$WORK"
   if [ "${#GUARD_HITS[@]}" -gt 0 ]; then
@@ -713,6 +735,8 @@ check_pip_names() {
     return 1
   fi
   if [ "$HG_CAT_OK" != 1 ]; then nchk "$HG_CAT_WHY"; return 2; fi
+  # only uncertain arguments were checked: not a check of named packages
+  if [ "$PN_N" -le 0 ]; then _pn_nchk "$why"; return 2; fi
   # Some versions listed: names typed without an exact version were already
   # warned about by check-command (once is enough); file names and exact
   # versions are named here.

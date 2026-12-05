@@ -807,8 +807,15 @@ Each of the first four let a listed package through while the line said
   takes a value: the rest of the word or the next argument). A long option
   is matched exactly or as an unambiguous prefix (`--requirem`), as pip's
   optparse does. An option it cannot read (`--req` is ambiguous, `-Zx`
-  unknown) and the argument after it are named as NOT checked, never checked
-  as a package name.
+  unknown) and the argument after it are named as NOT checked, never shown
+  as a checked name. Re-review fix: the argument after such an option is
+  still checked against the list as a name (`pip install --foo evil`
+  stops when `evil` is listed; 30011a3 let it through). An option value that
+  happens to equal a listed name also stops: an accepted false block. The
+  no-value option table now follows pip's documented `install` and general
+  options (`--no-user` was missing), written without running pip. With no
+  name checked, the plain not-checked line still names the options and
+  arguments it could not read.
 - CR line ends and a UTF-8 BOM in requirement files are dropped.
 - An exact version also matches its trailing-zero forms (`==1.0.0` stops when
   `1.0` is listed; PEP 440 release padding only, no full comparer). With an
