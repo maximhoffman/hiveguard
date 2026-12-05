@@ -157,6 +157,15 @@ else
   hook_hint="source \"$(hook_script_path)\""
 fi
 
+# The shell guard: connected to the login shell's profile? Same rules as the
+# installer and doctor (bin/shell-wire.sh); read-only.
+# shellcheck source=bin/shell-wire.sh
+. "$BINDIR/shell-wire.sh"
+hg_wire_setup
+hg_wire_status "$BINDIR/hiveguard-guard.sh"
+guard_connected=false; guard_profile="$HG_WIRE_FILE"
+if [ "$HG_WIRE_STATE" = connected ]; then guard_connected=true; guard_profile="$HG_WIRE_IN"; fi
+
 # -- assemble (one jq) ---------------------------------------------------------
 # Ack store migration: MIGRATE copied verbatim from bin/osv-ack (v1 → v2).
 MIGRATE='def to_v2:
@@ -186,6 +195,7 @@ DOC="$(jq -nc \
   --arg sched_hour "$sched_hour" --arg sched_min "$sched_min" --arg folders "$folders" \
   --argjson strict_enabled "$strict_enabled" --argjson hook_sourced "$hook_sourced" \
   --arg hook_hint "$hook_hint" \
+  --argjson guard_connected "$guard_connected" --arg guard_profile "$guard_profile" \
   "$MIGRATE"'
   def parse_obj: (try fromjson catch null) | if type == "object" then . else null end;
   def lines: split("\n") | map(select(length > 0));
@@ -259,6 +269,10 @@ DOC="$(jq -nc \
         paused: [ $pauses_raw | lines[] | split("\t")
                   | select(length >= 2 and (.[1] | test("^[0-9]+$")) and (.[1] | tonumber) > $now)
                   | { root: .[0], until_epoch: (.[1] | tonumber) } ]
+      },
+      shell_guard: {
+        connected: $guard_connected,
+        profile: (if $guard_profile == "" then null else $guard_profile end)
       },
       app: { running: ($app_pid != "") }
     }

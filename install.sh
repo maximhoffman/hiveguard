@@ -41,101 +41,79 @@ say()  { printf '\033[1m▸ %s\033[0m\n' "$1"; }
 ok()   { printf '  \033[32m✓ %s\033[0m\n' "$1"; }
 warn() { printf '  \033[33m! %s\033[0m\n' "$1"; }
 
-# ── shell profile: where the guard is connected ─────────────────────────────
-# The lines are the ones the README asks for; the PATH line only when ~/bin is
-# not on PATH yet. The markers let a later run (and the user) find the block.
-WIRE_BEGIN='# >>> hiveguard shell guard >>>'
-WIRE_END='# <<< hiveguard shell guard <<<'
-# shellcheck disable=SC2016  # written literally: the profile expands $HOME
-WIRE_PATH_LINE='export PATH="$HOME/bin:$PATH"'
-# shellcheck disable=SC2016
-WIRE_GUARD_LINE='source "$HOME/bin/hiveguard-guard.sh"'
-case ":$PATH:" in
-  *":$HOME/bin:"*) WIRE_LINES="$WIRE_GUARD_LINE" ;;
-  *) WIRE_LINES="$WIRE_PATH_LINE"$'\n'"$WIRE_GUARD_LINE" ;;
-esac
+# ── shell profile: is the guard connected, and where would it go ────────────
+# The rules (which file per shell and system, what counts as connected, which
+# lines) live in bin/shell-wire.sh, shared with doctor and status.
+# shellcheck source=bin/shell-wire.sh
+. "$REPO/bin/shell-wire.sh"
+hg_wire_setup
 
-# The profile is chosen by the login shell ($SHELL):
-#   zsh  → $ZDOTDIR/.zshrc (~/.zshrc when ZDOTDIR is unset): every interactive
-#          zsh reads it, login or not.
-#   bash → the login file bash reads, because macOS terminals (Terminal,
-#          iTerm2) open login shells, and a login bash reads only the first
-#          of ~/.bash_profile, ~/.bash_login, ~/.profile — never ~/.bashrc by
-#          itself. The first one that exists, else ~/.bash_profile (creating
-#          ~/.bash_profile next to an existing ~/.profile would hide it).
-#   other → nothing is written (the guard is zsh/bash only).
-# WIRE_CHECK lists the files whose lines count as "connected" (newline-separated).
-WIRE_SHELL="$(basename "${SHELL:-}")"
-case "$WIRE_SHELL" in
-  zsh)
-    zd="${ZDOTDIR:-$HOME}"
-    WIRE_FILE="$zd/.zshrc"
-    WIRE_CHECK="$zd/.zshenv"$'\n'"$zd/.zprofile"$'\n'"$zd/.zshrc"$'\n'"$zd/.zlogin" ;;
-  bash)
-    WIRE_FILE="$HOME/.bash_profile"
-    for f in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
-      if [ -e "$f" ] || [ -L "$f" ]; then WIRE_FILE="$f"; break; fi
-    done
-    WIRE_CHECK="$HOME/.bash_profile"$'\n'"$HOME/.bash_login"$'\n'"$HOME/.profile"$'\n'"$HOME/.bashrc" ;;
-  *)
-    WIRE_FILE=""; WIRE_CHECK="" ;;
-esac
-
-# The file that sources the guard (new or former file name) on a line that is
-# not commented out; empty when none does.
-wire_connected_in() {
-  local f
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    if grep -Eq '^[[:space:]]*[^#[:space:]].*(hiveguard|bumblebee)-guard\.sh' "$f" 2>/dev/null; then
-      printf '%s' "$f"; return 0
-    fi
-  done <<EOF
-$WIRE_CHECK
-EOF
-  return 1
-}
-
-# Append the marked block to $WIRE_FILE (created if absent; a symlinked profile
-# is written through the link). Existing bytes are never changed; a missing
-# final newline is added first. Returns non-zero when the file cannot be written.
+# Append the marked block to $HG_WIRE_FILE (created if absent; a symlinked
+# profile is written through the link). Existing bytes are never changed; a
+# missing final newline is added first. Non-zero when it cannot be written.
 wire_append() {
-  local f="$WIRE_FILE" lead=""
+  local f="$HG_WIRE_FILE" lead=""
+  [ -d "$f" ] && return 1
   if [ -e "$f" ]; then
     [ -w "$f" ] || return 1
     if [ -s "$f" ] && [ -n "$(tail -c1 "$f" 2>/dev/null)" ]; then lead=$'\n'; fi
   fi
-  { printf '%s' "$lead"; printf '%s\n' "$WIRE_BEGIN" "$WIRE_LINES" "$WIRE_END"; } \
+  { printf '%s' "$lead"; printf '%s\n' "$HG_WIRE_BEGIN" "$HG_WIRE_LINES" "$HG_WIRE_END"; } \
     >> "$f" 2>/dev/null || return 1
-  grep -qxF "$WIRE_BEGIN" "$f" 2>/dev/null
+  grep -qxF "$HG_WIRE_BEGIN" "$f" 2>/dev/null
 }
 
-# The last thing printed whenever the guard is not connected: $1 = why.
+# The warning printed last whenever the guard is not connected: $1 = why.
 wire_loud_warning() {
   local bar='!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!'
   local l
   printf '\n\033[1;31m%s\n' "$bar"
   printf '!!  hiveguard: the shell guard is NOT connected.\n'
-  printf '!!  Package installs typed in the terminal (npm, pnpm, yarn, bun, pip,\n'
-  printf '!!  go, cargo) are NOT checked against the list of compromised packages.\n'
+  printf '!!  Package installs typed in the terminal (npm, pnpm, yarn, bun,\n'
+  printf '!!  pip / pip3 / python -m pip, go, cargo) are NOT checked against\n'
+  printf '!!  the list of compromised packages.\n'
   printf '!!  %s\n' "$1"
   printf '!!\n'
-  if [ -n "$WIRE_FILE" ]; then
-    printf '!!  To connect it, add these lines to %s,\n' "$WIRE_FILE"
+  if [ -n "$HG_WIRE_FILE" ]; then
+    printf '!!  To connect it, add these lines to %s,\n' "$HG_WIRE_FILE"
     printf '!!  then open a new terminal:\n'
   else
     printf '!!  The guard works in zsh and bash. In those shells, add these lines to\n'
-    printf '!!  ~/.zshrc (zsh) or ~/.bash_profile (bash), then open a new terminal:\n'
+    printf '!!  ~/.zshrc (zsh) or ~/.bash_profile (bash on macOS; ~/.bashrc on Linux),\n'
+    printf '!!  then open a new terminal:\n'
   fi
   printf '!!\n'
   while IFS= read -r l; do printf '!!      %s\n' "$l"; done <<EOF
-$WIRE_LINES
+$HG_WIRE_LINES
 EOF
-  if [ -n "$WIRE_FILE" ]; then
+  if [ "${HG_WIRE_STATE:-}" = none ]; then
     printf '!!\n!!  Or let the installer add them:  %s/install.sh --wire-shell\n' "$REPO"
   fi
   printf '%s\033[0m\n' "$bar"
 }
+
+# The closing word, run from the EXIT trap so it stays the last output even
+# when a later step fails under set -e; the exit code is kept. Under
+# `hiveguard update` the "Updated" line is printed here too (on success), so
+# that the warning comes after it.
+WIRE_RESULT=""
+wire_final() {
+  local rc=$?
+  trap - EXIT
+  if [ "$rc" -eq 0 ] && [ "${HIVEGUARD_INSTALL_FROM_UPDATE:-0}" = 1 ]; then
+    echo "✅ Updated. A new report appears on the next scan (or run: hiveguard daily)"
+  fi
+  case "$WIRE_RESULT" in
+    ""|connected) ;;
+    wrote)
+      echo
+      say "This terminal is not guarded yet: open a new terminal, or run:  source \"$HG_WIRE_FILE\"" ;;
+    *) wire_loud_warning "$WIRE_RESULT" ;;
+  esac
+  exit "$rc"
+}
+trap wire_final EXIT
+
 
 # ── 1. prerequisites ────────────────────────────────────────────────────────
 say "Checking prerequisites"
@@ -230,72 +208,99 @@ case ":$PATH:" in
 esac
 
 # ── 3. shell guard (install-time check) ─────────────────────────────────────
-# hiveguard's own guard: npm, pnpm, yarn, bun, pip, go and cargo typed in the
-# terminal are checked against hiveguard's list of compromised packages. The
-# guard's former file name (bumblebee-guard.sh) stays as a link when it is
-# already there, so an existing profile line that sources it keeps working.
-# Connecting the guard (see "shell profile" above): a profile line that already
-# sources it, under either name, is left as it is; otherwise the marked block
-# is appended — after a "yes" on a terminal, or with --wire-shell. An update
-# (`hiveguard update` sets HIVEGUARD_INSTALL_FROM_UPDATE=1) never asks: it only
-# writes with --wire-shell, and otherwise ends with the warning. The user's own
-# lines are never rewritten or reordered.
+# hiveguard's own guard: npm, pnpm, yarn, bun, pip / pip3 / python -m pip, go
+# and cargo typed in the terminal are checked against hiveguard's list of
+# compromised packages. The guard's former file name (bumblebee-guard.sh) is
+# kept as a link in ~/bin: refreshed when there, and created when a profile
+# line sources it but the link is gone (a regular file there is left alone).
+# Connecting (rules in bin/shell-wire.sh): a profile line that sources an
+# existing guard file is left as it is; otherwise the marked block is appended
+# after a "yes" on a terminal, or with --wire-shell. An update (`hiveguard
+# update` sets HIVEGUARD_INSTALL_FROM_UPDATE=1) never asks: it writes only
+# with --wire-shell. The user's own lines are never rewritten or reordered.
 say "Shell guard (install-time check)"
 GUARD="$BIN/hiveguard-guard.sh"
 ln -sf "$REPO/bin/hiveguard-guard.sh" "$GUARD"; ok "guard → $GUARD"
-if [ -L "$BIN/bumblebee-guard.sh" ]; then
-  ln -sf "$REPO/bin/bumblebee-guard.sh" "$BIN/bumblebee-guard.sh"
-  ok "the guard's former file name still works → $BIN/bumblebee-guard.sh"
+OLD_LINK="$BIN/bumblebee-guard.sh"
+if [ -L "$OLD_LINK" ]; then
+  ln -sf "$REPO/bin/bumblebee-guard.sh" "$OLD_LINK"
+  ok "the guard's former file name still works → $OLD_LINK"
+elif [ ! -e "$OLD_LINK" ] && case $'\n'"$(hg_wire_old_paths)"$'\n' in *$'\n'"$OLD_LINK"$'\n'*) true ;; *) false ;; esac; then
+  ln -s "$REPO/bin/bumblebee-guard.sh" "$OLD_LINK"
+  ok "your profile sources the guard's former file name: link re-created → $OLD_LINK"
 fi
+
 # WIRE_RESULT: connected | wrote | or the reason the guard is not connected
-# (printed by the loud warning at the very end).
-WIRE_RESULT=""
-wire_in="$(wire_connected_in || true)"
-if [ -n "$wire_in" ]; then
-  WIRE_RESULT=connected
-  if grep -Eq '^[[:space:]]*[^#[:space:]].*hiveguard-guard\.sh' "$wire_in" 2>/dev/null; then
-    ok "already connected in $wire_in"
-  else
-    ok "already connected in $wire_in under the guard's former file name (it loads the new guard)"
-    echo "     when convenient, replace that line with:  source \"$GUARD\""
-  fi
-elif [ -z "$WIRE_FILE" ]; then
-  WIRE_RESULT="Your login shell is ${WIRE_SHELL:-unknown}; the installer connects only zsh and bash, so nothing was written."
-elif grep -qxF "$WIRE_BEGIN" "$WIRE_FILE" 2>/dev/null; then
-  WIRE_RESULT="$WIRE_FILE has hiveguard's block, but no line in it sources the guard; the installer does not add a second block."
-else
-  wire_answer=""
-  if [ -n "$WANT_WIRE" ]; then
+# (the warning printed last by wire_final).
+hg_wire_status "$GUARD"
+case "$HG_WIRE_STATE" in
+  connected)
+    WIRE_RESULT=connected
+    case "$HG_WIRE_PATH" in
+      *bumblebee-guard.sh)
+        ok "already connected in $HG_WIRE_IN under the guard's former file name (it loads the new guard)"
+        echo "     when convenient, replace that line with:  source \"$GUARD\"" ;;
+      *) ok "already connected in $HG_WIRE_IN" ;;
+    esac ;;
+  missing)
+    WIRE_RESULT="$HG_WIRE_IN sources $HG_WIRE_PATH, which does not exist: every new terminal reports it and nothing is checked. Fix or remove that line." ;;
+  foreign)
+    WIRE_RESULT="$HG_WIRE_IN sources $HG_WIRE_PATH, but that is a file hiveguard did not put there (not its link), so it was left alone. Point that line at the guard below." ;;
+  unsupported)
+    WIRE_RESULT="Your login shell is ${HG_WIRE_SHELL:-unknown}; the installer connects only zsh and bash, so nothing was written." ;;
+esac
+
+# Ask on the terminal. y/yes/Enter → yes; n/no → no; anything else is asked
+# once more, then no. End of input (Ctrl-D, closed stdin) is no.
+wire_ask() {
+  local reply tries=0
+  while [ "$tries" -lt 2 ]; do
+    printf 'Connect the shell guard now? [Y/n] '
+    if ! IFS= read -r reply; then
+      echo; WIRE_RESULT="No answer was read (end of input), so nothing was written."; return 1
+    fi
+    reply="${reply%$'\r'}"
+    case "$reply" in
+      ""|y|Y|yes|Yes|YES) return 0 ;;
+      n|N|no|No|NO) WIRE_RESULT="You answered no, so nothing was written."; return 1 ;;
+    esac
+    tries=$((tries + 1))
+    [ "$tries" -lt 2 ] && echo "  Please answer y or n."
+  done
+  WIRE_RESULT="The answer was neither yes nor no, so nothing was written."
+  return 1
+}
+
+if [ "$HG_WIRE_STATE" = none ]; then
+  wire_answer=0
+  if grep -qxF "$HG_WIRE_BEGIN" "$HG_WIRE_FILE" 2>/dev/null; then
+    WIRE_RESULT="$HG_WIRE_FILE has hiveguard's block, but no line in it sources the guard; the installer does not add a second block."
+  elif [ -n "$WANT_WIRE" ]; then
     wire_answer="$WANT_WIRE"
     [ "$WANT_WIRE" -eq 1 ] || WIRE_RESULT="You chose --no-wire-shell, so nothing was written."
   elif [ "${HIVEGUARD_INSTALL_FROM_UPDATE:-0}" = 1 ]; then
-    wire_answer=0
     WIRE_RESULT="Updates never edit your shell profile; nothing was written."
   elif { [ -t 0 ] && [ -t 1 ]; } || [ "${HIVEGUARD_INSTALL_ASSUME_TTY:-0}" = 1 ]; then
     # HIVEGUARD_INSTALL_ASSUME_TTY=1 is a test seam: treat the run as being on
     # a terminal and read the answer from stdin. Do not set it yourself.
     echo "  The guard works only once your shell profile loads it. hiveguard can add"
-    echo "  these lines to the end of $WIRE_FILE:"
+    echo "  these lines to the end of $HG_WIRE_FILE:"
     echo
-    printf '%s\n' "$WIRE_BEGIN" "$WIRE_LINES" "$WIRE_END" | sed 's/^/      /'
+    printf '%s\n' "$HG_WIRE_BEGIN" "$HG_WIRE_LINES" "$HG_WIRE_END" | sed 's/^/      /'
     echo
-    printf 'Connect the shell guard now? [Y/n] '
-    read -r wire_reply || wire_reply=""
-    case "$wire_reply" in
-      ""|y|Y|yes|Yes|YES) wire_answer=1 ;;
-      *) wire_answer=0; WIRE_RESULT="You answered no, so nothing was written." ;;
-    esac
+    if wire_ask; then wire_answer=1; fi
+  elif [ -t 0 ]; then
+    WIRE_RESULT="The installer's output is not a terminal, so nothing was asked or written (--wire-shell writes without asking)."
   else
-    wire_answer=0
-    WIRE_RESULT="This run was not on a terminal, so nothing was written (--wire-shell writes without asking)."
+    WIRE_RESULT="The installer's input is not a terminal, so nothing was asked or written (--wire-shell writes without asking)."
   fi
   if [ "$wire_answer" -eq 1 ]; then
     if wire_append; then
       WIRE_RESULT=wrote
-      ok "shell guard connected: hiveguard's block added to the end of $WIRE_FILE"
+      ok "shell guard connected: hiveguard's block added to the end of $HG_WIRE_FILE"
     else
-      WIRE_RESULT="$WIRE_FILE could not be written (check its permissions); nothing was changed."
-      warn "$WIRE_FILE could not be written"
+      WIRE_RESULT="$HG_WIRE_FILE could not be written (check that it is a writable file); nothing was changed."
+      warn "$HG_WIRE_FILE could not be written"
     fi
   fi
 fi
@@ -340,13 +345,3 @@ else
 fi
 
 echo; say "Done. Try:  hiveguard add npm left-pad --check-only   (or: hvg brew)"
-
-# ── 5. shell guard: the closing word ────────────────────────────────────────
-# Last on purpose: a guard that is not connected must not get lost above.
-case "$WIRE_RESULT" in
-  connected) ;;
-  wrote)
-    echo
-    say "This terminal is not guarded yet: open a new terminal, or run:  source \"$WIRE_FILE\"" ;;
-  *) wire_loud_warning "$WIRE_RESULT" ;;
-esac

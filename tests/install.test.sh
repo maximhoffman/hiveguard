@@ -166,15 +166,19 @@ has "A8 jq hint says Homebrew is needed first" \
 # treats stdin/stdout as a terminal and reads the answer from stdin).
 mkdir -p "$T/stubs.w"
 for s in brew jq osv-scanner gh; do mk_stub "$T/stubs.w" "$s"; done
-run_w() {  # name shell input tty [flags…] → OUT, RC; env: EXTRA_PATH, ZD
+# The system name comes from HIVEGUARD_UNAME (a test seam for `uname -s`):
+# Darwin unless a test sets UNAME.
+run_w() {  # name shell input tty [flags…] → OUT, RC; env: EXTRA_PATH, ZD, UNAME, COMP
   local name="$1" sh="$2" input="$3" tty="$4"; shift 4
   export HOME="$T/w.$name"; mkdir -p "$HOME"
   OUT="$(if [ -n "${ZD:-}" ]; then export ZDOTDIR="$ZD"; fi
-    printf '%s' "$input" | SHELL="$sh" \
+    if [ -n "${COMP:-}" ]; then export HIVEGUARD_COMPROMISED="$COMP"; fi
+    printf '%s' "$input" | SHELL="$sh" HIVEGUARD_UNAME="${UNAME:-Darwin}" \
     PATH="${EXTRA_PATH:+$EXTRA_PATH:}$T/stubs.w:$T/sys" HIVEGUARD_COMPROMISED_DOWNLOAD=0 \
     HIVEGUARD_INSTALL_SEARCH_DIRS="$T/empty" HIVEGUARD_INSTALL_ASSUME_TTY="$tty" \
     "$HG/install.sh" --no-agent --no-strict ${1+"$@"} 2>&1)"; RC=$?
 }
+IS_ROOT=0; [ "$(id -u)" = 0 ] && IS_ROOT=1
 check_file() {  # label expected file: exact bytes, trailing newlines included
   local c; c="$(cat "$3" 2>/dev/null; printf x)"; check "$1" "$2x" "$c"
 }
@@ -182,6 +186,7 @@ count_begin() { grep -c '^# >>> hiveguard shell guard >>>$' "$1" 2>/dev/null || 
 last_line() { printf '%s\n' "$OUT" | sed '/^[[:space:]]*$/d' | tail -n1; }
 BLOCK=$'# >>> hiveguard shell guard >>>\nexport PATH="$HOME/bin:$PATH"\nsource "$HOME/bin/hiveguard-guard.sh"\n# <<< hiveguard shell guard <<<\n'
 BLOCK_NOPATH=$'# >>> hiveguard shell guard >>>\nsource "$HOME/bin/hiveguard-guard.sh"\n# <<< hiveguard shell guard <<<\n'
+BLOCK_PROFILE=$'# >>> hiveguard shell guard >>>\nexport PATH="$HOME/bin:$PATH"\n[ -n "${BASH_VERSION:-}" ] && . "$HOME/bin/hiveguard-guard.sh"\n# <<< hiveguard shell guard <<<\n'
 LOUD="the shell guard is NOT connected"
 BORDER='!!!!!!!!!!!!!!!!!!!!'
 
@@ -251,6 +256,35 @@ run_w old /bin/zsh $'y\n' 1
 check_file "C6 former-name profile left unchanged" "$orig" "$HOME/.zshrc"
 hasnt "C6 no prompt" "[Y/n]" "$OUT"
 hasnt "C6 no loud warning" "$LOUD" "$OUT"
+# the link was absent in this fresh HOME: the installer must create it
+[ -L "$HOME/bin/bumblebee-guard.sh" ] && [ -e "$HOME/bin/bumblebee-guard.sh" ] \
+  && ok "C6 the former-name link is created when a profile line needs it" \
+  || bad "C6 the former-name link is missing: every new terminal would fail to load the guard"
+has "C6 says the link was re-created" "link re-created" "$OUT"
+
+# C6b. former name, but a regular file the user put at ~/bin/bumblebee-guard.sh
+mkdir -p "$T/w.oldfile/bin"; printf 'echo mine\n' > "$T/w.oldfile/bin/bumblebee-guard.sh"
+printf 'source ~/bin/bumblebee-guard.sh\n' > "$T/w.oldfile/.zshrc"
+run_w oldfile /bin/zsh '' 0
+check_file "C6b the user's file is not overwritten" $'echo mine\n' "$HOME/bin/bumblebee-guard.sh"
+[ -L "$HOME/bin/bumblebee-guard.sh" ] && bad "C6b replaced by a link" || ok "C6b still a regular file"
+has "C6b loud warning" "$LOUD" "$OUT"
+has "C6b names the reason" "did not put there" "$OUT"
+has "C6b warning is last" "$BORDER" "$(last_line)"
+
+# C6c. a line naming a guard file that does not exist
+printf 'source /nowhere/hiveguard-guard.sh\n' > "$T/w.gone.zshrc"
+mkdir -p "$T/w.gone"; mv "$T/w.gone.zshrc" "$T/w.gone/.zshrc"
+run_w gone /bin/zsh $'y\n' 1
+has "C6c a line naming a missing file is not connected" "$LOUD" "$OUT"
+has "C6c says the file does not exist" "does not exist" "$OUT"
+hasnt "C6c no prompt (the broken line must be fixed first)" "[Y/n]" "$OUT"
+
+# C6d. an unresolvable path counts when the default guard file exists
+printf 'source "$HIVE_DIR/hiveguard-guard.sh"\n' > "$T/w.unres.zshrc"
+mkdir -p "$T/w.unres"; mv "$T/w.unres.zshrc" "$T/w.unres/.zshrc"
+run_w unres /bin/zsh '' 0
+hasnt "C6d unresolvable path + default guard present → connected" "$LOUD" "$OUT"
 
 # C7. a commented-out line does not count
 mkdir -p "$T/w.comm"; orig=$'export EDITOR=vi\n# source "$HOME/bin/hiveguard-guard.sh"\n   #source ~/bin/bumblebee-guard.sh\n'
@@ -284,15 +318,34 @@ run_w link /bin/zsh '' 0 --wire-shell
 check_file "C10 the link's target got the block" "alias ll=ls"$'\n'"$BLOCK" "$T/dotfiles/zshrc"
 
 # C11. an unwritable profile: fail soft, loud warning
-mkdir -p "$T/w.ro"; orig=$'alias ll=ls\n'; printf '%s' "$orig" > "$T/w.ro/.zshrc"
-chmod 444 "$T/w.ro/.zshrc"
-run_w ro /bin/zsh '' 0 --wire-shell
-check "C11 exit 0" 0 "$RC"
-check_file "C11 unwritable profile unchanged" "$orig" "$HOME/.zshrc"
-has "C11 says it could not be written" "could not be written" "$OUT"
-has "C11 loud warning" "$LOUD" "$OUT"
-has "C11 warning is last" "$BORDER" "$(last_line)"
-chmod 644 "$T/w.ro/.zshrc"
+if [ "$IS_ROOT" -eq 1 ]; then
+  ok "C11 skipped (root can write a read-only file)"
+else
+  mkdir -p "$T/w.ro"; orig=$'alias ll=ls\n'; printf '%s' "$orig" > "$T/w.ro/.zshrc"
+  chmod 444 "$T/w.ro/.zshrc"
+  run_w ro /bin/zsh '' 0 --wire-shell
+  check "C11 exit 0" 0 "$RC"
+  check_file "C11 unwritable profile unchanged" "$orig" "$HOME/.zshrc"
+  has "C11 says it could not be written" "could not be written" "$OUT"
+  has "C11 loud warning" "$LOUD" "$OUT"
+  has "C11 warning is last" "$BORDER" "$(last_line)"
+  chmod 644 "$T/w.ro/.zshrc"
+fi
+
+# C11b. a directory where the profile should be
+mkdir -p "$T/w.dir/.zshrc"
+run_w dir /bin/zsh '' 0 --wire-shell
+check "C11b exit 0" 0 "$RC"
+[ -d "$HOME/.zshrc" ] && ok "C11b the directory is left alone" || bad "C11b the directory was replaced"
+has "C11b says it could not be written" "could not be written" "$OUT"
+has "C11b warning is last" "$BORDER" "$(last_line)"
+
+# C11c. a dangling symlink (dotfiles repo not checked out yet): the target is
+# created through the link, the link stays
+mkdir -p "$T/w.dang" "$T/dang"; ln -s "$T/dang/zshrc" "$T/w.dang/.zshrc"
+run_w dang /bin/zsh '' 0 --wire-shell
+[ -L "$HOME/.zshrc" ] && ok "C11c the link stays a link" || bad "C11c the link was replaced"
+check_file "C11c the target was created with the block" "$BLOCK" "$T/dang/zshrc"
 
 # C12. ZDOTDIR is honoured
 mkdir -p "$T/w.zd/zd"
@@ -309,14 +362,44 @@ check_file "C13 bash: block in ~/.bash_profile" "$BLOCK" "$HOME/.bash_profile"
 [ -e "$HOME/.bashrc" ] && bad "C13 ~/.bashrc written" || ok "C13 ~/.bashrc untouched"
 mkdir -p "$T/w.bprof"; printf 'export A=1\n' > "$T/w.bprof/.profile"
 run_w bprof /usr/local/bin/bash '' 0 --wire-shell
-check_file "C13 bash with only ~/.profile: block there" $'export A=1\n'"$BLOCK" "$HOME/.profile"
+check_file "C13 bash with only ~/.profile: bash-only guard line there" \
+  $'export A=1\n'"$BLOCK_PROFILE" "$HOME/.profile"
 [ -e "$HOME/.bash_profile" ] && bad "C13 ~/.bash_profile created next to ~/.profile" \
   || ok "C13 no ~/.bash_profile created (it would hide ~/.profile)"
+run_w bprof /usr/local/bin/bash '' 0
+has "C13 the ~/.profile form is detected as connected" "already connected" "$OUT"
+hasnt "C13 ~/.profile form: no warning" "$LOUD" "$OUT"
+# sh must be able to read the ~/.profile block without running the guard
+if PATH="$T/sys" HOME="$T/w.bprof" sh -c '. "$HOME/.profile"; echo fine' 2>&1 | grep -qx fine; then
+  ok "C13 sh reads ~/.profile without error"; else bad "C13 sh fails on ~/.profile"; fi
+mkdir -p "$T/w.blogin"; printf 'export B=1\n' > "$T/w.blogin/.bash_login"
+run_w blogin /bin/bash '' 0 --wire-shell
+check_file "C13 bash with only ~/.bash_login: block there" $'export B=1\n'"$BLOCK" "$HOME/.bash_login"
+# macOS: ~/.bashrc alone is not read by a login bash → not connected
 mkdir -p "$T/w.brc"; orig=$'source "$HOME/bin/hiveguard-guard.sh"\n'; printf '%s' "$orig" > "$T/w.brc/.bashrc"
-run_w brc /bin/bash $'y\n' 1
-check_file "C13 bash connected via ~/.bashrc: left unchanged" "$orig" "$HOME/.bashrc"
-[ -e "$HOME/.bash_profile" ] && bad "C13 ~/.bash_profile written although connected" \
-  || ok "C13 nothing written when ~/.bashrc already sources the guard"
+run_w brc /bin/bash '' 0
+check_file "C13 macOS bash: ~/.bashrc left unchanged" "$orig" "$HOME/.bashrc"
+has "C13 macOS bash: a line only in ~/.bashrc is not connected" "$LOUD" "$OUT"
+has "C13 macOS bash: the warning names ~/.bash_profile" "$HOME/.bash_profile" "$OUT"
+# …but it is when the login file loads ~/.bashrc
+mkdir -p "$T/w.brc2"; printf '%s' "$orig" > "$T/w.brc2/.bashrc"
+printf '[ -f ~/.bashrc ] && . ~/.bashrc\n' > "$T/w.brc2/.bash_profile"
+run_w brc2 /bin/bash $'y\n' 1
+hasnt "C13 macOS bash: ~/.bashrc loaded by ~/.bash_profile counts" "$LOUD" "$OUT"
+check_file "C13 … and nothing is written" $'[ -f ~/.bashrc ] && . ~/.bashrc\n' "$HOME/.bash_profile"
+# a commented mention of .bashrc does not count
+mkdir -p "$T/w.brc3"; printf '%s' "$orig" > "$T/w.brc3/.bashrc"
+printf '# . ~/.bashrc\n' > "$T/w.brc3/.bash_profile"
+run_w brc3 /bin/bash '' 0
+has "C13 macOS bash: a commented .bashrc mention does not count" "$LOUD" "$OUT"
+
+# C13b. Linux bash: terminals start non-login shells → ~/.bashrc
+UNAME=Linux run_w lin /bin/bash '' 0 --wire-shell
+check_file "C13b Linux bash: block in ~/.bashrc" "$BLOCK" "$HOME/.bashrc"
+[ -e "$HOME/.bash_profile" ] && bad "C13b Linux: ~/.bash_profile written" || ok "C13b Linux: ~/.bash_profile untouched"
+mkdir -p "$T/w.lin2"; printf '%s' "$orig" > "$T/w.lin2/.bashrc"
+UNAME=Linux run_w lin2 /bin/bash '' 0
+hasnt "C13b Linux bash: ~/.bashrc counts as connected" "$LOUD" "$OUT"
 
 # C14. another shell: nothing written, loud warning
 run_w fish /opt/homebrew/bin/fish $'y\n' 1 --wire-shell
@@ -331,9 +414,74 @@ has "C14 loud warning" "$LOUD" "$OUT"
 has "C14 names the shell" "fish" "$OUT"
 has "C14 warning is last" "$BORDER" "$(last_line)"
 
-# C15. ~/bin already on PATH: the block has only the guard line
-EXTRA_PATH="$T/w.onpath/bin" run_w onpath /bin/zsh '' 0 --wire-shell
-check_file "C15 no PATH line when ~/bin is on PATH" "$BLOCK_NOPATH" "$HOME/.zshrc"
+# C15. the PATH line follows the profile files, not the installer's PATH
+mkdir -p "$T/w.onpath"; orig=$'export PATH=~/bin:$PATH\n'; printf '%s' "$orig" > "$T/w.onpath/.zshrc"
+run_w onpath /bin/zsh '' 0 --wire-shell
+check_file "C15 no PATH line when a profile line already adds ~/bin" "$orig$BLOCK_NOPATH" "$HOME/.zshrc"
+EXTRA_PATH="$T/w.envpath/bin" run_w envpath /bin/zsh '' 0 --wire-shell
+check_file "C15 PATH line kept when ~/bin is only on the installer's PATH" "$BLOCK" "$HOME/.zshrc"
+mkdir -p "$T/w.compath"; orig=$'# export PATH="$HOME/bin:$PATH"\n'; printf '%s' "$orig" > "$T/w.compath/.zshrc"
+run_w compath /bin/zsh '' 0 --wire-shell
+check_file "C15 a commented PATH line does not count" "$orig$BLOCK" "$HOME/.zshrc"
+
+# C17. lines that mention the guard but do not load it
+mkdir -p "$T/w.fake"
+orig='echo "remember: source ~/bin/hiveguard-guard.sh"
+export X=$HOME/bin/hiveguard-guard.sh
+alias g='"'"'source ~/bin/hiveguard-guard.sh'"'"'
+cat <<EOF > /dev/null
+source ~/bin/hiveguard-guard.sh
+EOF
+'
+printf '%s' "$orig" > "$T/w.fake/.zshrc"
+run_w fake /bin/zsh '' 0 --wire-shell
+check_file "C17 echo/export/alias/here-document lines do not count" "$orig$BLOCK" "$HOME/.zshrc"
+
+# C17b. forms that do load it
+for form in '. ~/bin/hiveguard-guard.sh' '[ -f ~/bin/hiveguard-guard.sh ] && source ~/bin/hiveguard-guard.sh' \
+  '[[ -r "$HOME/bin/hiveguard-guard.sh" ]] && . "$HOME/bin/hiveguard-guard.sh"' \
+  'if true; then source ${HOME}/bin/hiveguard-guard.sh; fi' "source '$T/w.form/bin/hiveguard-guard.sh'"; do
+  rm -rf "$T/w.form"; mkdir -p "$T/w.form"; printf '%s\n' "$form" > "$T/w.form/.zshrc"
+  run_w form /bin/zsh '' 0
+  hasnt "C17b counts: $form" "$LOUD" "$OUT"
+done
+
+# C18. the answers
+run_w eof /bin/zsh '' 1
+[ -e "$HOME/.zshrc" ] && bad "C18 end of input wrote ~/.zshrc" || ok "C18 end of input means no"
+has "C18 end of input: the reason" "end of input" "$OUT"
+run_w ayes /bin/zsh $'yes\n' 1
+check_file "C18 'yes' writes" "$BLOCK" "$HOME/.zshrc"
+run_w aN /bin/zsh $'N\n' 1
+[ -e "$HOME/.zshrc" ] && bad "C18 'N' wrote" || ok "C18 'N' means no"
+run_w agarb /bin/zsh $'maybe\nwhat\ny\n' 1
+[ -e "$HOME/.zshrc" ] && bad "C18 two unclear answers wrote" || ok "C18 two unclear answers mean no"
+has "C18 asks once more" "Please answer y or n." "$OUT"
+check "C18 asked exactly twice" 2 "$(printf '%s\n' "$OUT" | grep -o 'Connect the shell guard now' | wc -l | tr -d ' ')"
+run_w agarb2 /bin/zsh $'maybe\ny\n' 1
+check_file "C18 an unclear answer, then y, writes" "$BLOCK" "$HOME/.zshrc"
+
+# C19. a CRLF profile: a guard line ending in a carriage return does not load
+# (the shell reads the return as part of the file name); the block is appended
+mkdir -p "$T/w.crlf"; orig=$'alias ll=ls\r\nsource ~/bin/hiveguard-guard.sh\r\n'
+printf '%s' "$orig" > "$T/w.crlf/.zshrc"
+run_w crlf /bin/zsh '' 0 --wire-shell
+check_file "C19 CRLF profile: original bytes kept, block appended" "$orig$BLOCK" "$HOME/.zshrc"
+
+# C20. a HOME with spaces
+run_w "sp ace" /bin/zsh $'y\n' 1
+check "C20 HOME with spaces: exit 0" 0 "$RC"
+check_file "C20 HOME with spaces: block written" "$BLOCK" "$T/w.sp ace/.zshrc"
+run_w "sp ace" /bin/zsh $'y\n' 1
+hasnt "C20 HOME with spaces: detected as connected" "$LOUD" "$OUT"
+
+# C21. a later step fails under set -e: the warning is still the last output,
+# and the exit code is the failure's
+mkdir -p "$T/w.late"; printf 'x' > "$T/w.late/afile"
+COMP="$T/w.late/afile/sub" run_w late /bin/zsh '' 0
+[ "$RC" -ne 0 ] && ok "C21 the failing step's exit code is kept (rc=$RC)" || bad "C21 exit 0 after a failed step"
+has "C21 warning printed" "$LOUD" "$OUT"
+has "C21 warning is last" "$BORDER" "$(last_line)"
 
 # C16. hiveguard update: never asks, never writes, warns when not connected
 mkdir -p "$T/upd" "$T/stubs.upd"; cp -R "$HG/bin" "$T/upd/bin"; cp "$HG/install.sh" "$T/upd/"
@@ -341,7 +489,7 @@ for s in brew jq osv-scanner gh git; do mk_stub "$T/stubs.upd" "$s"; done
 run_upd() {  # name input tty [flags…]
   local name="$1" input="$2" tty="$3"; shift 3
   export HOME="$T/w.$name"; mkdir -p "$HOME"
-  OUT="$(printf '%s' "$input" | SHELL=/bin/zsh PATH="$T/stubs.upd:$T/sys" \
+  OUT="$(printf '%s' "$input" | SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin PATH="$T/stubs.upd:$T/sys" \
     HIVEGUARD_COMPROMISED_DOWNLOAD=0 HIVEGUARD_INSTALL_SEARCH_DIRS="$T/empty" \
     HIVEGUARD_INSTALL_ASSUME_TTY="$tty" \
     "$T/upd/bin/hiveguard" update --no-agent --no-strict ${1+"$@"} 2>&1)"; RC=$?
@@ -351,11 +499,58 @@ check "C16 update exit 0" 0 "$RC"
 hasnt "C16 update does not ask" "[Y/n]" "$OUT"
 [ -e "$HOME/.zshrc" ] && bad "C16 update wrote ~/.zshrc" || ok "C16 update writes nothing"
 has "C16 update warns loudly when not connected" "$LOUD" "$OUT"
+has "C16 update still says Updated" "Updated." "$OUT"
+has "C16 the warning comes after the Updated line" "$LOUD" "${OUT##*Updated.}"
+has "C16 update: warning is last" "$BORDER" "$(last_line)"
 run_upd upd '' 0 --wire-shell
 check_file "C16 update --wire-shell connects" "$BLOCK" "$HOME/.zshrc"
 run_upd upd $'y\n' 1
 check_file "C16 later update leaves the block alone" "$BLOCK" "$HOME/.zshrc"
 hasnt "C16 later update: no warning" "$LOUD" "$OUT"
+
+# ── D. doctor uses the same rules and never writes the profile ──────────────
+# A test launchd label and a launchctl stub that always fails, so no real
+# agent is read or booted out.
+mkdir -p "$T/stubs.doc"
+for s in brew jq osv-scanner gh; do mk_stub "$T/stubs.doc" "$s"; done
+printf '#!/bin/sh\nexit 1\n' > "$T/stubs.doc/launchctl"; chmod +x "$T/stubs.doc/launchctl"
+run_doc() {  # name shell [doctor args…] → OUT, RC; env: ZD
+  local name="$1" sh="$2"; shift 2
+  export HOME="$T/d.$name"; mkdir -p "$HOME/bin"
+  ln -sf "$HG/bin/hiveguard-guard.sh" "$HOME/bin/hiveguard-guard.sh"
+  OUT="$(if [ -n "${ZD:-}" ]; then export ZDOTDIR="$ZD"; fi
+    SHELL="$sh" HIVEGUARD_UNAME=Darwin HIVEGUARD_TEST_LABEL=com.hiveguard.test.wire \
+    HIVEGUARD_COMPROMISED_DOWNLOAD=0 PATH="$T/stubs.doc:/usr/bin:/bin:/usr/sbin:/sbin" \
+    "$HG/bin/hiveguard" doctor ${1+"$@"} 2>&1)"; RC=$?
+}
+guard_sec() { printf '%s\n' "$OUT" | sed -n '/Shell guard (shell profile)/,/compromised packages/p'; }
+run_doc none /bin/zsh
+G="$(guard_sec)"
+has "D1 doctor: not connected is reported" "✖ guard not connected" "$G"
+has "D1 doctor: names the file" "add these lines to $HOME/.zshrc" "$G"
+has "D1 doctor: gives the guard line" 'source "$HOME/bin/hiveguard-guard.sh"' "$G"
+has "D1 doctor: gives the PATH line" 'export PATH="$HOME/bin:$PATH"' "$G"
+[ "$RC" -ne 0 ] && ok "D1 doctor exits non-zero" || bad "D1 doctor exit 0 although not connected"
+mkdir -p "$T/d.comm"; printf '# source "$HOME/bin/hiveguard-guard.sh"\n' > "$T/d.comm/.zshrc"
+run_doc comm /bin/zsh
+has "D2 doctor: a commented-out line is not connected" "guard not connected" "$(guard_sec)"
+mkdir -p "$T/d.conn"; printf 'source "$HOME/bin/hiveguard-guard.sh"\n' > "$T/d.conn/.zshrc"
+run_doc conn /bin/zsh
+has "D3 doctor: connected" "connected in $T/d.conn/.zshrc" "$(guard_sec)"
+hasnt "D3 doctor: no not-connected line" "not connected" "$(guard_sec)"
+mkdir -p "$T/d.zd/zd"; printf 'source "$HOME/bin/hiveguard-guard.sh"\n' > "$T/d.zd/zd/.zshrc"
+ZD="$T/d.zd/zd" run_doc zd /bin/zsh
+has "D4 doctor: honours ZDOTDIR" "connected in $T/d.zd/zd/.zshrc" "$(guard_sec)"
+mkdir -p "$T/d.brc"; printf 'source "$HOME/bin/hiveguard-guard.sh"\n' > "$T/d.brc/.bashrc"
+run_doc brc /bin/bash
+has "D5 doctor: macOS bash with ~/.bashrc only is not connected" "guard not connected" "$(guard_sec)"
+has "D5 doctor: names ~/.bash_profile" "$T/d.brc/.bash_profile" "$(guard_sec)"
+mkdir -p "$T/d.gone"; printf 'source /nowhere/hiveguard-guard.sh\n' > "$T/d.gone/.zshrc"
+run_doc gone /bin/zsh
+has "D6 doctor: a missing file is reported" "does not exist" "$(guard_sec)"
+run_doc fix /bin/zsh --fix
+[ -e "$HOME/.zshrc" ] && bad "D7 doctor --fix wrote ~/.zshrc" || ok "D7 doctor --fix never writes the profile"
+has "D7 doctor --fix still reports it" "guard not connected" "$(guard_sec)"
 
 # ── B. hiveguard --version without git and without VERSION ───────────────────
 mkdir -p "$T/src"; cp -R "$HG/bin" "$T/src/bin"

@@ -1017,3 +1017,33 @@ Built:
 - Tests: tests/install.test.sh section C (HIVEGUARD_INSTALL_ASSUME_TTY=1 is
   the test seam for the prompt; `hiveguard update` is run from a copy with a
   stub git).
+
+### Fix wave after review (6 Dec 2026): "connected" means the guard really loads
+
+The Opus review found that the first version counted a line as connected
+when it merely mentioned the guard's file name, so a profile could look
+connected while every new terminal loaded nothing. Fixed:
+- One shared rule, bin/shell-wire.sh, sourced by install.sh, doctor and
+  status --json (new additive key `shell_guard`), so all three agree.
+- A line counts only when, uncommented and outside a here-document, a
+  `source` or `.` (at line start or after `&&`, `||`, `;`, `then`, `do`,
+  `else`, `{`) names hiveguard-guard.sh or bumblebee-guard.sh, AND that file
+  exists (`~`, `$HOME`, `${HOME}` expanded; another variable counts only
+  when the default guard file exists). `echo`, `export`, alias and CRLF lines
+  do not count. A missing file is reported and nothing is appended.
+- Former name: the installer re-creates the ~/bin/bumblebee-guard.sh link
+  when a profile line needs it; a regular file there is left alone and
+  reported as not connected.
+- bash: on macOS ~/.bashrc counts only when the login file mentions
+  `.bashrc` on an uncommented line; on Linux the target and the only file
+  read is ~/.bashrc. In ~/.profile the guard line runs only under bash.
+- The PATH line is decided from the profile files, not the installer's PATH.
+- Answers: empty/y/yes = yes, n/no = no, anything else asked once more then
+  no; end of input = no. "Output is not a terminal" is said when it applies.
+- The warning is printed from an EXIT trap, so it is last on every exit
+  path (a later failing step keeps its exit code), under update too. It
+  lists npm, pnpm, yarn, bun, pip / pip3 / python -m pip, go, cargo.
+- doctor shows ✖ "guard not connected" with the lines to add; it never
+  writes the profile, --fix included (it never did).
+- Tests: install.test.sh C6–C21 and D1–D7 (doctor), status.test.sh
+  shell_guard; the read-only-file test is skipped when run as root.

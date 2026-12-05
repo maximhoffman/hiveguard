@@ -80,8 +80,9 @@ case "$cmd" in
     echo "🔧 Re-running the installer (symlinks + launchd agent)"
     # An update never asks about the shell profile: it writes there only when
     # given --wire-shell, and otherwise warns if the guard is not connected.
+    # The installer prints the "Updated" line itself (on success), so that a
+    # not-connected warning stays the last thing on screen.
     HIVEGUARD_INSTALL_FROM_UPDATE=1 "$REPO/install.sh" "$@"
-    echo "✅ Updated. A new report appears on the next scan (or run: hiveguard daily)"
     ;;
   version|--version|-v)
     if [ -f "$REPO/VERSION" ]; then
