@@ -134,11 +134,64 @@ out:
 
 You can always change or remove the schedule afterwards with `hiveguard schedule`.
 
-**`~/bin` must be on your `PATH`.** If it isn't (the installer warns you), the commands
-only resolve by full path. Add this to your `~/.zshrc` and open a new terminal:
+**Connecting the shell guard (and `~/bin` on your `PATH`).** The shell guard checks
+installs typed in the terminal, but only once your shell profile loads it, and the
+commands only resolve by name once `~/bin` is on your `PATH`. Run on a terminal, the
+installer shows the file and the exact lines and asks `Connect the shell guard now?
+[Y/n]`; on yes it appends them to the end of that file between two marker lines:
 
 ```bash
-export PATH="$HOME/bin:$PATH"
+# >>> hiveguard shell guard >>>
+export PATH="$HOME/bin:$PATH"            # only when no profile line adds ~/bin yet
+source "$HOME/bin/hiveguard-guard.sh"
+# <<< hiveguard shell guard <<<
+```
+
+Then open a new terminal (the one you ran the installer in is not guarded yet).
+
+- **Which file:** your login shell (`$SHELL`) and system decide.
+  - zsh → `~/.zshrc` (`$ZDOTDIR/.zshrc` when `ZDOTDIR` is set; it must be exported
+    from `~/.zshenv` for the installer to see it, otherwise `~/.zshrc` is used).
+  - bash on macOS → `~/.bash_profile`, or `~/.bash_login` / `~/.profile` when that is
+    the one you have: macOS terminals open login shells, which read the first of these
+    and not `~/.bashrc`. In `~/.profile`, which `sh` reads too, the guard line is
+    `[ -n "${BASH_VERSION:-}" ] && . "$HOME/bin/hiveguard-guard.sh"` (bash only).
+  - bash on Linux → `~/.bashrc`: Linux terminals start non-login shells, which read it.
+  - Any other shell → nothing is written (the guard is zsh/bash only).
+- **Already connected:** a line, not commented out, that runs `source` or `.` (at the
+  start of the line or after `&&`, `||`, `;`, `then`, `do`, `else`, `{`, or a case pattern's `)`) on a file named
+  `hiveguard-guard.sh` or its former name `bumblebee-guard.sh`, and that file exists.
+  `~`, `$HOME` and `${HOME}` are expanded; a path with another variable counts when
+  hiveguard's own guard file exists. Lines that only mention the guard (`echo …`,
+  `export X=…`, an alias, a here-document) do not count, nor do lines of a CRLF file.
+  The files read: zsh — `.zshenv`, `.zprofile`, `.zshrc`, `.zlogin`; bash on macOS —
+  the login file above, plus `~/.bashrc` only when that login file mentions `.bashrc`
+  on a line that is not commented out; bash on Linux — `~/.bashrc`. When connected, the
+  file is left as it is; a second run never adds a second block. A line naming the
+  former `~/bin/bumblebee-guard.sh` gets that link re-created; a regular file of yours
+  in its place is left alone and reported as not connected. A line naming a guard file
+  that does not exist is reported (fix it by hand), and nothing is appended.
+- **Your file stays yours:** the block is only appended; existing lines are never
+  changed or reordered, a symlinked profile (dotfiles repo) is written through the
+  link, and a file that cannot be written is left alone.
+- **The answer:** empty, `y` or `yes` means yes; `n` or `no` means no; anything else is
+  asked once more, then taken as no. End of input is no.
+- **Without a terminal** (a script, CI, or output piped to a file) nothing is asked or
+  written unless you pass `--wire-shell`; `--no-wire-shell` skips the question.
+  `hiveguard update` never asks: it writes only with `--wire-shell`.
+- **When the guard ends up not connected** (you said no, no terminal, another shell, an
+  unwritable file, a broken line), the installer's last output is a warning block saying
+  installs of npm, pnpm, yarn, bun, pip / pip3 / python -m pip, go and cargo are NOT
+  checked, with the lines to add by hand. It stays last even when a later install step
+  fails (the exit code is kept). `hiveguard update` repeats it while the guard stays
+  unconnected. `hiveguard doctor` reports the same state with ✖ and the same lines;
+  it never writes the profile, `--fix` included.
+- **To disconnect:** delete the lines from `# >>> hiveguard shell guard >>>` to
+  `# <<< hiveguard shell guard <<<`. There is no uninstall script.
+
+```bash
+./install.sh --wire-shell      # connect without asking
+./install.sh --no-wire-shell   # leave the shell profile alone (the warning still shows)
 ```
 
 A source install pulls the required tools yourself:
@@ -198,7 +251,9 @@ Everything below is **optional but recommended**:
 - **The shell guard** — checks `npm`, `pnpm`, `yarn`, `bun`, `pip` (also `pip3` and
   `python3 -m pip`), `go` and `cargo` installs typed in the terminal against
   [hiveguard's list of compromised packages](#hiveguards-list-of-compromised-packages).
-  It is part of hiveguard (no separate tool); source it in your shell:
+  It is part of hiveguard (no separate tool). A source install offers to connect it
+  to your shell profile ([see above](#from-source--development)); otherwise source it
+  in your shell yourself:
 
   ```bash
   # ~/.zshrc
@@ -390,8 +445,8 @@ Sourced in `~/.zshrc` (bash works too), the guard wraps `npm`, `pnpm`, `yarn`, `
 `~/bumblebee-src` catalogue, and `BB_CATALOG` is no longer read (hiveguard says so once
 when it is set). The guard's file is now `hiveguard-guard.sh`; an existing
 `source …/bumblebee-guard.sh` line in `~/.zshrc` keeps working, because that file now
-only loads the new guard. Nothing edits `~/.zshrc` for you; `hiveguard doctor` suggests
-the new line. To keep entries from an old catalogue, copy its `*.json` files into
+only loads the new guard: the installer counts it as connected and leaves the file
+alone, and `hiveguard doctor` suggests the new line. To keep entries from an old catalogue, copy its `*.json` files into
 `~/.hiveguard/compromised/`.
 
 ---
@@ -1044,7 +1099,9 @@ hiveguard doctor --quiet  # print a single verdict word: fail|warn|ok
 `doctor` diagnoses install and migration health: how hiveguard was installed and its
 version, whether `hiveguard`/`hvg` on your `PATH` resolve to the active install (PATH
 shadowing), obsolete `~/bin` symlinks from older installs, the state of the launchd
-daily-scan agent, whether the shell guard is sourced (under either file name),
+daily-scan agent, whether the shell guard is connected (by the installer's rule above:
+your shell's profile files, either file name, the named file must exist; ✖ with the
+lines to add when not — `--fix` never writes the profile),
 hiveguard's list of compromised packages (the folder, your files' form, the download's
 age and last error, `jq`, and a canary: a built-in test list that must give exactly one
 hit), strict mode (enabled but the

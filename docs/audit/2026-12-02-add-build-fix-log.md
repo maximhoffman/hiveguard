@@ -972,3 +972,78 @@ Review fix wave (same day):
 - `hiveguard add pip` notes now say the guard does not see that install
   (pip runs by the interpreter's full path), instead of "does not cover
   'python -m pip'".
+
+## The installer connects the shell guard itself, 2026-12-06
+
+The fresh-install check of 5 Dec 2026 found that install.sh put every file in
+place but left the shell guard unconnected: the user had to add a line to the
+shell profile by hand, a clean Mac has no ~/.zshrc, and the instruction was
+one line among many. The user could believe installs were checked while
+nothing was.
+
+Owner decision (6 Dec 2026): the installer asks and connects the guard
+itself. It shows the exact lines and the file, asks for consent, and appends
+them between markers; when the guard ends up NOT connected, it says so loudly
+at the end.
+
+Built:
+- Connected means a line, not commented out, that sources
+  hiveguard-guard.sh or its former name bumblebee-guard.sh, in the login
+  shell's startup files (zsh: .zshenv/.zprofile/.zshrc/.zlogin in
+  $ZDOTDIR or ~; bash: ~/.bash_profile, ~/.bash_login, ~/.profile,
+  ~/.bashrc). A connected profile is never changed.
+- The file written: zsh → $ZDOTDIR/.zshrc or ~/.zshrc; bash → the first of
+  ~/.bash_profile, ~/.bash_login, ~/.profile that exists, else
+  ~/.bash_profile. macOS terminals open login shells, and a login bash reads
+  only that first file, not ~/.bashrc. Another shell: nothing written.
+- The block: `# >>> hiveguard shell guard >>>`, the README's PATH line (only
+  when ~/bin is not on PATH), `source "$HOME/bin/hiveguard-guard.sh"`,
+  `# <<< hiveguard shell guard <<<`. Appended only (a final newline added
+  first when missing), written through a symlinked profile, never twice (a
+  file that already has the begin marker gets no second block).
+- On a terminal: the file and block are shown, then `Connect the shell guard
+  now? [Y/n]` (Enter = yes). Without a terminal: nothing written unless
+  --wire-shell; --no-wire-shell skips the question.
+- `hiveguard update` never asks (HIVEGUARD_INSTALL_FROM_UPDATE=1): it writes
+  only with --wire-shell and otherwise shows the warning while the guard is
+  not connected. A user who said no sees the warning on each update, which
+  is the owner's "say so loudly"; there is no prompt to nag.
+- Not connected for any reason (no, no terminal, flag, other shell, a file
+  that cannot be written, a gutted block): a red framed block is the last
+  thing the installer prints, with the reason and the lines to add.
+- There is no uninstall script; the README says to delete the marked block.
+  Homebrew installs do not run install.sh; the formula's caveats still give
+  the line by hand.
+- Tests: tests/install.test.sh section C (HIVEGUARD_INSTALL_ASSUME_TTY=1 is
+  the test seam for the prompt; `hiveguard update` is run from a copy with a
+  stub git).
+
+### Fix wave after review (6 Dec 2026): "connected" means the guard really loads
+
+The Opus review found that the first version counted a line as connected
+when it merely mentioned the guard's file name, so a profile could look
+connected while every new terminal loaded nothing. Fixed:
+- One shared rule, bin/shell-wire.sh, sourced by install.sh, doctor and
+  status --json (new additive key `shell_guard`), so all three agree.
+- A line counts only when, uncommented and outside a here-document, a
+  `source` or `.` (at line start or after `&&`, `||`, `;`, `then`, `do`,
+  `else`, `{`) names hiveguard-guard.sh or bumblebee-guard.sh, AND that file
+  exists (`~`, `$HOME`, `${HOME}` expanded; another variable counts only
+  when the default guard file exists). `echo`, `export`, alias and CRLF lines
+  do not count. A missing file is reported and nothing is appended.
+- Former name: the installer re-creates the ~/bin/bumblebee-guard.sh link
+  when a profile line needs it; a regular file there is left alone and
+  reported as not connected.
+- bash: on macOS ~/.bashrc counts only when the login file mentions
+  `.bashrc` on an uncommented line; on Linux the target and the only file
+  read is ~/.bashrc. In ~/.profile the guard line runs only under bash.
+- The PATH line is decided from the profile files, not the installer's PATH.
+- Answers: empty/y/yes = yes, n/no = no, anything else asked once more then
+  no; end of input = no. "Output is not a terminal" is said when it applies.
+- The warning is printed from an EXIT trap, so it is last on every exit
+  path (a later failing step keeps its exit code), under update too. It
+  lists npm, pnpm, yarn, bun, pip / pip3 / python -m pip, go, cargo.
+- doctor shows ✖ "guard not connected" with the lines to add; it never
+  writes the profile, --fix included (it never did).
+- Tests: install.test.sh C6–C21 and D1–D7 (doctor), status.test.sh
+  shell_guard; the read-only-file test is skipped when run as root.
