@@ -39,10 +39,29 @@ if [ "$REFRESH" -eq 1 ]; then
 fi
 
 # --- Layer 1: osv-scanner ---------------------------------------------------
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=osv-refusal.sh
+. "$here/osv-refusal.sh"
+FAILED_RUNS=0
+ERRF="$(mktemp)"; trap 'rm -f "$ERRF"' EXIT
 run_osv() {  # $1 = dir
+  local rc=0 code line
   echo; echo "🔎 osv-scanner: $1"
-  # exit 1 = vulnerabilities found; don't let set -e kill the script
-  osv-scanner scan --recursive "$1" 2>/dev/null || true
+  # exit 1 = vulnerabilities found and 128 = no package sources: both answers.
+  # Anything else is a failure: say it, never read it as "no known issues".
+  osv-scanner scan --recursive "$1" 2>"$ERRF" || rc=$?
+  case "$rc" in 0|1|128) return 0 ;; esac
+  FAILED_RUNS=$((FAILED_RUNS + 1))
+  if hg_osv_refused "$ERRF"; then
+    echo "  ✖ osv-scanner could not check this folder:"
+    { hg_osv_refused_msg; hg_osv_probe; } | sed 's/^/  /'
+    return 0
+  fi
+  code="exit $rc"
+  [ "$rc" = 127 ] && code="exit 127, its code for a general error"
+  line="$(grep -v -E '^(Starting filesystem walk|Scanned |End status:)' "$ERRF" | grep -v -E '^[[:space:]]*$' \
+    | head -n 1 | tr -d '\000-\010\013-\037' | cut -c1-200)" || line=""
+  echo "  ✖ osv-scanner failed ($code)${line:+: $line}"
 }
 
 if [ "$SCOPE" = "global" ]; then
@@ -58,4 +77,8 @@ else
   run_osv "$TARGET"
 fi
 
+if [ "$FAILED_RUNS" -gt 0 ]; then
+  echo; echo "✖ not checked: osv-scanner could not finish (see above)."
+  exit 1
+fi
 echo; echo "✅ done. Empty output above = no known issues (does not rule out a zero-day)."
