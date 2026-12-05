@@ -349,7 +349,7 @@ check "… the version pip picks was not checked" 'has "; some versions of some_
 rm -f "$LIST/b.json"
 gb bash pip install ./pkg
 check "pip, no plan, nothing named: today's not-checked line, installs as typed" "0|2|install ./pkg" "$RC|$(stub_calls pip)|$(argv_of pip 2)"
-check "… says why" 'has "⚠ hiveguard: not checked: pip could not compute an install plan (--dry-run --report needs pip 23 or later); pip installs as typed"'
+check "… says why, naming what it could not check" 'has "⚠ hiveguard: not checked: pip could not compute an install plan (--dry-run --report needs pip 23 or later); not checkable by name: ./pkg; pip installs as typed"'
 check "… nothing partial" '! has "partly checked"'
 # review fix wave: short bundles, abbreviations, line ends, versions, bounds
 printf 'bad-all\n' > "$P/req.txt"
@@ -364,6 +364,16 @@ check "pip, no plan: an ambiguous abbreviation: the file is never a checked name
 check "… both named as NOT checked" 'has "not checkable by name, NOT checked: option --req, req.txt (after --req)" && has "packages named (requests)"'
 gb bash pip install -Zx req.txt requests
 check "pip, no plan: an unknown bundle: the next argument is named, not checked" 'has "NOT checked: option -Zx, req.txt (after -Zx)" && has "packages named (requests)"'
+# (in the guard, check-command stops these first; check-pip-names must on its own)
+(cd "$P" && PATH="$HG_TEST_PATH" "$SB/bin/compromised-list" check-pip-names why hint install --no-user bad-all >/dev/null 2>&1); RC=$?
+check "check-pip-names: --no-user is a known no-value option: the name after it stops" "1" "$RC"
+(cd "$P" && PATH="$HG_TEST_PATH" "$SB/bin/compromised-list" check-pip-names why hint install --foo bad-all >/dev/null 2>&1); RC=$?
+check "check-pip-names: the argument after an unknown option is still checked: listed → stops" "1" "$RC"
+(cd "$P" && PATH="$HG_TEST_PATH" "$SB/bin/compromised-list" check-pip-names why hint install --req bad-all >/dev/null 2>&1); RC=$?
+check "check-pip-names: … after an ambiguous one too" "1" "$RC"
+gb bash pip install --foo six
+check "pip, no plan: … not listed → not checked, named with the option" "0|2" "$RC|$(stub_calls pip)"
+check "… the line names them" 'has "⚠ hiveguard: not checked: pip could not compute an install plan (--dry-run --report needs pip 23 or later); not checkable by name: option --foo, six (after --foo); pip installs as typed"'
 printf 'bad-all\r\nrequests\r\n' > "$P/req.txt"
 gb bash pip install -r req.txt
 check "pip, no plan: CRLF line ends" "2|1" "$RC|$(stub_calls pip)"
