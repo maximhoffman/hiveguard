@@ -16,6 +16,12 @@ adhere to [Semantic Versioning](https://semver.org/).
   resolve with its own reason and a hint; nothing is installed. Projects without a
   lockfile, with a custom vendor folder, or that are plugins themselves keep the old
   stop.
+- **`hiveguard add` is 2 to 7 seconds faster.** Commands that hiveguard runs
+  under a time limit (the package manager, the scanner) now return as soon as
+  they finish. Each used to cost at least one second, because hiveguard looked
+  once a second whether the command had ended. The time limit, its result and
+  the clean-up of a hung command's process tree are unchanged. The test suites
+  for `add` drop from about 75 minutes to 25.
 
 ## [1.11.0] - 2026-12-04
 

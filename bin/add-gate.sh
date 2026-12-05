@@ -27,7 +27,18 @@ _HG_NOISE_ERE='^(Starting filesystem walk|Scanned |End status:)'
 # the parent is signalled. In the verbatim order (kill the parent, then
 # `pkill -P` its children) a child is re-parented the moment its parent dies,
 # `pkill -P` no longer finds it, and it outlives the limit (test 19c).
-# Known limit, kept: a process that detaches before the limit survives, and each call costs at least 1 s.
+# No polling and no signal for the cancel. The command runs under a runner
+# that writes the command's pid, waits for it and writes its exit status, all
+# on a pipe; the watchdog reads that pipe with `read -t <limit>` (a builtin:
+# no timer process). A command that ends in 10 ms returns in about 10 ms: its
+# status line ends the watchdog's read at once. When the limit (whole seconds,
+# never fewer) passes first, the watchdog stops the tree: TERM, 1 s, KILL,
+# then 124. The pid is safe to signal: the runner has not reaped it while its
+# status line is missing. An earlier version cancelled the watchdog with a
+# trapped signal, which was lost in about 5 of 100 fast calls (the call then
+# waited its whole limit). Nothing is printed and no file is written besides
+# <out> and <err>.
+# Known limit, kept: a process that detaches before the limit survives.
 _hg_tree_pids() {  # pid — the pid and all its descendants, parents first
   local p c
   printf '%s\n' "$1"
@@ -35,27 +46,51 @@ _hg_tree_pids() {  # pid — the pid and all its descendants, parents first
 }
 
 run_bounded() {
-  local secs="$1" out="$2" err="$3" pid t=0 pids p; shift 3
-  "$@" > "$out" 2> "$err" &
-  pid=$!
-  while kill -0 "$pid" 2>/dev/null; do
-    if [ "$t" -ge "$secs" ]; then
-      pids="$(_hg_tree_pids "$pid")"
-      # The shell's own "Terminated" job notice is printed during this block;
-      # it is not the tool's output and must not reach the user's terminal.
-      {
-        # shellcheck disable=SC2086
-        kill -TERM $pids || :
-        sleep 1
-        # shellcheck disable=SC2086
-        kill -KILL $pids $(for p in $pids; do pgrep -P "$p"; done) || :
-        wait "$pid" || :
-      } 2>/dev/null
-      return 124
-    fi
-    sleep 1; t=$((t + 1))
-  done
-  wait "$pid"
+  local secs="$1" out="$2" err="$3"; shift 3
+  # The runner's own "Terminated" job notice goes to its stderr, /dev/null:
+  # it is not the tool's output and must not reach the user's terminal.
+  # `wait` (not a foreground pipeline) keeps the caller's INT/TERM traps
+  # running at once.
+  {
+    "$@" > "$out" 2> "$err" &
+    _hg_p=$!
+    echo "$_hg_p"
+    _hg_s=0; wait "$_hg_p" || _hg_s=$?
+    echo "$_hg_s"
+  } 2>/dev/null | _hg_bounded_watch "$secs" > /dev/null 2>&1 &
+  wait "$!"
+}
+
+# _hg_bounded_watch <secs> — the watchdog; stdin is the runner's pipe: the
+# command's pid, then its exit status. Returns that status, or 124 after
+# stopping the tree when the status has not come within <secs>. bash 3.2's
+# `read -t` returns 1 both on timeout and on end of file, so the elapsed time
+# tells them apart: a pipe closed early without a status (the runner was
+# killed from outside) gives 1 and signals nothing.
+_hg_bounded_watch() {
+  local secs="$1" pid="" s="" t0 pids p reaped=0
+  read -r pid || return 1
+  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+  t0=$SECONDS
+  if read -t "$secs" -r s; then
+    case "$s" in ''|*[!0-9]*) return 1 ;; esac
+    return "$s"
+  fi
+  [ $((SECONDS - t0)) -ge "$secs" ] || return 1
+  pids="$(_hg_tree_pids "$pid")"
+  # shellcheck disable=SC2086
+  kill -TERM $pids || :
+  # The grace second. A status line in it means the runner has reaped the
+  # command: its pid may then be reused, so it is left out of the KILL, and
+  # the rest of the tree still gets its full second.
+  if read -t 1 -r s; then
+    reaped=1; sleep 1
+  fi
+  [ "$reaped" = 0 ] || pids="$(printf '%s\n' $pids | grep -vx "$pid" || :)"
+  # shellcheck disable=SC2086
+  kill -KILL $pids $(for p in $pids; do pgrep -P "$p"; done) || :
+  while read -r s; do :; done   # until the runner has ended
+  return 124
 }
 
 # --- small helpers -------------------------------------------------------------
