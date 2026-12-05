@@ -57,6 +57,47 @@ for a in "$@"; do
 done
 exit 0
 EOF
+stub_script pip3 <<'EOF'
+prev=""
+for a in "$@"; do
+  if [ "$prev" = --report ]; then
+    [ -n "${PIPFAIL:-}" ] && exit 1
+    cp "$PIPREPORT" "$a"
+  fi
+  prev="$a"
+done
+exit 0
+EOF
+# python, python3, python3.12: `-m pip` acts as the pip stub; anything else
+# prints its arguments one per bracket, then stdin when PYSTDIN is set, and
+# exits with PYEXIT.
+for m in python python3 python3.12; do
+  stub_script "$m" <<'EOF'
+mod=""; prev=""
+for a in "$@"; do
+  [ "$prev" = -m ] && [ -z "$mod" ] && mod="$a"
+  case "$a" in -mpip|-*mpip) [ -z "$mod" ] && mod=pip ;; esac
+  prev="$a"
+done
+if [ "$mod" = pip ]; then
+  prev=""
+  for a in "$@"; do
+    if [ "$prev" = --report ]; then
+      [ -n "${PIPFAIL:-}" ] && exit 1
+      cp "$PIPREPORT" "$a"
+    fi
+    prev="$a"
+  done
+  exit 0
+fi
+for a in "$@"; do printf '[%s]' "$a"; done; echo
+[ -n "${PYSTDIN:-}" ] && cat
+exit "${PYEXIT:-0}"
+EOF
+done
+stub_script pip3.12 <<'EOF'
+exit 0
+EOF
 stub_script go <<'EOF'
 [ -n "${GOMOD:-}" ] && cp "$GOMOD" go.mod
 exit 0
@@ -65,7 +106,7 @@ stub_script cargo <<'EOF'
 exit 0
 EOF
 
-reset_all() { for m in npm pnpm yarn bun pip go cargo; do rm -f "$STUBS/$m".calls "$STUBS/$m".argv* "$STUBS/$m".scripts; done; rm -f "$P"/package-lock.json "$P"/go.mod "$P"/yarn.lock "$P"/sub/package-lock.json; }
+reset_all() { for m in npm pnpm yarn bun pip pip3 pip3.12 python python3 python3.12 go cargo; do rm -f "$STUBS/$m".calls "$STUBS/$m".argv* "$STUBS/$m".scripts; done; rm -f "$P"/package-lock.json "$P"/go.mod "$P"/yarn.lock "$P"/sub/package-lock.json; }
 
 # gb <shell> <command…> — the command in a fresh shell that sourced the guard,
 # in the project folder → RC, OUT (stdout+stderr).
@@ -414,8 +455,166 @@ check "pip, no plan: a bidi control in a file name is shown as ?" 'has "requirem
 unset PIPFAIL
 rm -rf "$P/req.txt" "$P/more.txt" "$P/reqs"
 
+# --- pip3, python -m pip (owner decision, 5 Dec 2026) ----------------------------
+# gpy <sh> <guard|none> <stdin> <command…> — like gb, with stdin, and with or
+# without the guard sourced (to compare a pass-through byte for byte).
+gpy() {
+  local sh="$1" g="$2" in="$3" src=':'
+  shift 3
+  reset_all
+  [ "$g" = guard ] && src='source "$1"'
+  if [ "$sh" = zsh ]; then
+    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" "$ZSH" -f -c "$src"'; shift; "$@"' zsh "$GUARD" "$@" 2>&1 <<<"$in")"; RC=$?
+  else
+    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash --norc --noprofile -c "$src"'; shift; "$@"' bash "$GUARD" "$@" 2>&1 <<<"$in")"; RC=$?
+  fi
+}
+printf '{"install":[{"metadata":{"name":"requests","version":"2.0"}}]}' > "$PIPREPORT"
+for sh in bash zsh; do
+  [ "$sh" = zsh ] && [ -z "$ZSH" ] && continue
+  gb $sh pip3 install bad-all
+  check "$sh: pip3 install <listed>: stops before pip3 runs" "2|0|0" "$RC|$(stub_calls pip3)|$(stub_calls pip)"
+  check "$sh: … the block" 'has "⛔ hiveguard: COMPROMISED PACKAGE" && has "pip install stopped before anything was downloaded:" && has "Nothing was installed."'
+  gb $sh pip3 install requests
+  check "$sh: pip3, a clean plan: pip3's own plan, then the install (pip never runs)" "0|2|0|install requests" "$RC|$(stub_calls pip3)|$(stub_calls pip)|$(argv_of pip3 2)"
+  check "$sh: … the plan was asked of pip3" 'case "$(argv_of pip3 1)" in "install requests --dry-run --quiet --report "*) true ;; *) false ;; esac'
+  check "$sh: … the green plan line" 'has "✓ hiveguard: checked pip'"'"'s plan (1 package)"'
+  export PIPFAIL=1
+  gb $sh pip3 install requests
+  check "$sh: pip3 that cannot plan: the partial line, installs as typed" "0|2|install requests" "$RC|$(stub_calls pip3)|$(argv_of pip3 2)"
+  check "$sh: … the partial line" 'has "⚠ hiveguard: partly checked: only the packages named (requests) were checked" && has "their dependencies were NOT checked: pip could not compute an install plan"'
+  gb $sh python3 -m pip install requests
+  check "$sh: python3 -m pip that cannot plan: the partial line" "0|2|-m pip install requests" "$RC|$(stub_calls python3)|$(argv_of python3 2)"
+  check "$sh: … the partial line" 'has "⚠ hiveguard: partly checked: only the packages named (requests) were checked"'
+  unset PIPFAIL
+  gb $sh pip3 list
+  check "$sh: pip3 list: untouched" "0|1|list|" "$RC|$(stub_calls pip3)|$(argv_of pip3 1)|$OUT"
+
+  gb $sh python3 -m pip install bad-all
+  check "$sh: python3 -m pip install <listed>: stops before python runs" "2|0" "$RC|$(stub_calls python3)"
+  check "$sh: … the block" 'has "⛔ hiveguard: COMPROMISED PACKAGE"'
+  gb $sh python3 -I -m pip install bad-all
+  check "$sh: python3 -I -m pip install <listed>: stops" "2|0" "$RC|$(stub_calls python3)"
+  gb $sh python3 -Im pip install bad-all
+  check "$sh: python3 -Im pip (a bundle ending in m): stops" "2|0" "$RC|$(stub_calls python3)"
+  gb $sh python3 -X dev -W ignore -u -mpip install bad-all
+  check "$sh: python3 -X dev -W ignore -u -mpip: stops" "2|0" "$RC|$(stub_calls python3)"
+  gb $sh python3 -m pip -v install bad-all
+  check "$sh: python3 -m pip -v install <listed>: stops" "2|0" "$RC|$(stub_calls python3)"
+  gb $sh python -m pip install bad-all
+  check "$sh: python -m pip install <listed>: stops" "2|0" "$RC|$(stub_calls python)"
+  gb $sh python3.12 -m pip install bad-all
+  check "$sh: python3.12 (found on PATH) -m pip install <listed>: stops" "2|0" "$RC|$(stub_calls python3.12)"
+  gb $sh pip3.12 install bad-all
+  check "$sh: pip3.12 (found on PATH) install <listed>: stops" "2|0" "$RC|$(stub_calls pip3.12)"
+  gb $sh python3 -I -m pip install requests
+  check "$sh: python3 -I -m pip, a clean plan: the plan and the install by the same interpreter, options kept" \
+    "0|2|-I -m pip install requests" "$RC|$(stub_calls python3)|$(argv_of python3 2)"
+  check "$sh: … the plan was asked of python3 -I -m pip" 'case "$(argv_of python3 1)" in "-I -m pip install requests --dry-run --quiet --report "*) true ;; *) false ;; esac'
+  gb $sh python3 -m pip list
+  check "$sh: python3 -m pip list: untouched" "0|1|-m pip list|" "$RC|$(stub_calls python3)|$(argv_of python3 1)|$OUT"
+
+  # pass-through: byte for byte the same as without the guard
+  for cmd in "script.py|a b|it's|\"q\"||  x  " "-c|print(\"x y\")|a  b" "-m|venv|.venv" "-I|script.py|--flag" \
+             "-|arg" "" "-V" "--version" "-W|ignore|script.py" "-X|dev|-c|pass" "-m|json.tool" "-mvenv|x" "-bb|-c|1"; do
+    IFS='|' read -r -a argv <<<"$cmd"
+    [ -z "$cmd" ] && argv=()
+    PYEXIT=7 PYSTDIN=1 gpy $sh none "in 1
+in 2" python3 ${argv[@]+"${argv[@]}"}; want="$RC|$OUT"
+    PYEXIT=7 PYSTDIN=1 gpy $sh guard "in 1
+in 2" python3 ${argv[@]+"${argv[@]}"}
+    check "$sh: python3 ${cmd//|/ }: passed through untouched (output, stdin, exit code)" "$want" "$RC|$OUT"
+  done
+  check "$sh: … the stub saw the arguments as typed" "[-I][script.py][--flag]" "$(PYEXIT=0 gpy $sh guard "" python3 -I script.py --flag; printf '%s' "$OUT")"
+  gb $sh python3 -m venv .venv
+  check "$sh: python3 -m venv: passed through, nothing said" "0|1|-m venv .venv|[-m][venv][.venv]" "$RC|$(stub_calls python3)|$(argv_of python3 1)|$OUT"
+
+  # a name not on PATH gets no wrapper; a user's own function or alias is kept
+  gb $sh type python3.99
+  check "$sh: python3.99 (not on PATH): no wrapper defined" '[ "$RC" != 0 ]'
+  reset_all
+  if [ "$sh" = zsh ]; then
+    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" "$ZSH" -f -c 'python3() { echo mine "$@"; }; source "$1"; python3 -m pip install bad-all' zsh "$GUARD" 2>&1)"; RC=$?
+  else
+    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash --norc --noprofile -c 'python3() { echo mine "$@"; }; . "$1"; python3 -m pip install bad-all' bash "$GUARD" 2>&1)"; RC=$?
+  fi
+  check "$sh: a user's own python3 function is kept, nothing said" "0|mine -m pip install bad-all" "$RC|$OUT"
+  reset_all
+  if [ "$sh" = zsh ]; then
+    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" "$ZSH" -f -c 'alias python=python3; source "$1"; eval "python -m pip install bad-all"' zsh "$GUARD" 2>&1)"; RC=$?
+  else
+    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash --norc --noprofile -c 'shopt -s expand_aliases; alias python=python3; . "$1"; eval "python -m pip install bad-all"' bash "$GUARD" 2>&1)"; RC=$?
+  fi
+  check "$sh: alias python=python3: sourcing is clean, the alias reaches the python3 wrapper and stops" "2|0|0" "$RC|$(stub_calls python3)|$(printf '%s\n' "$OUT" | grep -c 'parse error\|defining function\|not a valid')"
+  reset_all
+  if [ "$sh" = zsh ]; then
+    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" "$ZSH" -f -c 'python3() { _hiveguard_strict_gate python3 "$@" || return $?; command python3 "$@"; }; _hiveguard_strict_gate() { return 0; }; source "$1"; python3 -m pip install bad-all' zsh "$GUARD" 2>&1)"; RC=$?
+  else
+    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash --norc --noprofile -c 'python3() { _hiveguard_strict_gate python3 "$@" || return $?; command python3 "$@"; }; _hiveguard_strict_gate() { return 0; }; . "$1"; python3 -m pip install bad-all' bash "$GUARD" 2>&1)"; RC=$?
+  fi
+  check "$sh: strict mode's bare wrapper is not a user function: the guard wraps python3" "2|0" "$RC|$(stub_calls python3)"
+
+  # not installed: the shell's own answer, exit 127; a pass-through stays the shell's
+  reset_all
+  if [ "$sh" = zsh ]; then
+    OUT="$(cd "$P" && PATH="$SB/sysbin" "$ZSH" -f -c 'source "$1"; shift; "$@"' zsh "$GUARD" python3 -m pip install six 2>&1)"; RC=$?
+    check "zsh: python3 not installed, -m pip install: the shell's answer only, exit 127" "127|zsh: command not found: python3" "$RC|$OUT"
+  else
+    OUT="$(cd "$P" && PATH="$SB/sysbin" bash --norc --noprofile -c '. "$1"; shift; "$@"' bash "$GUARD" python3 -m pip install six 2>&1)"; RC=$?
+    check "bash: python3 not installed, -m pip install: the shell's answer only, exit 127" "127|python3: command not found" "$RC|$OUT"
+  fi
+  # a plain run, or one with options: the same answer as every guarded name
+  # (_hg_guard_absent's words), never a line number inside the guard
+  for cmd in "script.py" "-I|x.py" "-c|pass" "-m|pip|install|six"; do
+    IFS='|' read -r -a argv <<<"$cmd"
+    if [ "$sh" = zsh ]; then
+      got="$(cd "$P" && PATH="$SB/sysbin" "$ZSH" -f -c 'source "$1"; shift; "$@"' zsh "$GUARD" python3 "${argv[@]}" 2>&1)|$?"
+      want="zsh: command not found: python3|127"
+    else
+      got="$(cd "$P" && PATH="$SB/sysbin" bash --norc --noprofile -c '. "$1"; shift; "$@"' bash "$GUARD" python3 "${argv[@]}" 2>&1)|$?"
+      want="python3: command not found|127"
+    fi
+    check "$sh: python3 not installed, python3 ${cmd//|/ }: the shell's answer only, exit 127" "$want" "$got"
+  done
+  reset_all
+  if [ "$sh" = zsh ]; then
+    OUT="$(cd "$P" && PATH="$SB/sysbin" "$ZSH" -f -c 'source "$1"; type python3.12 pip3.12' zsh "$GUARD" 2>&1)"; RC=$?
+  else
+    OUT="$(cd "$P" && PATH="$SB/sysbin" bash --norc --noprofile -c '. "$1"; type python3.12 pip3.12' bash "$GUARD" 2>&1)"; RC=$?
+  fi
+  check "$sh: python3.12 and pip3.12 not on PATH: no wrapper defined" '[ "$RC" != 0 ] && ! has function'
+
+  # a shell snapshot without the helpers: reloads for -m pip, a plain run needs none
+  reset_all
+  if [ "$sh" = zsh ]; then
+    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" "$ZSH" -f -c 'source "$1"; shift; for f in ${(k)functions[(I)_hg_guard_*]}; do unfunction $f; done; "$@"' zsh "$GUARD" python3 -m pip install bad-all 2>&1)"; RC=$?
+  else
+    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash --norc --noprofile -c '. "$1"; shift; for f in $(compgen -A function _hg_guard_); do unset -f "$f"; done; "$@"' bash "$GUARD" python3 -m pip install bad-all 2>&1)"; RC=$?
+  fi
+  check "$sh: snapshot without the helpers: python3 -m pip still stops" "2|0" "$RC|$(stub_calls python3)"
+done
+
+# inside hiveguard add: the new wrappers step aside like pip
+rm -rf "$SB/bin5"; cp -R "$SB/bin" "$SB/bin5"
+cat > "$SB/bin5/safe-add" <<'EOF'
+#!/usr/bin/env bash
+. "$(dirname "$0")/hiveguard-guard.sh"
+export HIVEGUARD_GUARD_CONTEXT=add
+"$@"
+EOF
+chmod +x "$SB/bin5/safe-add"
+for c in "pip3 install bad-all" "python3 -m pip install bad-all" "python3 -I -m pip install bad-all"; do
+  reset_all
+  # shellcheck disable=SC2086
+  OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash "$SB/bin5/safe-add" $c 2>&1)"; RC=$?
+  check "hiveguard add's own safe-add: $c steps aside with one line" "0|hiveguard: the shell guard steps aside: hiveguard add checks this install itself" "$RC|$OUT"
+done
+reset_all
+OUT="$(cd "$P" && HIVEGUARD_GUARD_CONTEXT=add PATH="$HG_TEST_PATH" bash --norc --noprofile -c '. "$1"; python3 -m pip install bad-all' bash "$GUARD" 2>&1)"; RC=$?
+check "the variable alone: python3 -m pip still stops" "2|0" "$RC|$(stub_calls python3)"
+
 # --- a manager that is not installed (a bare Mac has pip3, no pip) ---------------
-for mg in pip npm pnpm yarn bun go cargo; do
+for mg in pip pip3 npm pnpm yarn bun go cargo; do
   reset_all
   OUT="$(cd "$P" && PATH="$SB/sysbin" bash --norc --noprofile -c '. "$1"; shift; "$@"' bash "$GUARD" "$mg" install six 2>&1)"; RC=$?
   check "bash: $mg not installed: the shell's answer only, exit 127" "127|$mg: command not found" "$RC|$OUT"

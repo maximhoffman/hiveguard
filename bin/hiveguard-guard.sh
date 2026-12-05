@@ -3,7 +3,8 @@
 # hiveguard-guard.sh — hiveguard's shell guard: package installs checked
 # against hiveguard's list of compromised packages.
 #
-# Wraps npm / pnpm / yarn / bun / pip / go (and points cargo to cargo-audit).
+# Wraps npm / pnpm / yarn / bun / pip / pip3 / python -m pip / go (and points
+# cargo to cargo-audit).
 # Enable: add this line to the end of ~/.zshrc, then open a new terminal:
 #     source ~/bin/hiveguard-guard.sh
 # (A line that sources the guard's former file name keeps working: that file
@@ -24,7 +25,12 @@
 #                         cannot plan (older than 23): the names typed and
 #                         those in -r files are checked, the dependencies
 #                         are not, and one yellow "partly checked" line says
-#                         so. Only `pip` is wrapped (not pip3, python -m pip).
+#                         so. The same for `pip3`, `pip3.N` and
+#                         `python|python3|python3.N [options] -m pip`, each
+#                         checked with the program typed (its own plan);
+#                         versioned names only when on PATH at source time.
+#                         Every other use of python runs as typed, silently.
+#                         Not covered: uv, pipx, `pip download|wheel`.
 #   go                    `go get`, `go install`, `go mod tidy|download`: the
 #                         modules named on the command before, go.mod after;
 #                         every other go command is untouched.
@@ -240,21 +246,24 @@ _hg_guard_in_add() {
   return 0
 }
 
-# _hg_guard_run_extra <program> <n> <extra…> <args…> — the program with its
-# arguments and the n extra ones inserted before a `--` (a name after `--`
-# would be a package name), or at the end.
+# _hg_guard_run_extra <np> <program words…> <n> <extra…> <args…> — the
+# program (np words: `pip3`, or `python3 -I -m pip`) with its arguments and
+# the n extra ones inserted before a `--` (a name after `--` would be a
+# package name), or at the end.
 _hg_guard_run_extra() {
-  local prog="$1" n="$2" a put=""
-  shift 2
-  local -a hg_ex hg_out
-  hg_ex=(); hg_out=()
+  local np="$1" n a put=""
+  shift
+  local -a hg_prog hg_ex hg_out
+  hg_prog=(); hg_ex=(); hg_out=()
+  while [ "$np" -gt 0 ]; do hg_prog+=("$1"); shift; np=$((np - 1)); done
+  n="$1"; shift
   while [ "$n" -gt 0 ]; do hg_ex+=("$1"); shift; n=$((n - 1)); done
   for a in "$@"; do
     if [ -z "$put" ] && [ "$a" = -- ]; then hg_out+=("${hg_ex[@]}"); put=1; fi
     hg_out+=("$a")
   done
   [ -n "$put" ] || hg_out+=("${hg_ex[@]}")
-  command "$prog" "${hg_out[@]}"
+  command "${hg_prog[@]}" "${hg_out[@]}"
 }
 
 # --- npm, pnpm, yarn, bun ----------------------------------------------------
@@ -299,7 +308,7 @@ _hg_guard_node() {
   if [ "$ykind" = 2 ]; then
     env YARN_ENABLE_SCRIPTS=false yarn "$@" || { rc=$?; _hg_guard_say 31 "$mgr: install failed (exit $rc)"; return "$rc"; }
   else
-    _hg_guard_run_extra "$mgr" 1 --ignore-scripts "$@" || { rc=$?; _hg_guard_say 31 "$mgr: install failed (exit $rc)"; return "$rc"; }
+    _hg_guard_run_extra 1 "$mgr" 1 --ignore-scripts "$@" || { rc=$?; _hg_guard_say 31 "$mgr: install failed (exit $rc)"; return "$rc"; }
   fi
   if [ -n "$g" ]; then _hg_guard_list check-project "$mgr" --global; rc=$?
   else _hg_guard_list check-project "$mgr"; rc=$?
@@ -336,41 +345,82 @@ _hg_guard_node() {
 # --- pip: the plan before the install ----------------------------------------
 # Computing the plan builds source distributions (their build code runs)
 # before the plan is checked; `hiveguard add pip` checks before anything runs.
+# _hg_guard_pip <np> <program words…> <pip args…> — the program is what the
+# user typed (np words): `pip`, `pip3`, `pip3.12`, or `python3 -I -m pip`.
+# The plan, the names check and the install all run with that same program.
 _hg_guard_pip() {
-  local mgr="$1" rc report
+  local np="$1" prog="$2" rc report
   shift
-  _hg_guard_absent "$mgr" && return 127
+  local -a hg_pp
+  hg_pp=()
+  while [ "$np" -gt 0 ]; do hg_pp+=("$1"); shift; np=$((np - 1)); done
+  _hg_guard_absent "$prog" && return 127
   case "${1:-}" in
     install) ;;
-    -V|--version|-h|--help) [ $# = 1 ] && { command "$mgr" "$@"; return $?; } ;;
+    -V|--version|-h|--help) [ $# = 1 ] && { command "${hg_pp[@]}" "$@"; return $?; } ;;
     -*) ;;    # flags before the subcommand (pip -v install …): the check reads them
-    *) command "$mgr" "$@"; return $? ;;
+    *) command "${hg_pp[@]}" "$@"; return $? ;;
   esac
-  if _hg_guard_in_add; then command "$mgr" "$@"; return $?; fi
+  if _hg_guard_in_add; then command "${hg_pp[@]}" "$@"; return $?; fi
   _hg_guard_list check-command pip "$@"; rc=$?
   case "$rc" in
     1) return 2 ;;
-    2|4) command "$mgr" "$@"; return $? ;;
+    2|4) command "${hg_pp[@]}" "$@"; return $? ;;
   esac
   report="$(mktemp "${TMPDIR:-/tmp}/hiveguard-pip-plan.XXXXXX")" || {
     _hg_guard_list check-pip-names "no temporary file for pip's install plan" "" "$@"
     [ $? = 1 ] && return 2
-    command "$mgr" "$@"; return $?
+    command "${hg_pp[@]}" "$@"; return $?
   }
   _hg_guard_info "computing pip's install plan (--dry-run) and checking it against hiveguard's list..."
-  if ! _hg_guard_run_extra "$mgr" 4 --dry-run --quiet --report "$report" "$@" >/dev/null 2>&1; then
+  if ! _hg_guard_run_extra "${#hg_pp[@]}" "${hg_pp[@]}" 4 --dry-run --quiet --report "$report" "$@" >/dev/null 2>&1; then
     rm -f "$report"
     # No plan (pip older than 23): the names typed and in -r files are checked;
     # the line says the dependencies were not (owner decision, 5 Dec 2026).
     _hg_guard_list check-pip-names "pip could not compute an install plan (--dry-run --report needs pip 23 or later)" \
       "for a full check, upgrade pip: python -m pip install -U pip" "$@"
     [ $? = 1 ] && return 2
-    command "$mgr" "$@"; return $?
+    command "${hg_pp[@]}" "$@"; return $?
   fi
   _hg_guard_list check-pip-plan "$report"; rc=$?
   rm -f "$report"
   [ "$rc" = 1 ] && return 2
-  command "$mgr" "$@"
+  command "${hg_pp[@]}" "$@"
+}
+
+# --- python -m pip ------------------------------------------------------------
+# _hg_guard_python <interpreter> <args…> — `<python> [options] -m pip …` goes
+# to the pip check with the interpreter and its options as the program;
+# everything else runs as typed, silently. The options are read the way
+# CPython reads them: short flags may be bundled (-IB), -m/-W/-X take the rest
+# of the word or the next argument (-mpip, -X dev), -c, a script, `-` or a
+# long option end the reading. Anything not understood runs as typed.
+_hg_guard_python() {
+  local py="$1" k=0 a s c mod="" want=""
+  shift
+  for a in "$@"; do
+    k=$((k + 1))
+    if [ "$want" = arg ]; then want=""; continue; fi
+    if [ "$want" = mod ]; then mod="$a"; break; fi
+    case "$a" in
+      --check-hash-based-pycs) want=arg; continue ;;
+      -|--*|[!-]*|'') break ;;
+    esac
+    s="${a#-}"
+    while [ -n "$s" ]; do
+      c="${s%"${s#?}"}"; s="${s#?}"
+      case "$c" in
+        [bBdEiIOPqRsSuvx]) ;;
+        m) if [ -n "$s" ]; then mod="$s"; else want=mod; fi; break ;;
+        W|X) [ -n "$s" ] || want=arg; break ;;
+        *) want=stop; break ;;            # -c, -h, -V, or a letter not known
+      esac
+    done
+    [ "$want" = stop ] && break
+    [ -n "$mod" ] && break
+  done
+  [ "$mod" = pip ] && { _hg_guard_pip "$((k + 1))" "$py" "$@"; return $?; }
+  command "$py" "$@"
 }
 
 # --- go: names before, go.mod after (go runs no install scripts; go.sum pins
@@ -460,6 +510,76 @@ npm()   { hiveguard_guard_ensure || { command npm  "$@"; return $?; }; _hg_guard
 pnpm()  { hiveguard_guard_ensure || { command pnpm "$@"; return $?; }; _hg_guard_node pnpm "$@"; }
 yarn()  { hiveguard_guard_ensure || { command yarn "$@"; return $?; }; _hg_guard_node yarn "$@"; }
 bun()   { hiveguard_guard_ensure || { command bun  "$@"; return $?; }; _hg_guard_node bun  "$@"; }
-pip()   { hiveguard_guard_ensure || { command pip  "$@"; return $?; }; _hg_guard_pip pip "$@"; }
+pip()   { hiveguard_guard_ensure || { command pip  "$@"; return $?; }; _hg_guard_pip 1 pip "$@"; }
+pip3()  { hiveguard_guard_ensure || { command pip3 "$@"; return $?; }; _hg_guard_pip 1 pip3 "$@"; }
 go()    { hiveguard_guard_ensure || { command go   "$@"; return $?; }; _hg_guard_go "$@"; }
 cargo() { hiveguard_guard_ensure || { command cargo "$@"; return $?; }; _hg_guard_cargo "$@"; }
+
+# --- python, python3, python3.N, pip3.N (owner decision, 5 Dec 2026) ----------
+# `python3 -m pip install …` is checked like `pip install …`. Every other use
+# of python passes straight through: a plain run (a script, -c, -, no
+# arguments) is one `case` before `command`; a run starting with other options
+# reads them in the shell (no subprocess) and runs as typed, silently.
+# Versioned names (python3.12, pip3.12) get a wrapper only when that program is
+# on PATH when the guard is sourced, so `command -v python3.99` stays truthful.
+# A python name the user has made their own (an alias, or a function that is
+# not this guard's or strict mode's bare wrapper) is left alone: an alias such
+# as `python=python3` then reaches the python3 wrapper by itself.
+_hg_guard_def_py() {
+  local n="$1" body
+  alias "$n" >/dev/null 2>&1 && return 0
+  if typeset -f "$n" >/dev/null 2>&1; then
+    body="$(typeset -f "$n")"
+    case "$body" in
+      *_hg_guard_python*) ;;
+      *_hiveguard_strict_gate*) typeset -f "_hiveguard_strict_orig_$n" >/dev/null 2>&1 && return 0 ;;
+      *) return 0 ;;
+    esac
+  fi
+  eval "$n() {
+  if [ -n \"\${ZSH_VERSION:-}\" ]; then
+    whence -p $n >/dev/null 2>&1 || { printf 'zsh: command not found: %s\n' $n >&2; return 127; }
+  else
+    type -P $n >/dev/null 2>&1 || { printf '%s: command not found\n' $n >&2; return 127; }
+  fi
+  case \"\${1-}\" in
+    -c*|-|[!-]*|'') command $n \"\$@\"; return \$? ;;
+  esac
+  hiveguard_guard_ensure 2>/dev/null || { command $n \"\$@\"; return \$?; }
+  _hg_guard_python $n \"\$@\"
+}"
+}
+_hg_guard_def_found() {
+  local rest="${PATH-}:" d f n seen=" " hg_ng="" hg_fg=""
+  case ":${SHELLOPTS-}:" in *:posix:*) return 0 ;; esac   # bash --posix: no dots in names
+  if [ -n "${ZSH_VERSION:-}" ]; then
+    setopt localoptions nullglob
+  else
+    shopt -q nullglob && hg_ng=1; shopt -q failglob && hg_fg=1
+    shopt -s nullglob; shopt -u failglob
+  fi
+  while [ -n "$rest" ]; do
+    d="${rest%%:*}"; rest="${rest#*:}"
+    case "$d" in /*) ;; *) continue ;; esac
+    for f in "$d"/python3.[0-9]* "$d"/pip3.[0-9]*; do
+      n="${f##*/}"
+      case "${n#*3.}" in ''|*[!0-9]*) continue ;; esac
+      case "$seen" in *" $n "*) continue ;; esac
+      [ -f "$f" ] && [ -x "$f" ] || continue
+      seen="$seen$n "
+      case "$n" in
+        python*) _hg_guard_def_py "$n" ;;
+        pip*) alias "$n" >/dev/null 2>&1 || eval "$n() { hiveguard_guard_ensure || { command $n \"\$@\"; return \$?; }; _hg_guard_pip 1 $n \"\$@\"; }" ;;
+      esac
+    done
+  done
+  if [ -z "${ZSH_VERSION:-}" ]; then
+    [ -n "$hg_ng" ] || shopt -u nullglob
+    [ -z "$hg_fg" ] || shopt -s failglob
+  fi
+  return 0
+}
+_hg_guard_def_py python
+_hg_guard_def_py python3
+_hg_guard_def_found
+unset -f _hg_guard_def_py _hg_guard_def_found
