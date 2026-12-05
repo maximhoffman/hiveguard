@@ -1051,3 +1051,13 @@ the unknown option did take `x.py` as its value, that `--with` is not
 checked, and the line says what follows was not read). `uv pip install` with
 some versions listed now hints "pin a version that is not listed, or in a uv
 project: hiveguard add uv add <name>", not `hiveguard add pip`.
+
+Follow-up (6 Dec 2026): the residual above is closed towards a check. After
+an unknown option in `uv run` / `uvx` / `uv tool run`, an uncertain word
+followed by an option is taken as that option's value and uv's options are
+read on, so `uv run --newopt v --with evil x.py` stops. Parsing stops only
+when a second non-option word follows (`uvx --newbool ruff check`). Accepted
+cost: `uv run --newopt x.py --with evil` now also stops, though that `--with`
+may be the script's (only with an option unknown to the table). The shell
+gate no longer treats an attached short value (`uv run -p3.12 x.py …`) as
+taking the next word.

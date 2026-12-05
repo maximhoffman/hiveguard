@@ -987,19 +987,19 @@ check_uv() {
              *) _pn_odd "$a (after $unk)"
                 case "$a" in *$'\n'*|*$'\r'*) ;; *) printf '%s\n' "$a" >> "$WORK/cmd-u" ;; esac
                 # uv run / uvx: this word is the unknown option's value or
-                # already the command. If the next word is not an option it
-                # may be the command: checked too (silently, uncertain).
-                # Either way parsing stops here: what follows belongs to the
-                # command, and is said to be unread.
-                if [ "$mode" = run ] || [ "$mode" = trun ]; then
-                  if [ "$i" -lt "$n" ]; then
-                    case "${A[$i]}" in
-                      -*|*$'\n'*|*$'\r'*) ;;
-                      *) printf '%s\n' "${A[$i]}" >> "$WORK/cmd-u" ;;
-                    esac
-                    _pn_odd "what follows $a (the command's or uv's: not read)"
-                  fi
-                  dd=stop; break
+                # already the command. Followed by an option: taken as the
+                # value, and uv's options are read on (towards a check: a
+                # listed --with there stops, even if it was the script's).
+                # Followed by another word: that word may be the command, is
+                # checked too (silently, uncertain), and parsing stops; what
+                # follows is said to be unread.
+                if { [ "$mode" = run ] || [ "$mode" = trun ]; } && [ "$i" -lt "$n" ]; then
+                  case "${A[$i]}" in
+                    -*) ;;
+                    *) case "${A[$i]}" in *$'\n'*|*$'\r'*) ;; *) printf '%s\n' "${A[$i]}" >> "$WORK/cmd-u" ;; esac
+                       _pn_odd "what follows $a (the command's or uv's: not read)"
+                       dd=stop; break ;;
+                  esac
                 fi
                 continue ;;
            esac ;;

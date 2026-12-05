@@ -539,7 +539,7 @@ _hg_guard_uv_wants() {
           --frozen|--locked|--no-sync|--isolated|--no-project|--active|--all-extras|--all-packages|--no-dev|--dev|--exact|--gui-script|--module|--script|--upgrade|--refresh|--no-cache|--no-cache-dir|--quiet|--verbose|--offline|--no-config|--no-progress|--compile-bytecode|--no-editable|--no-env-file|--no-default-groups|--only-dev|--all-groups|--no-build|--no-index|--no-sources|--reinstall|--no-python-downloads|--managed-python|--no-managed-python|--system-certs) ;;
           --*) skip=1 ;;
           -*w*) return 0 ;;
-          -*) case "${a#-}" in *[!msUqvn]*) skip=1 ;; esac ;;
+          -*) case "${a#-}" in *[!msUqvn]*) case "$a" in -*[CfiPp]?*) ;; *) skip=1 ;; esac ;; esac ;;   # -p3.12: value attached
           *) return 1 ;;
         esac
       done ;;

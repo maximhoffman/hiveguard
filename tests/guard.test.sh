@@ -801,8 +801,26 @@ for sh in bash zsh; do
   gb $sh uvx --newbool ruff check
   check "$sh: uvx --newbool ruff check: runs, check is not a package" "0|1" "$RC|$(stub_calls uvx)"
   check "$sh: … ruff uncertain, check never named" 'has "ruff (after --newbool)" && ! has "check (" && ! has "named (check" && ! has ", check"'
+  # after an unknown option, the uncertain word followed by an option: taken
+  # as the option's value, uv's options read on (towards a check). So the
+  # --with after x.py is read as uv's: a listed name there stops (the accepted
+  # cost: it may have been the script's).
   gb $sh uv run --newopt x.py --with bad-all
-  check "$sh: uv run --newopt x.py --with x: the --with is the script's, runs" "0|1" "$RC|$(stub_calls uv)"
+  check "$sh: uv run --newopt x.py --with <listed>: read as uv's --with, stopped" "2|0" "$RC|$(stub_calls uv)"
+  gb $sh uv run --newopt v --with bad-all x.py
+  check "$sh: uv run --newopt v --with <listed> x.py: stopped" "2|0" "$RC|$(stub_calls uv)"
+  gb $sh uvx --newopt v --with bad-all ruff
+  check "$sh: uvx --newopt v --with <listed> ruff: stopped" "2|0" "$RC|$(stub_calls uvx)"
+  gb $sh uv tool run --newopt v --with bad-all ruff
+  check "$sh: uv tool run --newopt v --with <listed> ruff: stopped" "2|0" "$RC|$(stub_calls uv)"
+  gb $sh uv run --newopt v --with six x.py
+  check "$sh: uv run --newopt v --with <clean> x.py: runs" "0|1" "$RC|$(stub_calls uv)"
+  check "$sh: … partial line names six and the uncertainty" 'has "only the packages named (six) were checked" && has "not checkable by name, NOT checked: option --newopt, v (after --newopt)" && ! has "not read"'
+  # an attached short value (-p3.12) is not a reason to read on: passes untouched with the reader missing
+  mkdir -p "$SB/lonely"; cp "$GUARD" "$SB/lonely/hiveguard-guard.sh"
+  UVEXIT=7 gpy $sh none "" uv run -p3.12 x.py --with y; want="$RC|$OUT"
+  G0="$GUARD"; GUARD="$SB/lonely/hiveguard-guard.sh"; UVEXIT=7 gpy $sh guard "" uv run -p3.12 x.py --with y; GUARD="$G0"
+  check "$sh: uv run -p3.12 x.py --with y, reader missing: untouched" "$want" "$RC|$OUT"
 
   # pass-through: byte for byte the same as without the guard, nothing said
   for cmd in "uv|sync" "uv|run|script.py|arg|a b" "uv|--version" "uv|lock" "uv|pip|list" "uv|pip|compile|req.txt" \
