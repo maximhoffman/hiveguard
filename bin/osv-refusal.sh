@@ -32,9 +32,11 @@ hg_osv_refused_msg() {
 
 # _hg_osv_probe_one <-4|-6> — the HTTP code of one fixed, harmless query
 # (lodash 4.17.20, never any project data); 000 when OSV cannot be reached.
+# -q must be curl's very first argument or ~/.curlrc (a proxy, --resolve,
+# --connect-to) is still read and the probe takes another path than the scan.
 _hg_osv_probe_one() {
   local code
-  code="$(curl "$1" -q -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 5 \
+  code="$(curl -q "$1" -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 5 \
     -H 'Content-Type: application/json' \
     --data '{"package":{"name":"lodash","ecosystem":"npm"},"version":"4.17.20"}' \
     https://api.osv.dev/v1/query 2>/dev/null)" || :

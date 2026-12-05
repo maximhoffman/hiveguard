@@ -2212,6 +2212,14 @@ fi
 # surface a real scanner failure instead of the silent 0 it would otherwise
 # become. Non-interactive runs (launchd, pipes, any redirect) stay silent, but
 # their stderr is captured too, so a failure can be recorded (see below).
+# OSV refusing this network address (osv-refusal.sh): loaded once, here, for
+# both the progress branch and the failure record below, so both use the same
+# rule. Only if the file exists: without it no failure is called a refusal.
+_have_refusal=0
+if [ -f "$(dirname "$0")/osv-refusal.sh" ]; then
+  # shellcheck source=osv-refusal.sh
+  . "$(dirname "$0")/osv-refusal.sh" && _have_refusal=1
+fi
 SHOW_PROGRESS=0
 { [ -t 1 ] && [ -t 2 ]; } && SHOW_PROGRESS=1
 [ "$probe_flag" = 1 ] && SHOW_PROGRESS=0   # a background probe animates nothing
@@ -2245,9 +2253,10 @@ if [ "$SHOW_PROGRESS" = 1 ]; then
   # silent 0 the non-interactive path yields. Then fall through to the shared
   # empty-JSON fallback: report + state still get written, osv-daily still 0.
   if [ "$scan_rc" -gt 1 ] || [ ! -s "$JSON" ]; then
-    # A refusal's last output is Google's HTML page: the lines printed after
-    # the failure below say it plainly instead.
-    if ! grep -q 'does not have permission to get URL' "$ERRFILE" 2>/dev/null; then
+    # A recognised refusal's last output is Google's HTML page: the lines
+    # printed after the failure below say it plainly instead. Anything else,
+    # a 403 page for another path included, keeps the scanner's last lines.
+    if ! { [ "$_have_refusal" = 1 ] && hg_osv_refused "$ERRFILE"; }; then
       echo "⚠ osv-scanner exited with code $scan_rc — previous report and state kept. Last output:" >&2
       grep -v '^Scanned ' "$ERRFILE" 2>/dev/null | tail -5 >&2 || true
     fi
@@ -2272,13 +2281,9 @@ if [ "$probe_flag" = 0 ] && [ "$SCAN_OK" = 0 ]; then
   # run file, the log line and the printed lines. Any other failure keeps the
   # scanner's own last lines, and nothing is probed.
   _refused=""
-  if [ -f "$(dirname "$0")/osv-refusal.sh" ]; then
-    # shellcheck source=osv-refusal.sh
-    . "$(dirname "$0")/osv-refusal.sh"
-    if hg_osv_refused "$ERRFILE"; then
-      _refused="$(hg_osv_refused_msg)
+  if [ "$_have_refusal" = 1 ] && hg_osv_refused "$ERRFILE"; then
+    _refused="$(hg_osv_refused_msg)
 $(hg_osv_probe)"
-    fi
   fi
   _first_err="$(RUN="$RUN" ERRFILE="$ERRFILE" SCAN_RC="$scan_rc" STARTED="$STARTED" REFUSED="$_refused" \
     STAMP="$STAMP" TARGET="$TARGET_STR" python3 <<'PYEOF' 2>/dev/null

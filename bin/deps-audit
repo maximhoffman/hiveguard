@@ -40,8 +40,14 @@ fi
 
 # --- Layer 1: osv-scanner ---------------------------------------------------
 here="$(cd "$(dirname "$0")" && pwd)"
-# shellcheck source=osv-refusal.sh
-. "$here/osv-refusal.sh"
+# Only when present: a leftover copy run from another folder (a retired
+# ~/bin/deps-audit symlink) has no helper beside it. Without it a refusal is
+# reported as a plain scanner failure, still with exit 1.
+HAVE_REFUSAL=0
+if [ -f "$here/osv-refusal.sh" ]; then
+  # shellcheck source=osv-refusal.sh
+  . "$here/osv-refusal.sh" && HAVE_REFUSAL=1
+fi
 FAILED_RUNS=0
 ERRF="$(mktemp)"; trap 'rm -f "$ERRF"' EXIT
 run_osv() {  # $1 = dir
@@ -52,15 +58,17 @@ run_osv() {  # $1 = dir
   osv-scanner scan --recursive "$1" 2>"$ERRF" || rc=$?
   case "$rc" in 0|1|128) return 0 ;; esac
   FAILED_RUNS=$((FAILED_RUNS + 1))
-  if hg_osv_refused "$ERRF"; then
+  if [ "$HAVE_REFUSAL" = 1 ] && hg_osv_refused "$ERRF"; then
     echo "  ✖ osv-scanner could not check this folder:"
     { hg_osv_refused_msg; hg_osv_probe; } | sed 's/^/  /'
     return 0
   fi
   code="exit $rc"
   [ "$rc" = 127 ] && code="exit 127, its code for a general error"
+  # Control bytes and DEL dropped byte by byte (C locale: never a UTF-8 error);
+  # cut counts characters in the user's locale, so a UTF-8 one is not split.
   line="$(grep -v -E '^(Starting filesystem walk|Scanned |End status:)' "$ERRF" | grep -v -E '^[[:space:]]*$' \
-    | head -n 1 | tr -d '\000-\010\013-\037' | cut -c1-200)" || line=""
+    | head -n 1 | LC_ALL=C tr -d '\000-\010\013-\037\177' | cut -c1-200)" || line=""
   echo "  ✖ osv-scanner failed ($code)${line:+: $line}"
 }
 
