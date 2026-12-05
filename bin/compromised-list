@@ -19,6 +19,8 @@
 #   hiveguard list check-command <manager> <arguments…>   the packages named on an install command
 #   hiveguard list check-project <manager> [--global]     the project's lockfile, after an install
 #   hiveguard list check-pip-plan <report.json>           pip's install plan (--dry-run --report)
+#   hiveguard list check-pip-names <reason> <hint> <pip arguments…>
+#                                                         no plan: the names typed and in -r files
 #   hiveguard list canary                                 self-test of the reader (doctor)
 #   hiveguard list verify                                 the real reader on every file of the list (doctor)
 # Exit codes of the checks: 0 checked, nothing listed; 1 listed (stop);
@@ -71,7 +73,15 @@ else
   C_R=''; C_Y=''; C_G=''; C_B=''; C_D=''; C_RB=''; C_0=''
 fi
 err()   { printf '%s\n' "$*" >&2; }
-clean() { local s="${1//[[:cntrl:]]/?}"; [ "${#s}" -gt 200 ] && s="${s:0:200}…"; printf '%s' "$s"; }
+# clean <text> — safe to show: control characters and bidi controls (which can
+# reorder what is displayed) become "?", a BOM is dropped, at most 200 chars.
+_CLEAN_BIDI="$(printf '\342\200\216 \342\200\217 \342\200\252 \342\200\253 \342\200\254 \342\200\255 \342\200\256 \342\201\246 \342\201\247 \342\201\250 \342\201\251 \330\234')"
+clean() {
+  local s="${1//[[:cntrl:]]/?}" b
+  s="${s//$'\357\273\277'/}"
+  for b in $_CLEAN_BIDI; do s="${s//"$b"/?}"; done
+  [ "${#s}" -gt 200 ] && s="${s:0:200}…"; printf '%s' "$s"
+}
 nchk() {
   local r="$*"
   case $'\n'"${HIVEGUARD_GUARD_SEEN:-}"$'\n' in
@@ -258,6 +268,19 @@ _find_sub() {
   fi
   return 0
 }
+# _pypi_spec <spec> — a requirement written by name: sets PNAME and PVER (the
+# version after == or ===, empty when not a single plain version). 1 for a
+# path, archive, URL or direct reference (name @ url), or no name at all.
+_pypi_spec() {
+  PNAME=""; PVER=""
+  case "$1" in
+    *://*|.*|/*|~*|*.whl|*.tar.gz|*.zip|*@*) return 1 ;;
+  esac
+  PNAME="$(printf '%s' "$1" | LC_ALL=C sed -E 's/\[.*$//; s/[ ;<>=!~].*$//')"
+  case "$1" in *===*) PVER="${1#*===}" ;; *==*) PVER="${1#*==}" ;; esac
+  case "$PVER" in *[,\;\ *]*) PVER="" ;; esac
+  [ -n "$PNAME" ]
+}
 check_command() {
   local mgr="${1:-}" eco a spec name ver skip=0 n=0 odd=0 shown="" rc=0 h i=0
   shift || true
@@ -291,14 +314,8 @@ check_command() {
         ver="${ver#=}"
         case "$ver" in v[0-9]*) ver="${ver#v}" ;; esac ;;
       pypi)
-        case "$spec" in
-          *://*|.*|/*|~*|*.whl|*.tar.gz|*.zip|*@*) continue ;;   # paths, archives, URLs: the plan check covers them
-        esac
-        name="$(printf '%s' "$spec" | LC_ALL=C sed -E 's/\[.*$//; s/[ ;<>=!~].*$//')"
-        ver=""
-        case "$spec" in *===*) ver="${spec#*===}" ;; *==*) ver="${spec#*==}" ;; esac
-        case "$ver" in *[,\;\ *]*) ver="" ;; esac
-        [ -n "$name" ] || continue ;;
+        _pypi_spec "$spec" || continue    # paths, archives, URLs: the plan check covers them
+        name="$PNAME"; ver="$PVER" ;;
       go)
         case "$spec" in .*|/*|~*) continue ;; esac
         case "$spec" in *@*) name="${spec%%@*}"; ver="${spec#*@}" ;; *) name="$spec"; ver="" ;; esac ;;
@@ -331,7 +348,7 @@ check_command() {
   if [ "$HG_CAT_OK" != 1 ]; then nchk "$HG_CAT_WHY"; return 2; fi
   hg_cat_lookup "$eco" "$WORK/names" "$WORK"
   local when="is checked after the install, before install scripts run"
-  [ "$eco" = pypi ] && when="is checked in pip's install plan next"
+  [ "$eco" = pypi ] && when="is checked in pip's install plan next (pip 23 or later; with an older pip, it is not)"
   [ "$eco" = go ] && when="is checked in go.mod after the command"
   for h in ${HG_CAT_SOME[@]+"${HG_CAT_SOME[@]}"}; do
     warnl "$(clean "${h%%$'\t'*}"): some versions are on its list of compromised packages (${h#*$'\t'}), and no exact version was asked for — the version $mgr picks $when; to check first: hiveguard add $mgr $(clean "${h%%$'\t'*}")"
@@ -480,6 +497,272 @@ check_pip_plan() {
   if [ "$HG_CAT_OK" != 1 ]; then nchk "$HG_CAT_WHY"; return 2; fi
   okl "checked pip's plan ($(npk "$WORK/tree")) against its list of compromised packages: none listed ($(summary pypi))"
   return 0
+}
+
+# =============================================================================
+# check-pip-names <reason> <hint> <pip arguments…>
+# =============================================================================
+# When pip could not compute its install plan (pip older than 23, as Apple's
+# Command Line Tools ship, or any other failure): the packages NAMED on the
+# command and in its requirement files (-r, and the -r lines inside them) are
+# checked before the real install. Owner decision, 5 Dec 2026. A name with
+# every version listed, or with the exact version (==, also in its
+# trailing-zero forms) listed: stop (1), nothing is installed. Otherwise one
+# yellow "partly checked" line (3): what was checked, what could not be
+# checked by name (editable installs, paths, URLs, ${VAR}, options it cannot
+# read and the argument after them, unreadable files), names with only some
+# versions listed, and that the dependencies were NOT checked; never a green
+# line. No name to check at all: the plain not-checked line, "<reason>; pip
+# installs as typed" (2), naming any requirement file it could not read.
+PIP_REQ_MAX=20     # requirement files read for one command, nested ones included
+PIP_REQ_DEPTH=5    # how deep -r lines inside requirement files are followed
+PN_SHOW=8          # names shown in the partial line before "and N more"
+PN_SHOW_ODD=5      # not-checkable items and unread files shown, the same way
+# pip install's long options and pip's general ones, written from pip's
+# documented option list (pip was not run for it); optparse also takes an
+# unambiguous prefix of one. A value option listed here wrongly would hide the
+# name after it, so only sure ones are here. Any option not in either list,
+# or an ambiguous prefix, falls under the rule in check_pip_names: the
+# argument after it is still checked as a name and named as uncertain.
+PIP_LONG_VAL="--requirement --constraint --editable --index-url --extra-index-url --find-links --target --prefix --root --python --platform --python-version --implementation --abi --src --upgrade-strategy --trusted-host --cert --client-cert --proxy --retries --resume-retries --timeout --log --log-file --local-log --cache-dir --report --only-binary --no-binary --progress-bar --root-user-action --config-settings --global-option --install-option --exists-action --keyring-provider --use-feature --use-deprecated --group"
+PIP_LONG_BOOL="--quiet --verbose --isolated --require-virtualenv --no-input --no-cache-dir --disable-pip-version-check --no-color --debug --user --no-user --upgrade --pre --no-deps --force-reinstall --no-python-version-warning --break-system-packages --no-index --require-hashes --prefer-binary --ignore-installed --ignore-requires-python --no-build-isolation --use-pep517 --no-use-pep517 --check-build-dependencies --compile --no-compile --no-warn-script-location --no-warn-conflicts --dry-run --no-clean --help --version"
+
+# _pip_req_lines <file> <mode file|cmd> <no-version names file> — one awk
+# pass. Every requirement written by name goes straight to $WORK/pairs (name
+# TAB exact version, or "*"), its name to the given names file (no exact
+# version) or to $WORK/names-x (an exact one). A plain release version also
+# gets its trailing-zero forms (1.0.0 = 1.0 = 1 in PEP 440), nothing more.
+# Printed, tagged: "F\t<name>" for the first names, "O\t<spec>" not checkable
+# by name (path, archive, URL, name @ url, ${VAR}), "R\t<file>" a nested -r,
+# "X\t<value>" an editable install, and last "N\t<count of names>".
+# File mode: a BOM and CR line ends dropped, continuation lines joined (as pip
+# does, with nothing between), comments, -c and other option lines dropped.
+# Both modes: markers (;…) and spaces removed; file mode also per-line options
+# such as --hash.
+_pip_req_lines() {
+  LC_ALL=C awk -v mode="$2" -v nn="$3" -v nx="${4:-$WORK/names-x}" -v pairs="$WORK/pairs" -v show="$PN_SHOW" '
+    function spec(s,   name, ver, i, b, k) {
+      if (s ~ /:\/\// || s ~ /^[.\/~]/ || s ~ /\.(whl|zip)$/ || s ~ /\.tar\.gz$/ || index(s, "@") || index(s, "${")) { if (mode != "cmdu") print "O\t" s; return }
+      name = s; sub(/\[.*$/, "", name); sub(/[;<>=!~].*$/, "", name)
+      if (name == "") { if (mode != "cmdu") print "O\t" s; return }
+      ver = ""
+      if ((i = index(s, "===")) > 0) ver = substr(s, i + 3)
+      else if ((i = index(s, "==")) > 0) ver = substr(s, i + 2)
+      if (ver ~ /[,;*]/) ver = ""
+      n++; if (n <= show && mode != "cmdu") print "F\t" name
+      if (ver != "" && ver ~ /^[A-Za-z0-9.+!_-]+$/) {
+        print name "\t" ver >> pairs
+        if (ver ~ /^[0-9]+(\.[0-9]+)*$/) {
+          b = ver; while (b ~ /\.0$/) sub(/\.0$/, "", b)
+          for (k = 0; k < 4; k++) { if (b != ver) print name "\t" b >> pairs; b = b ".0" }
+        }
+        print name >> nx
+      } else {
+        print name "\t*" >> pairs
+        print name >> nn
+      }
+    }
+    function line_(l) {
+      if (mode == "file") sub(/(^|[ \t])#.*$/, "", l)
+      gsub(/^[ \t]+|[ \t]+$/, "", l)
+      if (l == "") return
+      if (mode == "file") {
+        if (l ~ /^--requirement([ \t=]|$)/) { sub(/^--requirement[ \t=]*/, "", l); print "R\t" l; return }
+        if (l ~ /^-r/)                       { sub(/^-r[ \t]*/, "", l);              print "R\t" l; return }
+        if (l ~ /^--editable([ \t=]|$)/)     { sub(/^--editable[ \t=]*/, "", l);     print "X\t" l; return }
+        if (l ~ /^-e/)                       { sub(/^-e[ \t]*/, "", l);              print "X\t" l; return }
+        if (l ~ /^-/) return
+      }
+      sub(/[ \t]*;.*$/, "", l)
+      if (mode == "file") sub(/[ \t]+-.*$/, "", l)
+      gsub(/[ \t]/, "", l)
+      if (l != "") spec(l)
+    }
+    mode == "file" && FNR == 1 && substr($0, 1, 3) == "\357\273\277" { $0 = substr($0, 4) }
+    { sub(/\r$/, "")
+      l = buf $0; buf = ""
+      if (mode == "file" && l ~ /\\$/) { buf = substr(l, 1, length(l) - 1); next }
+      line_(l) }
+    END { if (buf != "") line_(buf); close(pairs); close(nn); close(nx); print "N\t" (n + 0) }' "$1"
+}
+
+_pn_odd() {  # <item> — not checkable by name: counted, the first few shown
+  PN_ODD_N=$((PN_ODD_N + 1))
+  [ "$PN_ODD_N" -gt "$PN_SHOW_ODD" ] || PN_ODD="${PN_ODD:+$PN_ODD, }$(clean "$1")"
+}
+_pn_unread() {  # <file as written>
+  PN_UNREAD_N=$((PN_UNREAD_N + 1))
+  [ "$PN_UNREAD_N" -gt "$PN_SHOW_ODD" ] || PN_UNREAD="${PN_UNREAD:+$PN_UNREAD, }$(clean "${1:-(empty)}")"
+}
+_pn_more() {  # <shown> <count> <cap> — "a, b, and N more"
+  if [ "$2" -gt "$3" ]; then printf '%s, and %s more' "$1" "$(($2 - $3))"; else printf '%s' "$1"; fi
+}
+
+# _pn_read <file> <mode> <names file> <folder for nested -r> <depth> — the
+# records of _pip_req_lines into the counters.
+_pn_read() {
+  local tag val out
+  out="$(_pip_req_lines "$1" "$2" "$3" "${6:-}")" || return 1
+  while IFS=$'\t' read -r tag val; do
+    case "$tag" in
+      F) [ "$PN_SHOWN_N" -ge "$PN_SHOW" ] || { PN_SHOWN="${PN_SHOWN:+$PN_SHOWN, }$(clean "$val")"; PN_SHOWN_N=$((PN_SHOWN_N + 1)); } ;;
+      N) if [ "$2" = cmdu ]; then PN_U=$((PN_U + val)); else PN_N=$((PN_N + val)); fi ;;
+      O) _pn_odd "$val" ;;
+      X) _pn_odd "-e $val" ;;
+      R) _pn_req "$val" "$4" $(($5 + 1)) ;;
+    esac
+  done <<< "$out"
+  return 0
+}
+
+# _pn_req <file as written> <folder it is relative to> <depth> — a requirement
+# file: only a regular readable file is read (never a FIFO, a folder or "-").
+_pn_req() {
+  local f="$1" path
+  case "$f" in
+    *://*|""|-) _pn_unread "$f"; return 0 ;;
+    /*) path="$f" ;;
+    *) path="$2/$f" ;;
+  esac
+  PN_FILES=$((PN_FILES + 1))
+  if [ "$PN_FILES" -gt "$PIP_REQ_MAX" ] || [ "$3" -gt "$PIP_REQ_DEPTH" ] \
+     || [ ! -f "$path" ] || [ ! -r "$path" ] || ! _pn_read "$path" file "$WORK/names-f" "${path%/*}" "$3"; then
+    _pn_unread "$f"
+  fi
+  return 0
+}
+
+# _pn_long <option> — sets PN_LONG to the long option it means (exact, or the
+# one option it is an unambiguous prefix of), empty when none or ambiguous.
+_pn_long() {
+  local w n=0 m=""
+  PN_LONG=""
+  for w in $PIP_LONG_VAL $PIP_LONG_BOOL; do
+    [ "$w" = "$1" ] && { PN_LONG="$w"; return 0; }
+    case "$w" in "$1"*) n=$((n + 1)); m="$w" ;; esac
+  done
+  [ "$n" = 1 ] && PN_LONG="$m"
+  return 0
+}
+_pn_takes_value() { case " $PIP_LONG_VAL " in *" $1 "*) return 0 ;; esac; return 1; }
+
+# _pn_nchk <reason> — no package name was checked: the plain not-checked line,
+# naming what could not be checked by name and the unread requirement files.
+_pn_nchk() {
+  local t="$1"
+  [ "$PN_ODD_N" = 0 ] || t="$t; not checkable by name: $(_pn_more "$PN_ODD" "$PN_ODD_N" "$PN_SHOW_ODD")"
+  case "$PN_UNREAD_N" in
+    0) ;;
+    1) t="$t; requirement file $PN_UNREAD could not be read" ;;
+    *) t="$t; requirement files $(_pn_more "$PN_UNREAD" "$PN_UNREAD_N" "$PN_SHOW_ODD") could not be read" ;;
+  esac
+  nchk "$t; pip installs as typed"
+}
+
+check_pip_names() {
+  local why="${1:-}" hint="${2:-}" a i=0 next="" unk="" s c line="" h some="" verdict="none listed" f
+  [ $# -ge 2 ] && shift 2
+  PN_N=0; PN_U=0; PN_SHOWN=""; PN_SHOWN_N=0; PN_ODD=""; PN_ODD_N=0; PN_UNREAD=""; PN_UNREAD_N=0; PN_FILES=0
+  _find_sub pip pypi "$@"
+  if [ -n "$AMBIG" ] || [ "$SUBC" != install ]; then nchk "$why; pip installs as typed"; return 2; fi
+  : > "$WORK/pairs"; : > "$WORK/names-c"; : > "$WORK/names-f"; : > "$WORK/names-x"; : > "$WORK/names-u"
+  : > "$WORK/cmd"; : > "$WORK/cmd-u"
+  for a in "$@"; do
+    i=$((i + 1))
+    [ "$i" -gt "$SUBI" ] || continue
+    case "$next" in
+      r) next=""; _pn_req "$a" "$PWD" 1; continue ;;
+      e) next=""; _pn_odd "-e $a"; continue ;;
+      v) next=""; continue ;;
+      u) # After an option it cannot read, the argument may be that option's
+         # value or a package: it is checked as a name all the same (a value
+         # that happens to equal a listed name stops the install: an accepted
+         # false block), and named as uncertain, never as a checked name.
+         next=""
+         case "$a" in
+           -*) ;;
+           *) _pn_odd "$a (after $unk)"
+              case "$a" in *$'\n'*|*$'\r'*) ;; *) printf '%s\n' "$a" >> "$WORK/cmd-u" ;; esac
+              continue ;;
+         esac ;;
+    esac
+    case "$a" in
+      --) ;;
+      --*=*)
+        _pn_long "${a%%=*}"
+        case "$PN_LONG" in
+          --requirement) _pn_req "${a#*=}" "$PWD" 1 ;;
+          --editable) _pn_odd "-e ${a#*=}" ;;
+          "") _pn_odd "option ${a%%=*}" ;;
+        esac ;;
+      --?*)
+        _pn_long "$a"
+        case "$PN_LONG" in
+          --requirement) next=r ;;
+          --editable) next=e ;;
+          "") _pn_odd "option $a"; unk="$a"; next=u ;;
+          *) _pn_takes_value "$PN_LONG" && next=v ;;
+        esac ;;
+      -?*)
+        # a bundle of short options: known no-value letters, then at most one
+        # that takes a value (the rest of the word, or the next argument)
+        s="${a#-}"
+        while [ -n "$s" ]; do
+          c="${s%"${s#?}"}"; s="${s#?}"
+          case "$c" in
+            r) if [ -n "$s" ]; then _pn_req "$s" "$PWD" 1; else next=r; fi; break ;;
+            e) if [ -n "$s" ]; then _pn_odd "-e $s"; else next=e; fi; break ;;
+          esac
+          if _vflag pip pypi "-$c"; then [ -n "$s" ] || next=v; break; fi
+          _bflag pypi "-$c" && continue
+          case "$c" in I|h|V) continue ;; esac
+          _pn_odd "option $a"; unk="$a"; next=u; break
+        done ;;
+      *) case "$a" in
+           *$'\n'*|*$'\r'*) _pn_odd "$a" ;;
+           *) printf '%s\n' "$a" >> "$WORK/cmd" ;;
+         esac ;;
+    esac
+  done
+  [ -s "$WORK/cmd" ] && _pn_read "$WORK/cmd" cmd "$WORK/names-c" "$PWD" 0
+  [ -s "$WORK/cmd-u" ] && _pn_read "$WORK/cmd-u" cmdu "$WORK/names-u" "$PWD" 0 "$WORK/names-u"
+  if [ "$PN_N" -le 0 ] && [ "$PN_U" -le 0 ]; then _pn_nchk "$why"; return 2; fi
+  preflight || return 2
+  hg_cat_check pypi "$WORK/pairs" "$WORK"
+  if [ "${#GUARD_HITS[@]}" -gt 0 ]; then
+    report_hits before "pip install stopped before anything was installed:"
+    err "Install cancelled."
+    return 1
+  fi
+  if [ "$HG_CAT_OK" != 1 ]; then nchk "$HG_CAT_WHY"; return 2; fi
+  # only uncertain arguments were checked: not a check of named packages
+  if [ "$PN_N" -le 0 ]; then _pn_nchk "$why"; return 2; fi
+  # Some versions listed: names typed without an exact version were already
+  # warned about by check-command (once is enough); file names and exact
+  # versions are named here.
+  hg_cat_lookup pypi "$WORK/names-c" "$WORK"
+  [ "${#HG_CAT_SOME[@]}" = 0 ] || verdict="none listed for every version or for the version asked"
+  for f in names-f names-x; do
+    hg_cat_lookup pypi "$WORK/$f" "$WORK"
+    for h in ${HG_CAT_SOME[@]+"${HG_CAT_SOME[@]}"}; do
+      verdict="none listed for every version or for the version asked"
+      if [ "$f" = names-x ]; then
+        some="$some; some versions of $(clean "${h%%$'\t'*}") are on the list (${h#*$'\t'}): the version asked is not one of them as written"
+      else
+        some="$some; some versions of $(clean "${h%%$'\t'*}") are on the list (${h#*$'\t'}): the version pip picks was NOT checked (to check first: hiveguard add pip $(clean "${h%%$'\t'*}"))"
+      fi
+    done
+  done
+  line="partly checked: only the packages named ($(_pn_more "$PN_SHOWN" "$PN_N" "$PN_SHOW")) were checked against its list of compromised packages, $verdict ($(summary pypi))"
+  [ "$PN_ODD_N" = 0 ] || line="$line; not checkable by name, NOT checked: $(_pn_more "$PN_ODD" "$PN_ODD_N" "$PN_SHOW_ODD")"
+  case "$PN_UNREAD_N" in
+    0) ;;
+    1) line="$line; requirement file $PN_UNREAD could not be read, NOT checked" ;;
+    *) line="$line; requirement files $(_pn_more "$PN_UNREAD" "$PN_UNREAD_N" "$PN_SHOW_ODD") could not be read, NOT checked" ;;
+  esac
+  line="$line$some; their dependencies were NOT checked: $(clean "$why")${hint:+; $(clean "$hint")}; pip installs as typed"
+  warnl "$line"
+  return 3
 }
 
 # =============================================================================
@@ -770,6 +1053,7 @@ case "$sub" in
   check-command) check_command "$@" ;;
   check-project) check_project "$@" ;;
   check-pip-plan) check_pip_plan "$@" ;;
+  check-pip-names) check_pip_names "$@" ;;
   canary) cmd_canary ;;
   verify) cmd_verify ;;
   -h|--help|help)

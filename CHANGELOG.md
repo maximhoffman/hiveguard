@@ -42,6 +42,19 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **The shell guard with an old pip checks what it can and says so.** A pip
+  older than 23 (Apple's Command Line Tools ship 21) cannot print an install
+  plan. The guard then checks the packages named on the command line and in
+  `-r` requirement files against hiveguard's list: a listed one stops the
+  install; otherwise a yellow "partly checked" line names what was checked,
+  what could not be (`-e`, paths, URLs, unreadable files), says that
+  dependencies were NOT checked and how to upgrade pip. Requirement files used
+  to go unread and the line said "not checked" although the names had been
+  checked.
+- **A missing package manager gets the shell's own answer.** With `pip`,
+  `npm`, `pnpm`, `yarn`, `bun`, `go` or `cargo` not installed, the guard used
+  to print its "checked" line and then an error naming an internal function.
+  It now prints only "command not found" and returns 127.
 - **The installer stops when a required tool is missing.** Without `jq` or
   `osv-scanner`, `./install.sh` used to print "Resolve the above, then re-run"
   and link everything anyway. It now names the missing tool, prints the

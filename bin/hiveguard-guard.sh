@@ -20,7 +20,11 @@
 #                         real install. Computing that plan builds source
 #                         distributions, which runs their build code BEFORE
 #                         the plan is checked: for "nothing runs before the
-#                         check", use `hiveguard add pip …`.
+#                         check", use `hiveguard add pip …`. A pip that
+#                         cannot plan (older than 23): the names typed and
+#                         those in -r files are checked, the dependencies
+#                         are not, and one yellow "partly checked" line says
+#                         so. Only `pip` is wrapped (not pip3, python -m pip).
 #   go                    `go get`, `go install`, `go mod tidy|download`: the
 #                         modules named on the command before, go.mod after;
 #                         every other go command is untouched.
@@ -85,6 +89,20 @@ _hg_guard_nchk() {
 "
 }
 _hg_guard_warn() { _hg_guard_say 33 "⚠ hiveguard: $1"; }
+
+# _hg_guard_absent <program> — 0 (and the shell's own "command not found"
+# words; the caller returns 127) when no executable of that name is on PATH
+# beyond this guard's function: the guard then says nothing of its own.
+_hg_guard_absent() {
+  if [ -n "${ZSH_VERSION:-}" ]; then
+    whence -p "$1" >/dev/null 2>&1 && return 1
+    printf 'zsh: command not found: %s\n' "$1" >&2
+  else
+    type -P "$1" >/dev/null 2>&1 && return 1
+    printf '%s: command not found\n' "$1" >&2
+  fi
+  return 0
+}
 
 # _hg_guard_list <subcommand> <args…> — hiveguard's list, in bash. It is
 # told the reasons already shown and hands new ones back on fd 3.
@@ -248,6 +266,7 @@ _hg_guard_run_extra() {
 _hg_guard_node() {
   local mgr="$1" rc a g="" prev="" yv="" ykind=""
   shift
+  _hg_guard_absent "$mgr" && return 127
   if ! _hg_guard_maybe "$mgr" "$@"; then command "$mgr" "$@"; return $?; fi
   if _hg_guard_in_add; then command "$mgr" "$@"; return $?; fi
   _hg_guard_list check-command "$mgr" "$@"; rc=$?
@@ -320,6 +339,7 @@ _hg_guard_node() {
 _hg_guard_pip() {
   local mgr="$1" rc report
   shift
+  _hg_guard_absent "$mgr" && return 127
   case "${1:-}" in
     install) ;;
     -V|--version|-h|--help) [ $# = 1 ] && { command "$mgr" "$@"; return $?; } ;;
@@ -333,13 +353,18 @@ _hg_guard_pip() {
     2|4) command "$mgr" "$@"; return $? ;;
   esac
   report="$(mktemp "${TMPDIR:-/tmp}/hiveguard-pip-plan.XXXXXX")" || {
-    _hg_guard_nchk "no temporary file for pip's install plan; $mgr installs as typed"
+    _hg_guard_list check-pip-names "no temporary file for pip's install plan" "" "$@"
+    [ $? = 1 ] && return 2
     command "$mgr" "$@"; return $?
   }
   _hg_guard_info "computing pip's install plan (--dry-run) and checking it against hiveguard's list..."
   if ! _hg_guard_run_extra "$mgr" 4 --dry-run --quiet --report "$report" "$@" >/dev/null 2>&1; then
     rm -f "$report"
-    _hg_guard_nchk "pip could not compute an install plan (--dry-run --report needs pip 23 or later); $mgr installs as typed"
+    # No plan (pip older than 23): the names typed and in -r files are checked;
+    # the line says the dependencies were not (owner decision, 5 Dec 2026).
+    _hg_guard_list check-pip-names "pip could not compute an install plan (--dry-run --report needs pip 23 or later)" \
+      "for a full check, upgrade pip: python -m pip install -U pip" "$@"
+    [ $? = 1 ] && return 2
     command "$mgr" "$@"; return $?
   fi
   _hg_guard_list check-pip-plan "$report"; rc=$?
@@ -357,6 +382,7 @@ _hg_guard_pip() {
 # read by the check; an unreadable shape says "not checked".
 _hg_guard_go() {
   local rc prc a sub="" sub2="" skip="" cdir=""
+  _hg_guard_absent go && return 127
   for a in "$@"; do
     if [ -n "$skip" ]; then cdir="$a"; skip=""; continue; fi
     case "$a" in
@@ -393,6 +419,7 @@ _hg_guard_go() {
 # --- cargo: the list has no crates; RustSec does ------------------------------
 _hg_guard_cargo() {
   local rc
+  _hg_guard_absent cargo && return 127
   case "${1:-}" in
     add|install|update|build)
       if command -v cargo-audit >/dev/null 2>&1; then

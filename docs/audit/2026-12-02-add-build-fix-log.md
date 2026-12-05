@@ -832,3 +832,86 @@ A fresh install on a bare macOS 15.6.1 machine showed two rough edges.
   contract asks for (docs/status-json.md).
 - Tests: tests/install.test.sh (new; HOME and PATH sandboxed, the installer run
   with --no-agent --no-strict, stubs only, no network).
+
+## The shell guard with a pip that cannot plan (pip 21), 2026-12-05
+
+Observed on a bare macOS 15.6.1: Apple's Command Line Tools ship pip 21.2.4,
+which has no `--dry-run --report`. The guard printed `not checked: pip could
+not compute an install plan …` and installed as typed. The names typed on the
+command line were already checked before the plan (a listed one stopped the
+install), but the line said "not checked", the names inside `-r` files were
+not read at all, and `-e`, paths and URLs passed without a word.
+
+**Owner decision, 5 Dec 2026.** With a pip that cannot plan, the guard checks
+at least the packages NAMED on the command line against the list. A named
+package that is listed (every version, or the exact version typed) stops the
+install before it runs, with the same block message and exit code as the pip
+plan block. Otherwise the install runs as typed, and one line says plainly
+that only the named packages were checked, that their dependencies were NOT
+checked, and that pip 23 or later is needed for a full check
+(`python -m pip install -U pip`). That line is yellow and never looks like the
+green "checked" line. A check that could not run is said and does not block.
+
+Built:
+- `hiveguard list check-pip-names <reason> <hint> <pip arguments…>`, called by
+  the guard when the plan fails (and when it has no temporary file for it):
+  the names typed and those of the requirement files (`-r FILE`, `-rFILE`,
+  `--requirement[=]FILE`, and `-r` lines inside them, relative to the file
+  naming them; at most 20 files, 5 levels). Lines: continuations joined,
+  comments, `-c` and other option lines dropped, markers and `--hash` removed.
+  Names in PyPI's normal form through the list reader's existing PEP 503 match
+  (no second normaliser); the spec parser is now one helper (`_pypi_spec`)
+  shared with check-command.
+- A hit: the banner, `pip install stopped before anything was installed:`,
+  `Install cancelled.`, exit 2 from the guard.
+- Otherwise `⚠ hiveguard: partly checked: only the packages named (…) were
+  checked against its list of compromised packages, none listed (…)`, then,
+  when they apply, `not checkable by name, NOT checked: -e …, <path>, <URL>`,
+  `requirement file X could not be read, NOT checked`, `some versions of X are
+  on the list (…): the version pip picks was NOT checked (to check first:
+  hiveguard add pip X)`, then `their dependencies were NOT checked: <reason>;
+  for a full check, upgrade pip: python -m pip install -U pip; pip installs as
+  typed`.
+- A range or no version, with only some versions listed: not stopped (as for
+  npm); named in the partial line. Nothing checkable by name (`pip install
+  ./pkg`, `-e .` alone): today's `not checked` line, unchanged.
+- pip 23 and later: unchanged (requirement files are still read only by the
+  plan). The "some versions" warning before the plan now adds "(pip 23 or
+  later; with an older pip, it is not)".
+- Not extended: only `pip` is wrapped; `pip3`, `python -m pip`, `uv` are not.
+
+### Review fix wave, 2026-12-05
+
+Each of the first four let a listed package through while the line said
+"none listed":
+- Short bundles (`-Ur FILE`, `-qrFILE`) and abbreviated long options: a
+  bundle is read letter by letter (known no-value letters, then one that
+  takes a value: the rest of the word or the next argument). A long option
+  is matched exactly or as an unambiguous prefix (`--requirem`), as pip's
+  optparse does. An option it cannot read (`--req` is ambiguous, `-Zx`
+  unknown) and the argument after it are named as NOT checked, never shown
+  as a checked name. Re-review fix: the argument after such an option is
+  still checked against the list as a name (`pip install --foo evil`
+  stops when `evil` is listed; 30011a3 let it through). An option value that
+  happens to equal a listed name also stops: an accepted false block. The
+  no-value option table now follows pip's documented `install` and general
+  options (`--no-user` was missing), written without running pip. With no
+  name checked, the plain not-checked line still names the options and
+  arguments it could not read.
+- CR line ends and a UTF-8 BOM in requirement files are dropped.
+- An exact version also matches its trailing-zero forms (`==1.0.0` stops when
+  `1.0` is listed; PEP 440 release padding only, no full comparer). With an
+  exact version not listed, the listed ones are named.
+- Continuation lines join with nothing, as pip does.
+- Markers and spaces on the command line (`'x==1.0;python_version>"3"'`,
+  `'x == 1.0'`) keep the version.
+- A line with `${` is named as NOT checked (pip expands it).
+- One awk pass per file writes the names for the check directly: a
+  3,000-line file takes about 0.15 s (was 13 s).
+- No names but an unreadable requirement file (`-r -`, a FIFO, a folder): the
+  not-checked line names it. Only regular files are read.
+- The "some versions" note for a name typed without a version appears once
+  (check-command's warning); file names and exact versions are named in the
+  partial line.
+- The partial line shows at most 5 not-checkable items and 5 unread files,
+  then "and N more"; `clean` drops a BOM and shows bidi controls as `?`.
