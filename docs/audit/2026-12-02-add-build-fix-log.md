@@ -915,3 +915,38 @@ Each of the first four let a listed package through while the line said
   partial line.
 - The partial line shows at most 5 not-checkable items and 5 unread files,
   then "and N more"; `clean` drops a BOM and shows bidi controls as `?`.
+
+### Shell guard: pip3 and python -m pip, 2026-12-05
+
+Owner decision (5 Dec 2026): the shell guard covers `pip3` and `python -m pip`
+the same way as `pip`. On a bare Mac there is no `pip` outside a virtual
+environment, only `pip3` and `python3 -m pip`, and those ran with no
+hiveguard line. uv follows as a separate task.
+
+- `pip3`, and `pip3.N` found on PATH when the guard is sourced: the same plan
+  check (pip 23+), the same named/`-r` check with an older pip, the same block
+  (exit 2) and lines. The check runs with the program typed: the pip function
+  now takes the program as words (`pip3`, `python3 -I -m pip`), so the plan,
+  the names check and the install all use it.
+- `python`, `python3`, and `python3.N` found on PATH: only
+  `<python> [interpreter options] -m pip …` goes to the pip check, run as
+  `<python> [options] -m pip`. Options are read as CPython reads them (bundles
+  such as `-IB`, `-Im pip`, `-mpip`; `-W`/`-X` take a value). A script, `-c`,
+  `-`, no arguments: one `case`, then `command`. Anything not understood
+  (a long option, an unknown letter) runs as typed, silently. Measured
+  pass-through cost: about 0.06–0.1 ms per call in bash and zsh.
+- Versioned names are discovered at source time (a glob over PATH, no
+  subprocess), not a fixed list: a wrapper for a name that is not installed
+  would make `command -v python3.99` lie. A version installed later is
+  covered from the next shell.
+- A python name the user owns is left alone: an alias (defining a function
+  over it would also break the parse in zsh), or a function that is neither
+  this guard's nor strict mode's bare wrapper. `alias python=python3` then
+  reaches the python3 wrapper. `pip3` is defined like `pip` (unconditionally).
+- Not installed: the same "command not found" words as the other managers,
+  exit 127, for every use of the name (no line number inside the guard).
+- `hiveguard add` runs pip as `<absolute path> -m pip`, which no wrapper
+  sees; HIVEGUARD_GUARD_CONTEXT=add is honoured by the new wrappers through
+  the shared pip check. hiveguard's own scripts that call python3 do not
+  source the guard.
+- Not covered: uv, pipx, `pip download`, `pip wheel`, `python -m ensurepip`.
