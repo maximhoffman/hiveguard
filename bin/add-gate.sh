@@ -7,6 +7,12 @@
 # Nothing here prints an outcome line; the only output is the "retrying" line
 # of hg_gate_scan, on stderr (D§2.4, D§2.5).
 
+# OSV refusing this network address: hg_osv_refused, hg_osv_refused_msg and
+# hg_osv_probe (functions only). Loaded with this file, so safe-add records
+# and locks them with the other helpers; a missing file fails the load.
+# shellcheck source=osv-refusal.sh
+. "$(dirname "${BASH_SOURCE[0]}")/osv-refusal.sh" || return 1
+
 # --- patterns ----------------------------------------------------------------
 # Rule 5 of D§3: an extraction or query error line (_HG_QERR_ERE), or a line
 # saying a filter file was applied (_HG_FILT_ERE). The scanner reads an
@@ -489,7 +495,15 @@ hg_gate_scan() {
       local line
       line="$(hg_first_line "$g/err.clean" "$_HG_ERR_ERE|$_HG_SVC_ERE")"
       case "$_HG_SVC" in
-        403) UNCHECKED_REASON="the vulnerability service (OSV) refused the request: HTTP 403 Forbidden ($k attempts)" ;;
+        403)
+          # OSV refusing this network address (Google's 403 page for an OSV
+          # path, osv-refusal.sh): said plainly, with one address family probe.
+          # Still "could not be checked": the outcome and exit stay the same.
+          if hg_osv_refused "$err"; then
+            UNCHECKED_REASON="$(hg_osv_refused_msg) $(hg_osv_probe) ($k attempts)"
+          else
+            UNCHECKED_REASON="the vulnerability service (OSV) refused the request: HTTP 403 Forbidden ($k attempts)"
+          fi ;;
         net) UNCHECKED_REASON="the vulnerability service (OSV) could not be reached${line:+: $line}" ;;
         *)   UNCHECKED_REASON="the vulnerability service (OSV) refused the request: HTTP $_HG_SVC ($k attempts)" ;;
       esac

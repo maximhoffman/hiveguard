@@ -147,6 +147,13 @@ A source install pulls the required tools yourself:
 brew install jq osv-scanner
 ```
 
+If `jq` or `osv-scanner` is missing, the installer says so and stops before linking
+anything (exit 1); install them and re-run it (it prints its own full path). It looks for
+the tools where hiveguard's scripts do: your `PATH` plus the Homebrew folders
+(`/opt/homebrew/bin`, `/usr/local/bin`), so a shell without `brew shellenv` is not a
+problem. A missing optional tool (`gh`, `brew`) is one line saying what it adds, and the
+install carries on.
+
 ### Updating
 
 ```bash
@@ -689,6 +696,13 @@ exactly as they were, records the failure (`ok:false`, exit code, last error lin
 `~/.hiveguard/osv-run.json`, logs a `FAILED` line to `osv-daily.log`, and prints `✖ scan
 failed (rc=<n>) — previous report and state kept`. No notification is sent for a failed
 run; the next successful scan picks up where the last good one left off.
+
+**`rc=127` and "OSV refused this network address".** Exit 127 is osv-scanner's own
+code for a general error, not a missing command. Its most common cause is OSV refusing
+the machine's IPv4 exit address (HTTP 403 from `api.osv.dev`), usually behind a VPN or
+proxy. `daily`, `scan` and `add` then say so in plain words, followed by one line from a
+quick check of which address family OSV answers ("Over IPv6 OSV answers; over IPv4 it
+refuses."). Turn the VPN off or exclude `api.osv.dev` from it, then run again.
 
 **Notification handoff:** while the [companion menu bar app](#companion-menu-bar-app) is
 running, `daily` skips its own notification — the app owns notifications and reads the

@@ -95,20 +95,46 @@ Scanned /x/package-lock.json file and found 4 packages
 Error during extraction: (extracting as vulnmatch/osvdev) client error: status="403 Forbidden" body=<!DOCTYPE html><html lang=en><title>Error 403 (Forbidden)!!1</title>
 <p>Your client does not have permission to get URL <code>/v1/querybatch</code> from this server.
 EOF
-new_run; TREE_MIN=(4); stub_osv 127 "$FIX/osv-failed-403.json" "$REFUSED_ERR"; gate
+# The address family probe that follows a recognised refusal (osv-refusal.sh):
+# curl is a stub answering 403 over IPv4 and 200 over IPv6, never the network.
+stub_curl_family() {
+  stub_reset curl
+  stub_script curl <<'EOF'
+code=000
+for a in "$@"; do case "$a" in -4) code=403 ;; -6) code=200 ;; esac; done
+printf '%s' "$code"
+EOF
+}
+REFUSED_WHY="OSV refused this network address (HTTP 403 from api.osv.dev). This usually comes from a VPN or proxy exit address: turn it off or exclude api.osv.dev, then run again. Over IPv6 OSV answers; over IPv4 it refuses. (3 attempts)"
+new_run; TREE_MIN=(4); stub_curl_family; stub_osv 127 "$FIX/osv-failed-403.json" "$REFUSED_ERR"; gate
 check "3 rejected" 1 "$G_RC"
-check "3 reason is the refused line" \
-  "the vulnerability service (OSV) refused the request: HTTP 403 Forbidden (3 attempts)" "$G_WHY"
+check "3 reason says the address was refused, with the probe line" "$REFUSED_WHY" "$G_WHY"
 check "3 no '<' in the reason" '! printf "%s" "$G_WHY" | grep -q "<"'
 check "3 scanner called 3 times" 3 "$G_CALLS"
+check "3 the probe ran once (two curl calls)" 2 "$(stub_calls curl)"
+check "3 the probe sent only the fixed query" \
+  '{"package":{"name":"lodash","ecosystem":"npm"},"version":"4.17.20"}' \
+  "$(grep -A1 -x -e '--data' "$STUBS/curl.argv.1" | tail -n 1)"
+
+# 3b: the same refusal with no curl on the PATH: still the plain reason.
+new_run; TREE_MIN=(4); stub_reset curl; stub_osv 127 "$FIX/osv-failed-403.json" "$REFUSED_ERR"; gate
+check "3b rejected" 1 "$G_RC"
+check "3b reason without a probe" "OSV refused this network address (HTTP 403 from api.osv.dev). This usually comes from a VPN or proxy exit address: turn it off or exclude api.osv.dev, then run again. Which address family OSV answers was not tested: curl is not available. (3 attempts)" "$G_WHY"
+
+# 3c: a 403 that is not Google's page for an OSV path keeps the old reason, no probe.
+printf 'Error during extraction: client error: status="403 Forbidden" body={"code":7}\n' > "$SB/403plain.err"
+new_run; TREE_MIN=(4); stub_curl_family; stub_osv 127 "$FIX/osv-failed-403.json" "$SB/403plain.err"; gate
+check "3c reason" "the vulnerability service (OSV) refused the request: HTTP 403 Forbidden (3 attempts)" "$G_WHY"
+check "3c no probe" 0 "$(stub_calls curl)"
 check "3 retry lines 2 and 3 on stderr" 2 "$(printf '%s\n' "$G_ERR" | grep -c -E 'refused the request \(HTTP 403\) — retrying \((2|3) of 3\)…')"
 check "3 the fixture was served with the real lock path" \
   "$LOCK" "$(jq -r '.results[0].source.path' "$TMP/gate/scan.3.out")"
 
 # --- 4: refused once, then a good answer ------------------------------------
 new_run; spec "1 a 1.0.0" "1 b 2.0.0" "1 c 3.0.0"
-stub_osv_seq 127 "$FIX/osv-failed-403.json" "$REFUSED_ERR" 0 "$SPEC" ""; gate
+stub_curl_family; stub_osv_seq 127 "$FIX/osv-failed-403.json" "$REFUSED_ERR" 0 "$SPEC" ""; gate
 check "4 accepted after a retry" 0 "$G_RC"
+check "4 no probe after a good answer" 0 "$(stub_calls curl)"
 check "4 two scanner calls" 2 "$G_CALLS"
 check "4 exactly one retrying line" 1 "$(printf '%s\n' "$G_ERR" | grep -c 'retrying')"
 check "4 it is (2 of 3)" 1 "$(printf '%s\n' "$G_ERR" | grep -c 'retrying (2 of 3)…')"
@@ -617,15 +643,15 @@ check "x19 reason is the content rule" "the scanner read fewer packages than wer
 
 # x20: a service error on the last of three attempts, with exit 0 and with exit 1.
 new_run; spec "1 a 1.0.0" "1 b 2.0.0" "1 c 3.0.0"
-stub_osv_seq 127 "$FIX/osv-failed-403.json" "$REFUSED_ERR" 0 "$SPEC" "$REFUSED_ERR"; gate
+stub_curl_family; stub_osv_seq 127 "$FIX/osv-failed-403.json" "$REFUSED_ERR" 0 "$SPEC" "$REFUSED_ERR"; gate
 check "x20a exit 0 rejected" 1 "$G_RC"
 check "x20a three calls" 3 "$G_CALLS"
-check "x20a reason" "the vulnerability service (OSV) refused the request: HTTP 403 Forbidden (3 attempts)" "$G_WHY"
+check "x20a reason" "$REFUSED_WHY" "$G_WHY"
 new_run; spec "1 a 1.0.0 GHSA-a-1 7.5" "1 b 2.0.0" "1 c 3.0.0"
-stub_osv_seq 127 "$FIX/osv-failed-403.json" "$REFUSED_ERR" 1 "$SPEC" "$REFUSED_ERR"; gate
+stub_curl_family; stub_osv_seq 127 "$FIX/osv-failed-403.json" "$REFUSED_ERR" 1 "$SPEC" "$REFUSED_ERR"; gate
 check "x20b exit 1 rejected" 1 "$G_RC"
 check "x20b three calls" 3 "$G_CALLS"
-check "x20b reason" "the vulnerability service (OSV) refused the request: HTTP 403 Forbidden (3 attempts)" "$G_WHY"
+check "x20b reason" "$REFUSED_WHY" "$G_WHY"
 
 # x21 (final wave A2): a package the scanner lists as a git source (ecosystem
 # GIT or empty, or a commit instead of a version) cannot be looked up by

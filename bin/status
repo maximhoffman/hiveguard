@@ -120,6 +120,9 @@ or_null() { if [ -r "$1" ] && [ -f "$1" ]; then printf '%s' "$1"; else printf '/
 now="$(date +%s)"
 version="$("$BINDIR/hiveguard" version 2>/dev/null | head -n1 || true)"
 version="${version% (brew)}"
+# `hiveguard version` prints a sentence when it cannot tell; the JSON contract
+# (docs/status-json.md) wants "" then.
+case "$version" in "hiveguard (version unknown"*) version="" ;; esac
 method="$(install_method)"
 scan_pid="$(live_pid "$SCAN_PID")"
 app_pid="$(live_pid "$APP_PID")"

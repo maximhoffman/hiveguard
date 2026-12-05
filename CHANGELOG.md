@@ -42,6 +42,17 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **The installer stops when a required tool is missing.** Without `jq` or
+  `osv-scanner`, `./install.sh` used to print "Resolve the above, then re-run"
+  and link everything anyway. It now names the missing tool, prints the
+  command that installs it and exits 1 before anything is linked.
+  `hiveguard update` re-runs the installer, so it stops the same way. A
+  missing optional tool (`brew`, `gh`) is one line and the install goes on;
+  the installer no longer asks to re-run because of it.
+- **`hiveguard --version` works without git.** Installed from a source archive
+  (no `VERSION` file, no `.git`), it printed git's "not a git repository"
+  error and exited 128. It now prints "version unknown" with the reason and
+  exits 0.
 - **The shell guard checks against hiveguard's own list and no longer needs
   bumblebee.** The file is now `hiveguard-guard.sh`.
   - A listed version, or a package with every version listed, is stopped
@@ -80,6 +91,23 @@ adhere to [Semantic Versioning](https://semver.org/).
   once a second whether the command had ended. The time limit, its result and
   the clean-up of a hung command's process tree are unchanged. The test suites
   for `add` drop from about 75 minutes to 25.
+- **A refusal by OSV is named plainly.** Behind some VPN or proxy exit
+  addresses the vulnerability service (api.osv.dev) answers with HTTP 403 and
+  Google's error page. The daily scan, `hiveguard scan` and `hiveguard add` now
+  say "OSV refused this network address", advise turning the VPN off or
+  excluding api.osv.dev, and add one line on which address family answers
+  (for example "Over IPv6 OSV answers; over IPv4 it refuses"). The daily log
+  used to show a fragment of that page's styling as the reason. The check of
+  the address family is one fixed query sent only after a recognised refusal;
+  it carries no project data. hiveguard does not retry over IPv6:
+  `osv-scanner` has no setting for it. `hiveguard add` still ends as "could
+  not be checked", with the same exit code.
+- **`rc=127` in the daily scan is explained.** It is `osv-scanner`'s own code
+  for a general error, not "command not found"; the failure line now says so.
+- **`hiveguard scan` reports a scanner failure.** It used to drop the scanner's
+  errors and print "done" even when nothing had been checked. It now prints
+  the failure and exits 1. A scanner exit of 1 (vulnerabilities found) or 128
+  (no package sources) is still an answer.
 
 ### Removed
 

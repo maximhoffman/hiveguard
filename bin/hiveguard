@@ -85,8 +85,16 @@ case "$cmd" in
     if [ -f "$REPO/VERSION" ]; then
       v="$(sed -n 's/^version=//p' "$REPO/VERSION" | head -n1)"
       echo "$v (brew)"
+    elif [ -e "$REPO/.git" ] && command -v git >/dev/null 2>&1 \
+      && v="$(git -C "$REPO" describe --tags --always --dirty 2>/dev/null \
+              || git -C "$REPO" rev-parse --short HEAD 2>/dev/null)"; then
+      echo "$v"
+    elif [ -e "$REPO/.git" ]; then
+      # a checkout git cannot read (git absent, or a broken .git): say so plainly
+      echo "hiveguard (version unknown: git could not read the checkout in $REPO)"
     else
-      git -C "$REPO" describe --tags --always --dirty 2>/dev/null || git -C "$REPO" rev-parse --short HEAD
+      # e.g. installed from a source archive: no VERSION file and no .git
+      echo "hiveguard (version unknown: no VERSION file and no git checkout)"
     fi
     ;;
   where)
