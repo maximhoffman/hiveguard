@@ -65,7 +65,7 @@ of installs typed in the terminal against hiveguard's list of compromised packag
 |---|:---:|:---:|---|
 | Node — npm / pnpm / yarn / bun | ✅ | ✅ | full tree² |
 | Python — pip | ✅³ | ✅ | full tree (what the install would add or upgrade)² |
-| Python — uv / uv tool | ❌ | ✅ | full tree² |
+| Python — uv / uv tool / uvx | ✅⁵ | ✅ | full tree² |
 | Rust — cargo | ✅¹ | ✅ | full tree² |
 | Go — go install / get | ✅⁴ | ✅ | full tree² |
 | Ruby — gem | ❌ | ✅ | full tree² |
@@ -75,7 +75,9 @@ of installs typed in the terminal against hiveguard's list of compromised packag
 ¹ via `cargo audit`, when it is installed.  ³ needs pip 23 or newer for the install
 plan; with an older pip only the packages named (on the command and in `-r` files) are
 checked, and the guard says so.  ⁴ the named modules
-before, `go.mod` after.  ² "full tree" = the manager's own resolver works out everything
+before, `go.mod` after.  ⁵ only the packages named on the command (and in `-r` files),
+never their dependencies, and the guard says so; `uv sync`, `uv lock` and `uv run`
+without `--with` are not checked.  ² "full tree" = the manager's own resolver works out everything
 the install would bring and OSV scans all of it, not only the package you named. What a
 clean answer still does not cover is listed under
 [What a clean answer does not cover](#what-a-clean-answer-does-not-cover).
@@ -366,8 +368,32 @@ Sourced in `~/.zshrc` (bash works too), the guard wraps `npm`, `pnpm`, `yarn`, `
   to one) is not guarded; an alias to another name (`alias pip=pip3`) reaches that
   name's wrapper. Because these names are shell functions now, in zsh `time python3 …`
   prints no timing and `which python3` prints the function: use `command time python3 …`,
-  and `whence -p python3` (bash: `type -P python3`) for the program. `uv add`,
-  `uv pip install`, `pipx`, `pip download` and `pip wheel` are not covered. **go**: `go
+  and `whence -p python3` (bash: `type -P python3`) for the program. `pipx`, `pip
+  download` and `pip wheel` are not covered.
+- **uv, uvx**: only the packages **named** on the command, before uv runs: `uv add`,
+  `uv pip install`, `uv tool install`, `uv tool run` and `uvx` (the command's package,
+  or `--from`, and `--with`), `uv run --with` / `--with-requirements` (only those
+  packages, not the script), `uv tool upgrade <name>`, `uv pip sync <files>`, and
+  requirements.txt files given with `-r`. `name@1.2` and `name@latest` (uvx, uv tool)
+  are read; names are compared normalised (`Bad_All` is `bad-all`); `--with 'a, b'` is
+  two packages, `--with 'a>=1,<2'` one. Only uv's own options are read: after the
+  command (`uv run x.py --with y`), the words are the command's. A package with only
+  some versions listed is named with a hint to pin a version that is not listed, or to
+  check it first with `hiveguard add uv …`. A listed one stops the command with exit 2 and the
+  same block as pip (`uv add stopped before anything was downloaded: …`). Otherwise uv runs
+  as typed after one yellow line: `⚠ hiveguard: partly checked: only the packages named
+  (…) were checked …; their dependencies were NOT checked: the shell guard reads only the
+  command line, not what uv resolves; …; uv runs as typed` — never the green line. For
+  the whole tree checked before anything is installed, use `hiveguard add uv …`. Named as
+  NOT checked: git, URL and path requirements, `name @ url`, editable installs,
+  pyproject.toml, pylock.toml and `.py` inputs, an option the guard cannot read (and the
+  argument after it, which is still checked by name; for `uv run` and `uvx` the word
+  after that too, and what follows is said to be unread). Commands that name no package
+  (`uv sync`, `uv lock`, `uv run` without `--with`, script metadata, `uv tool upgrade
+  --all`) run as typed with nothing said and no process started first; so do `uv
+  --version` and `--help`. A script with a `#!/usr/bin/env -S uv run --script` line
+  starts uv directly, not through the shell, and is not guarded.
+- **go**: `go
   get`, `go install`, `go mod tidy` and `go mod download` only (the named modules first,
   then `go.mod`, except after `go install`, which builds outside the project); `go build` and every other command are untouched. **cargo**: `cargo
   audit` when it is installed.
@@ -449,7 +475,7 @@ Each manager needs its own way of doing this; the details are in
 hiveguard add npm  react-router         # extra words go to the manager: hiveguard add npm react-router -D
 hiveguard add npm  left-pad express -D  # every package named is checked, not only the first
 hiveguard add pip  requests
-hiveguard add uv   serena-agent         # uv tool install — uv is not wrapped by the shell guard
+hiveguard add uv   serena-agent         # uv tool install — the whole tree (the shell guard checks only the names)
 hiveguard add uv   add httpx            # a dependency of the uv project in this folder
 hiveguard add gem  nokogiri
 hiveguard add cargo ripgrep
@@ -1464,8 +1490,9 @@ manager to open it.
 - **What a clean answer leaves open.** For the tool form, a release published between
   the check and the install. uv also remembers the tool form's `--no-build`, so a later
   `uv tool upgrade` takes only releases that ship a ready-made wheel; the run says so,
-  and `uv tool install <tool> --reinstall`, run yourself, lifts it. `uv pip install` is
-  not covered at all.
+  and `uv tool install <tool> --reinstall`, run yourself, lifts it. `uv pip install` has
+  no `hiveguard add` form; typed in the terminal, the shell guard checks only the package
+  names on it (and in its `-r` files), not their dependencies.
 
 </details>
 
@@ -1663,7 +1690,8 @@ them:
   score is never more than a warning. A project with no lockfile has no "before", so
   every package in its tree counts. `--force` and `--allow-unchecked` are your own
   deliberate overrides; nothing checks them.
-- **Not covered at all:** `uv pip install`, `yarn global add`, `composer global require`,
+- **Not covered by `hiveguard add`:** `uv pip install` (the shell guard checks only the
+  package names typed, not the tree), `yarn global add`, `composer global require`,
   and git, URL, file or alias installs. Composer 2.9 and later also refuses advisory
   versions on its own, which is a separate layer.
 
@@ -1707,9 +1735,11 @@ Known limits of the check itself:
   runs its own install from bash, where the strict-mode hook isn't loaded. Its own
   check and outcomes apply as usual.
 - The shell guard knows only what is on the list, and only installs typed as `npm`,
-  `pnpm`, `yarn`, `bun`, `pip`, `go` or `cargo` (not `python -m pip`, `uv`, `gem`,
-  `composer`, `npx`, or an absolute path to a binary); the full-tree check of
-  `hiveguard add` is what covers the rest. The guard's `pip install` builds source
+  `pnpm`, `yarn`, `bun`, `pip`, `pip3`, `python -m pip`, `uv`, `uvx`, `go` or `cargo`
+  (not `gem`, `composer`, `npx`, `pipx`, or an absolute path to a binary); for uv it
+  checks only the packages named, never their dependencies, and not `uv sync`, `uv lock`
+  or `uv run` without `--with`. The full-tree check of `hiveguard add` is what covers
+  the rest. The guard's `pip install` builds source
   distributions while computing its plan, before that plan is checked; `hiveguard add
   pip` checks before any code runs.
 - The downloaded dataset can only add entries, so a tampered upstream could at worst

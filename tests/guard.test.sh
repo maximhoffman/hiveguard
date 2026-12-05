@@ -105,8 +105,22 @@ EOF
 stub_script cargo <<'EOF'
 exit 0
 EOF
+# uv, uvx: print their arguments one per bracket, then stdin when UVSTDIN is
+# set, and exit with UVEXIT (a pass-through is compared byte for byte).
+for m in uv uvx; do
+  stub_script "$m" <<'EOF'
+for a in "$@"; do printf '[%s]' "$a"; done; echo
+[ -n "${UVSTDIN:-}" ] && cat
+exit "${UVEXIT:-0}"
+EOF
+done
+# No real uv anywhere on the test PATH: uv and uvx must be the stubs.
+for m in uv uvx pip pip3; do
+  [ "$(PATH="$HG_TEST_PATH" type -P "$m")" = "$STUBS/$m" ] || { echo "FAIL $m does not resolve to its stub on the test PATH"; exit 1; }
+done
+[ -z "$(PATH="$SB/sysbin" type -P uv)" ] && [ -z "$(PATH="$SB/sysbin" type -P uvx)" ] || { echo "FAIL a real uv in the sandbox's system folder"; exit 1; }
 
-reset_all() { for m in npm pnpm yarn bun pip pip3 pip3.12 python python3 python3.12 go cargo; do rm -f "$STUBS/$m".calls "$STUBS/$m".argv* "$STUBS/$m".scripts; done; rm -f "$P"/package-lock.json "$P"/go.mod "$P"/yarn.lock "$P"/sub/package-lock.json; }
+reset_all() { for m in npm pnpm yarn bun pip pip3 pip3.12 python python3 python3.12 go cargo uv uvx; do rm -f "$STUBS/$m".calls "$STUBS/$m".argv* "$STUBS/$m".scripts; done; rm -f "$P"/package-lock.json "$P"/go.mod "$P"/yarn.lock "$P"/sub/package-lock.json; }
 
 # gb <shell> <command…> — the command in a fresh shell that sourced the guard,
 # in the project folder → RC, OUT (stdout+stderr).
@@ -671,6 +685,17 @@ export HIVEGUARD_GUARD_CONTEXT=add
 "$@"
 EOF
 chmod +x "$SB/bin5/safe-add"
+for c in "uv add bad-all" "uvx bad-all" "uv tool install bad-all" "uv run --with bad-all x.py"; do
+  reset_all
+  # shellcheck disable=SC2086
+  OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash "$SB/bin5/safe-add" $c 2>&1)"; RC=$?
+  check "hiveguard add's own safe-add: $c steps aside with one line, uv runs once" \
+    "0|hiveguard: the shell guard steps aside: hiveguard add checks this install itself|1" \
+    "$RC|$(printf '%s\n' "$OUT" | grep -v '^\[')|$(( $(stub_calls uv) + $(stub_calls uvx) ))"
+done
+reset_all
+OUT="$(cd "$P" && HIVEGUARD_GUARD_CONTEXT=add PATH="$HG_TEST_PATH" bash --norc --noprofile -c '. "$1"; uv add bad-all' bash "$GUARD" 2>&1)"; RC=$?
+check "the variable alone: uv add still stops" "2|0" "$RC|$(stub_calls uv)"
 for c in "pip3 install bad-all" "python3 -m pip install bad-all" "python3 -I -m pip install bad-all"; do
   reset_all
   # shellcheck disable=SC2086
@@ -681,8 +706,180 @@ reset_all
 OUT="$(cd "$P" && HIVEGUARD_GUARD_CONTEXT=add PATH="$HG_TEST_PATH" bash --norc --noprofile -c '. "$1"; python3 -m pip install bad-all' bash "$GUARD" 2>&1)"; RC=$?
 check "the variable alone: python3 -m pip still stops" "2|0" "$RC|$(stub_calls python3)"
 
+# --- uv, uvx: the packages named (owner decision, 5 Dec 2026) --------------------
+# Only the names typed (and in -r requirement files) are checked; the
+# dependencies are not, and the line says so. Everything else passes through.
+printf 'bad-all\n' > "$P/req.txt"
+mkdir -p "$P/d"
+for sh in bash zsh; do
+  [ "$sh" = zsh ] && [ -z "$ZSH" ] && continue
+  # each checked command, with a listed name: stopped before uv runs
+  for cmd in "uv|add|bad-all" "uv|pip|install|bad-all" "uv|tool|install|bad-all" "uv|tool|run|bad-all" \
+             "uvx|bad-all" "uvx|bad-all@latest" "uvx|evil-py@1.0" "uv|tool|install|bad_all@1.2" \
+             "uvx|--from|bad-all|cmd" "uvx|--with|bad-all|ruff" "uv|tool|run|--with=bad-all|ruff" \
+             "uv|run|--with|bad-all|script.py" "uv|run|-w|bad-all|x.py" "uv|run|-wbad-all|x.py" \
+             "uv|run|--with|six,bad-all|x.py" "uv|tool|install|ruff|--with|bad-all" \
+             "uv|tool|install|ruff|--with-executables-from|six,bad-all" "uv|tool|upgrade|bad-all" \
+             "uv|add|-r|req.txt" "uv|add|--requirements=req.txt" "uv|pip|install|-r|req.txt" \
+             "uv|run|--with-requirements|req.txt|x.py" "uvx|--with-requirements|req.txt|ruff" \
+             "uv|--directory|d|add|bad-all" "uv|-q|--color|never|--offline|-n|add|bad-all" \
+             "uv|--cache-dir|/tmp/x|--project|p|pip|install|bad-all" "uv|-qn|add|bad-all" \
+             "uv|add|--python|3.12|bad-all" "uv|add|-p|3.12|bad-all" "uv|add|--dev|-m|sys_platform=='x'|bad-all" \
+             "uv|pip|install|-e|./x|Evil_Py==1.0.0" "uv|add|bad-all[extra]>=1;python_version<'4'" \
+             "uv|tool|run|--from|bad-all==2|x" "uv|add|--mystery|bad-all" "uv|--mystery|add|bad-all" \
+             "uv|pip|install|--no-binary|six|bad-all" "uvx|-p|3.12|bad-all" \
+             "uvx|--with|six, bad-all|ruff" "uvx|--with|six ,bad-all|ruff" "uvx|--with|six>1, bad-all|ruff" \
+             "uvx|--with|six[a,b],bad-all|ruff" "uv|run|--with|six, bad-all|x.py" \
+             "uv|tool|install|six|--with|six>1, bad-all" "uv|pip|sync|req.txt" "uv|pip|sync|-q|req.txt" \
+             "uvx|--newbool|bad-all|check" "uvx|--newval|v|bad-all" "uv|run|-p|3.12|--with|bad-all|x.py" \
+             "uv|-q|tool|install|bad-all"; do
+    IFS='|' read -r -a argv <<<"$cmd"
+    gb $sh "${argv[@]}"
+    check "$sh: ${cmd//|/ }: stopped before ${argv[0]} runs" "2|0|0" "$RC|$(stub_calls uv)|$(stub_calls uvx)"
+  done
+  gb $sh uv add bad-all
+  check "$sh: uv add <listed>: the block names the uv command" \
+    'has "⛔ hiveguard: COMPROMISED PACKAGE" && has "uv add stopped before anything was downloaded:" && has "  ✖ bad-all: every version is on hiveguard'"'"'s list of compromised packages ($LIST/a.json)" && has "Nothing was installed."'
+  gb $sh uvx bad-all
+  check "$sh: uvx <listed>: the block names uvx" 'has "uvx stopped before anything was downloaded:"'
+  gb $sh uv run --with bad-all script.py
+  check "$sh: uv run --with <listed>: the block" 'has "uv run --with stopped before anything was downloaded:"'
+
+  # a clean name: runs as typed, with the partial line (never green)
+  gb $sh uv add six
+  check "$sh: uv add <clean>: runs as typed" "0|1|[add][six]" "$RC|$(stub_calls uv)|$(printf '%s\n' "$OUT" | tail -n 1)"
+  check "$sh: … the partial line" 'has "⚠ hiveguard: partly checked: only the packages named (six) were checked against its list of compromised packages, none listed" && has "their dependencies were NOT checked: the shell guard reads only the command line, not what uv resolves; for the whole tree first: hiveguard add uv add <package…>; uv runs as typed"'
+  check "$sh: … never green" '! has "✓"'
+  gb $sh uvx --from six bad-all
+  check "$sh: uvx --from <clean> <command>: the command is not the package" "0|1" "$RC|$(stub_calls uvx)"
+  check "$sh: … the partial line names the --from package" 'has "only the packages named (six) were checked"'
+  gb $sh uv run script.py --with bad-all
+  check "$sh: uv run script.py --with x: the option belongs to the script, nothing said" "0|1|[run][script.py][--with][bad-all]" "$RC|$(stub_calls uv)|$OUT"
+  gb $sh uvx ruff check --with bad-all
+  check "$sh: uvx ruff check --with x: only ruff is a package" "0|1" "$RC|$(stub_calls uvx)"
+  check "$sh: … ruff checked" 'has "only the packages named (ruff) were checked"'
+  gb $sh uvx python@3.12 -c pass
+  check "$sh: uvx python@3.12: an interpreter, not a package, nothing said" "0|1|[python@3.12][-c][pass]" "$RC|$(stub_calls uvx)|$OUT"
+  gb $sh uv add --mystery val six
+  check "$sh: an unknown option: the next argument is named as uncertain" "0|1" "$RC|$(stub_calls uv)"
+  check "$sh: … in the partial line" 'has "only the packages named (six) were checked" && has "not checkable by name, NOT checked: option --mystery, val (after --mystery)"'
+  printf '[project]\nname = "x"\n' > "$P/pyproject.toml"
+  gb $sh uv add -r pyproject.toml
+  check "$sh: uv add -r pyproject.toml: not checked, runs as typed" "0|1" "$RC|$(stub_calls uv)"
+  check "$sh: … the line names it" 'has "⚠ hiveguard: not checked: uv add named no package hiveguard can check by name; not checkable by name: -r pyproject.toml (not a requirements.txt file); uv runs as typed"'
+  rm -f "$P/pyproject.toml"
+  gb $sh uv add git+https://example.com/x/y six
+  check "$sh: a git requirement: named as NOT checked, the rest checked" "0|1" "$RC|$(stub_calls uv)"
+  check "$sh: … the line" 'has "packages named (six)" && has "NOT checked: git+https://example.com/x/y"'
+  gb $sh uv add "bad-all @ https://example.com/b.whl"
+  check "$sh: name @ url: not checkable by name, runs as typed" "0|1" "$RC|$(stub_calls uv)"
+  check "$sh: … the not-checked line" 'has "not checked: uv add named no package hiveguard can check by name; not checkable by name: bad-all@https://example.com/b.whl"'
+  own b.json "$(entry pypi some-py 1.0 2.0)"
+  gb $sh uvx some_py
+  check "$sh: some versions listed, none asked: named in the partial line" "0|1" "$RC|$(stub_calls uvx)"
+  check "$sh: … the version uv picks" 'has "; some versions of some_py are on the list (1.0, 2.0): the version uv picks was NOT checked (to check first: hiveguard add uv some_py);"'
+  gb $sh uvx some-py@1.0
+  check "$sh: uvx name@<listed version>: stopped" "2|0" "$RC|$(stub_calls uvx)"
+  gb $sh uv pip install some_py
+  check "$sh: uv pip install, some versions listed: runs as typed" "0|1" "$RC|$(stub_calls uv)"
+  check "$sh: … the hint stays with uv (not hiveguard add pip)" 'has "the version uv picks was NOT checked (to check first: pin a version that is not listed, or in a uv project: hiveguard add uv add some_py)" && ! has "hiveguard add pip"'
+  rm -f "$LIST/b.json"
+
+  # fix wave (review, 6 Dec 2026): --with pieces, uv pip sync, unknown options
+  gb $sh uvx --with 'six>=1,<2' ruff
+  check "$sh: --with 'six>=1,<2': one package, no block" "0|1" "$RC|$(stub_calls uvx)"
+  check "$sh: … nothing named as not checked" '! has "not checkable by name" && has "named (six, ruff)"'
+  printf 'six\n' > "$P/ok.txt"
+  gb $sh uv pip sync ok.txt
+  check "$sh: uv pip sync <clean file>: partial line, runs" "0|1" "$RC|$(stub_calls uv)"
+  check "$sh: … names the file's package" 'has "only the packages named (six) were checked"'
+  printf '[project]\nname = "x"\n' > "$P/pyproject.toml"
+  gb $sh uv pip sync pyproject.toml
+  check "$sh: uv pip sync pyproject.toml: not checked, runs" "0|1" "$RC|$(stub_calls uv)"
+  check "$sh: … the line" 'has "not checked: uv pip sync named no package hiveguard can check by name; not checkable by name: pyproject.toml (not a requirements.txt file)"'
+  rm -f "$P/pyproject.toml" "$P/ok.txt"
+  gb $sh uvx --newbool ruff check
+  check "$sh: uvx --newbool ruff check: runs, check is not a package" "0|1" "$RC|$(stub_calls uvx)"
+  check "$sh: … ruff uncertain, check never named" 'has "ruff (after --newbool)" && ! has "check (" && ! has "named (check" && ! has ", check"'
+  # after an unknown option, the uncertain word followed by an option: taken
+  # as the option's value, uv's options read on (towards a check). So the
+  # --with after x.py is read as uv's: a listed name there stops (the accepted
+  # cost: it may have been the script's).
+  gb $sh uv run --newopt x.py --with bad-all
+  check "$sh: uv run --newopt x.py --with <listed>: read as uv's --with, stopped" "2|0" "$RC|$(stub_calls uv)"
+  gb $sh uv run --newopt v --with bad-all x.py
+  check "$sh: uv run --newopt v --with <listed> x.py: stopped" "2|0" "$RC|$(stub_calls uv)"
+  gb $sh uvx --newopt v --with bad-all ruff
+  check "$sh: uvx --newopt v --with <listed> ruff: stopped" "2|0" "$RC|$(stub_calls uvx)"
+  gb $sh uv tool run --newopt v --with bad-all ruff
+  check "$sh: uv tool run --newopt v --with <listed> ruff: stopped" "2|0" "$RC|$(stub_calls uv)"
+  gb $sh uv run --newopt v --with six x.py
+  check "$sh: uv run --newopt v --with <clean> x.py: runs" "0|1" "$RC|$(stub_calls uv)"
+  check "$sh: … partial line names six and the uncertainty" 'has "only the packages named (six) were checked" && has "not checkable by name, NOT checked: option --newopt, v (after --newopt)" && ! has "not read"'
+  # an attached short value (-p3.12) is not a reason to read on: passes untouched with the reader missing
+  mkdir -p "$SB/lonely"; cp "$GUARD" "$SB/lonely/hiveguard-guard.sh"
+  UVEXIT=7 gpy $sh none "" uv run -p3.12 x.py --with y; want="$RC|$OUT"
+  G0="$GUARD"; GUARD="$SB/lonely/hiveguard-guard.sh"; UVEXIT=7 gpy $sh guard "" uv run -p3.12 x.py --with y; GUARD="$G0"
+  check "$sh: uv run -p3.12 x.py --with y, reader missing: untouched" "$want" "$RC|$OUT"
+
+  # pass-through: byte for byte the same as without the guard, nothing said
+  for cmd in "uv|sync" "uv|run|script.py|arg|a b" "uv|--version" "uv|lock" "uv|pip|list" "uv|pip|compile|req.txt" \
+             "uv|venv" "uv|python|install|3.12" "uv|help|add" "uv|tree" "uv|remove|six" "uv|add|--help" \
+             "uv|run|--python|3.12|x.py|--with|y" "uvx|--version" "uvx" "uv" "uv|tool|list" "uv|-q|sync" \
+             "uv|run|./configure|--with-ssl" "uv|run|x.py|--with|y" "uv|tool|uninstall|run" \
+             "uv|pip|uninstall|install" "uv|run|--frozen|x.py|-w|y"; do
+    IFS='|' read -r -a argv <<<"$cmd"
+    UVEXIT=7 UVSTDIN=1 gpy $sh none "in 1
+in 2" "${argv[@]}"; want="$RC|$OUT"
+    UVEXIT=7 UVSTDIN=1 gpy $sh guard "in 1
+in 2" "${argv[@]}"
+    check "$sh: ${cmd//|/ }: passed through untouched (output, stdin, exit code)" "$want" "$RC|$OUT"
+  done
+  # the same with the list reader missing: a pass-through never reaches it
+  mkdir -p "$SB/lonely"; cp "$GUARD" "$SB/lonely/hiveguard-guard.sh"
+  for cmd in "uv|run|./configure|--with-ssl" "uv|run|x.py|--with|y" "uv|tool|uninstall|run" "uv|sync"; do
+    IFS='|' read -r -a argv <<<"$cmd"
+    UVEXIT=7 gpy $sh none "" "${argv[@]}"; want="$RC|$OUT"
+    G0="$GUARD"; GUARD="$SB/lonely/hiveguard-guard.sh"
+    UVEXIT=7 gpy $sh guard "" "${argv[@]}"
+    GUARD="$G0"
+    check "$sh: ${cmd//|/ }, list reader missing: untouched, nothing said" "$want" "$RC|$OUT"
+  done
+  UVEXIT=0 G0="$GUARD"; GUARD="$SB/lonely/hiveguard-guard.sh"; gpy $sh guard "" uv add six; GUARD="$G0"
+  check "$sh: (control) uv add with the reader missing says not checked" 'has "list reader is missing"'
+  # the exit code of uv after a check is uv's own
+  UVEXIT=5 gb $sh uv add six
+  check "$sh: uv add <clean>: uv's own exit code" "5" "$RC"
+
+  # an alias on uv, set before the guard: it loads cleanly and the alias reaches the wrapper
+  reset_all
+  if [ "$sh" = zsh ]; then
+    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" "$ZSH" -f -c 'alias uv="uv --offline"; alias uvx="uvx -q"; source "$1"; eval "uv add bad-all"; echo "rc=$?"; eval "uvx bad-all"; echo "rc=$?"' zsh "$GUARD" 2>&1)"; RC=$?
+  else
+    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash --norc --noprofile -c 'shopt -s expand_aliases; alias uv="uv --offline"; alias uvx="uvx -q"; . "$1"; eval "uv add bad-all"; echo "rc=$?"; eval "uvx bad-all"; echo "rc=$?"' bash "$GUARD" 2>&1)"; RC=$?
+  fi
+  check "$sh: alias uv / uvx before the guard: loads cleanly, both still stop" "2|0|0|0" \
+    "$(printf '%s\n' "$OUT" | grep -c '^rc=2$')|$(stub_calls uv)|$(stub_calls uvx)|$(printf '%s\n' "$OUT" | grep -c 'parse error\|defining function\|not a valid')"
+
+  # a shell snapshot without the helpers: reloads and still stops
+  reset_all
+  if [ "$sh" = zsh ]; then
+    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" "$ZSH" -f -c 'source "$1"; shift; for f in ${(k)functions[(I)_hg_guard_*]}; do unfunction $f; done; "$@"' zsh "$GUARD" uvx bad-all 2>&1)"; RC=$?
+  else
+    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash --norc --noprofile -c '. "$1"; shift; for f in $(compgen -A function _hg_guard_); do unset -f "$f"; done; "$@"' bash "$GUARD" uvx bad-all 2>&1)"; RC=$?
+  fi
+  check "$sh: snapshot without the helpers: uvx still stops" "2|0" "$RC|$(stub_calls uvx)"
+done
+# check-uv on its own: not a checked command → 4, silently
+for cmd in "uv sync" "uv run x.py" "uv tool list" "uv pip show install" "uvx" "uv tool upgrade --all"; do
+  # shellcheck disable=SC2086
+  OUT="$(cd "$P" && PATH="$HG_TEST_PATH" "$SB/bin/compromised-list" check-uv $cmd 2>&1)"; RC=$?
+  check "check-uv $cmd: not a command that names packages: 4, silent" "4|" "$RC|$OUT"
+done
+rm -rf "$P/req.txt" "$P/d"
+
 # --- a manager that is not installed (a bare Mac has pip3, no pip) ---------------
-for mg in pip pip3 npm pnpm yarn bun go cargo; do
+for mg in pip pip3 npm pnpm yarn bun go cargo uv uvx; do
   reset_all
   OUT="$(cd "$P" && PATH="$SB/sysbin" bash --norc --noprofile -c '. "$1"; shift; "$@"' bash "$GUARD" "$mg" install six 2>&1)"; RC=$?
   check "bash: $mg not installed: the shell's answer only, exit 127" "127|$mg: command not found" "$RC|$OUT"
