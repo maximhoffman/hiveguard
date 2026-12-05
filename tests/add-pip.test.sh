@@ -194,7 +194,7 @@ installed() {  # stub — yes when some call carried `install` without --dry-run
 PINS="requests==2.34.2 charset-normalizer==3.5.3 idna==3.20 urllib3==2.8.0 certifi==2026.11.20"
 NOTE_PINS="note: installing exactly the checked versions"
 # HOME is the sandbox's and HIVEGUARD_COMPROMISED is unset: no list folder (16.6).
-NOTE_GUARD="note: hiveguard's shell guard does not cover 'python -m pip', and its list of compromised packages was not consulted (there is no list folder at $HOME/.hiveguard/compromised yet: run \`hiveguard list update\`, or put your own files there); this install is checked by hiveguard only"
+NOTE_GUARD="note: hiveguard's shell guard does not see this install (pip runs by the interpreter's full path), and its list of compromised packages was not consulted (there is no list folder at $HOME/.hiveguard/compromised yet: run \`hiveguard list update\`, or put your own files there); this install is checked by hiveguard only"
 NOTE_EMPTY="note: pip runs from an empty folder, so no file in this folder can load in place of pip's own code; relative paths in the command were made absolute"
 RELTAIL="pip runs from an empty folder, where a relative path would name another place; not covered"
 BYTES_TAIL="has bytes or an encoding line the check cannot read the way pip does; not covered"
@@ -655,7 +655,7 @@ t_rc "refused + --allow-unchecked" 0
 t_line "unchecked install carries -P -X utf8" "→ installing: $PY -P -X utf8 -m pip install ./mylib"
 check "… two Python calls: the version question and the install" "2" "$(stub_calls python3)"
 check "… and it has no --only-binary" "-P -X utf8 -m pip install ./mylib " "$(last_argv python3)"
-t_line "… the guard note before the install" "note: hiveguard's shell guard does not cover 'python -m pip'; an unchecked install is checked by nothing"
+t_line "… the guard note before the install" "note: hiveguard's shell guard does not see this install (pip runs by the interpreter's full path); an unchecked install is checked by nothing"
 fresh; echo "3 10" > "$STUBS/ctl.pyver"
 run_add pip --allow-unchecked ./mylib
 t_rc "refused + --allow-unchecked, Python 3.10" 0
@@ -1263,8 +1263,8 @@ fi
 # package, versions[]}). A fixture list in the sandbox only.
 if want 8; then
 CAT="$SB/cat"
-NOTE_CAT="note: hiveguard's shell guard does not cover 'python -m pip'; hiveguard compared the checked versions with its list of compromised packages instead"
-NOTE_NOCAT="note: hiveguard's shell guard does not cover 'python -m pip', and its list of compromised packages was not consulted"
+NOTE_CAT="note: hiveguard's shell guard does not see this install (pip runs by the interpreter's full path); hiveguard compared the checked versions with its list of compromised packages instead"
+NOTE_NOCAT="note: hiveguard's shell guard does not see this install (pip runs by the interpreter's full path), and its list of compromised packages was not consulted"
 SRC1="1 own file, the Datadog dataset not downloaded"
 NOTE_TAIL="; this install is checked by hiveguard only"
 L_GMAL1="✖ findings: on hiveguard's list of compromised packages: 1 — install stopped. Override deliberately with --force"
@@ -1448,7 +1448,7 @@ check "… installed" yes "$(gmal_installed)"
 fresh_cat
 cat_file a.json "$(entry pypi requests 2.34.2)"
 run_add --allow-unchecked pip ./local
-t_line "[catalogue] unchecked install: the old note" "note: hiveguard's shell guard does not cover 'python -m pip'; an unchecked install is checked by nothing"
+t_line "[catalogue] unchecked install: the old note" "note: hiveguard's shell guard does not see this install (pip runs by the interpreter's full path); an unchecked install is checked by nothing"
 t_no "… no compared note" "compared the checked versions"
 
 # A catalogue version "*" (schema 0.2.0: any version) hits every version of

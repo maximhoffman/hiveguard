@@ -360,8 +360,14 @@ Sourced in `~/.zshrc` (bash works too), the guard wraps `npm`, `pnpm`, `yarn`, `
   run with the program you typed, so the plan is that program's own; versioned names
   (`pip3.12`, `python3.12`) are wrapped when they are on `PATH` as the guard is loaded.
   Every other use of python (a script, `-c`, `-m venv`) runs as typed with nothing said,
-  and a `python` alias or function of your own is left alone. `uv add`, `uv pip install`,
-  `pipx`, `pip download` and `pip wheel` are not covered. **go**: `go
+  and a `python` function of your own is left alone. `pip`, `pip3`, `python` and `python3`
+  are wrapped even when not installed, so a virtual environment activated later is guarded.
+  The guard works by name: a full path (`/opt/homebrew/bin/python3 -m pip`, or an alias
+  to one) is not guarded; an alias to another name (`alias pip=pip3`) reaches that
+  name's wrapper. Because these names are shell functions now, in zsh `time python3 …`
+  prints no timing and `which python3` prints the function: use `command time python3 …`,
+  and `whence -p python3` (bash: `type -P python3`) for the program. `uv add`,
+  `uv pip install`, `pipx`, `pip download` and `pip wheel` are not covered. **go**: `go
   get`, `go install`, `go mod tidy` and `go mod download` only (the named modules first,
   then `go.mod`, except after `go install`, which builds outside the project); `go build` and every other command are untouched. **cargo**: `cargo
   audit` when it is installed.

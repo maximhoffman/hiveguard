@@ -389,15 +389,18 @@ _hg_guard_pip() {
 }
 
 # --- python -m pip ------------------------------------------------------------
-# _hg_guard_python <interpreter> <args…> — `<python> [options] -m pip …` goes
-# to the pip check with the interpreter and its options as the program;
-# everything else runs as typed, silently. The options are read the way
-# CPython reads them: short flags may be bundled (-IB), -m/-W/-X take the rest
-# of the word or the next argument (-mpip, -X dev), -c, a script, `-` or a
-# long option end the reading. Anything not understood runs as typed.
-_hg_guard_python() {
-  local py="$1" k=0 a s c mod="" want=""
-  shift
+# hiveguard_guard_py_pip <args…> — 0 when the python arguments are
+# `[options] -m pip …` (or pip.__main__); then HG_GUARD_PY_K is the number of
+# arguments up to and including the module name, and HG_GUARD_PY_SUB the
+# argument after it (pip's subcommand or first flag). The options are read the
+# way CPython reads them: short flags may be bundled (-IB), -m/-W/-X take the
+# rest of the word or the next argument (-mpip, -X dev), -c, a script, `-` or a
+# long option end the reading. Anything not understood: 1 (runs as typed).
+# Public (no `_`), so a shell snapshot keeps it: a plain python call never
+# needs the helpers reloaded. No subprocess.
+function hiveguard_guard_py_pip {
+  local k=0 a s c mod="" want=""
+  HG_GUARD_PY_K=0; HG_GUARD_PY_SUB=""
   for a in "$@"; do
     k=$((k + 1))
     if [ "$want" = arg ]; then want=""; continue; fi
@@ -419,8 +422,11 @@ _hg_guard_python() {
     [ "$want" = stop ] && break
     [ -n "$mod" ] && break
   done
-  [ "$mod" = pip ] && { _hg_guard_pip "$((k + 1))" "$py" "$@"; return $?; }
-  command "$py" "$@"
+  case "$mod" in pip|pip.__main__) ;; *) return 1 ;; esac
+  HG_GUARD_PY_K="$k"
+  shift "$k"
+  HG_GUARD_PY_SUB="${1-}"
+  return 0
 }
 
 # --- go: names before, go.mod after (go runs no install scripts; go.sum pins
@@ -496,7 +502,7 @@ _hg_guard_cargo() {
 # re-sources this file (helpers only) by its absolute path, baked in at
 # definition time. If the file is gone, it says so and the command runs
 # unchecked instead of failing with 127.
-eval "hiveguard_guard_ensure() {
+eval "function hiveguard_guard_ensure {
   type _hg_guard_node >/dev/null 2>&1 && return 0
   HG_GUARD_HELPERS_ONLY=1
   . $(printf '%q' "$HG_GUARD_SELF") 2>/dev/null
@@ -506,37 +512,46 @@ eval "hiveguard_guard_ensure() {
   return 1
 }"
 
-npm()   { hiveguard_guard_ensure || { command npm  "$@"; return $?; }; _hg_guard_node npm  "$@"; }
-pnpm()  { hiveguard_guard_ensure || { command pnpm "$@"; return $?; }; _hg_guard_node pnpm "$@"; }
-yarn()  { hiveguard_guard_ensure || { command yarn "$@"; return $?; }; _hg_guard_node yarn "$@"; }
-bun()   { hiveguard_guard_ensure || { command bun  "$@"; return $?; }; _hg_guard_node bun  "$@"; }
-pip()   { hiveguard_guard_ensure || { command pip  "$@"; return $?; }; _hg_guard_pip 1 pip "$@"; }
-pip3()  { hiveguard_guard_ensure || { command pip3 "$@"; return $?; }; _hg_guard_pip 1 pip3 "$@"; }
-go()    { hiveguard_guard_ensure || { command go   "$@"; return $?; }; _hg_guard_go "$@"; }
-cargo() { hiveguard_guard_ensure || { command cargo "$@"; return $?; }; _hg_guard_cargo "$@"; }
+# Every wrapper is defined as `function name { … }`: neither zsh nor bash
+# alias-expands a name in that form, so a user's alias (`alias pip=pip3`,
+# `alias npm=pnpm`) never breaks loading the guard or redefines another
+# wrapper. Such an alias still expands first when typed: `pip` → `pip3` reaches
+# the guarded pip3; an alias to a full path (`alias pip=/x/bin/pip`) is not
+# guarded (the guard works by name).
+function npm   { hiveguard_guard_ensure || { command npm  "$@"; return $?; }; _hg_guard_node npm  "$@"; }
+function pnpm  { hiveguard_guard_ensure || { command pnpm "$@"; return $?; }; _hg_guard_node pnpm "$@"; }
+function yarn  { hiveguard_guard_ensure || { command yarn "$@"; return $?; }; _hg_guard_node yarn "$@"; }
+function bun   { hiveguard_guard_ensure || { command bun  "$@"; return $?; }; _hg_guard_node bun  "$@"; }
+function pip   { hiveguard_guard_ensure || { command pip  "$@"; return $?; }; _hg_guard_pip 1 pip "$@"; }
+function pip3  { hiveguard_guard_ensure || { command pip3 "$@"; return $?; }; _hg_guard_pip 1 pip3 "$@"; }
+function go    { hiveguard_guard_ensure || { command go   "$@"; return $?; }; _hg_guard_go "$@"; }
+function cargo { hiveguard_guard_ensure || { command cargo "$@"; return $?; }; _hg_guard_cargo "$@"; }
 
 # --- python, python3, python3.N, pip3.N (owner decision, 5 Dec 2026) ----------
 # `python3 -m pip install …` is checked like `pip install …`. Every other use
 # of python passes straight through: a plain run (a script, -c, -, no
 # arguments) is one `case` before `command`; a run starting with other options
-# reads them in the shell (no subprocess) and runs as typed, silently.
-# Versioned names (python3.12, pip3.12) get a wrapper only when that program is
-# on PATH when the guard is sourced, so `command -v python3.99` stays truthful.
-# A python name the user has made their own (an alias, or a function that is
-# not this guard's or strict mode's bare wrapper) is left alone: an alias such
-# as `python=python3` then reaches the python3 wrapper by itself.
+# is read in the shell (no subprocess) and runs as typed, silently.
+# pip, pip3, python and python3 are always wrapped, present or not, as pip
+# always was: a virtual environment activated later puts its own python and
+# pip on PATH, and those must be guarded. So `command -v python` names a
+# function even where no python is installed; calling it then gives the
+# shell's "command not found" and 127. Versioned names (python3.12, pip3.12)
+# are wrapped only when that program is on PATH when the guard is sourced.
+# A python name the user has made their own function (not this guard's, not
+# strict mode's bare wrapper) is left alone. A user alias is not a reason to
+# skip: it expands first anyway (`python=python3` reaches the python3 wrapper).
 _hg_guard_def_py() {
   local n="$1" body
-  alias "$n" >/dev/null 2>&1 && return 0
   if typeset -f "$n" >/dev/null 2>&1; then
     body="$(typeset -f "$n")"
     case "$body" in
-      *_hg_guard_python*) ;;
+      *hiveguard_guard_py_pip*) ;;
       *_hiveguard_strict_gate*) typeset -f "_hiveguard_strict_orig_$n" >/dev/null 2>&1 && return 0 ;;
       *) return 0 ;;
     esac
   fi
-  eval "$n() {
+  eval "function $n {
   if [ -n \"\${ZSH_VERSION:-}\" ]; then
     whence -p $n >/dev/null 2>&1 || { printf 'zsh: command not found: %s\n' $n >&2; return 127; }
   else
@@ -545,8 +560,15 @@ _hg_guard_def_py() {
   case \"\${1-}\" in
     -c*|-|[!-]*|'') command $n \"\$@\"; return \$? ;;
   esac
-  hiveguard_guard_ensure 2>/dev/null || { command $n \"\$@\"; return \$?; }
-  _hg_guard_python $n \"\$@\"
+  hiveguard_guard_py_pip \"\$@\" || { command $n \"\$@\"; return \$?; }
+  if ! hiveguard_guard_ensure 2>/dev/null; then
+    case \"\$HG_GUARD_PY_SUB\" in
+      -V|--version|-h|--help) ;;
+      install|-*) hiveguard_guard_ensure ;;
+    esac
+    command $n \"\$@\"; return \$?
+  fi
+  _hg_guard_pip \"\$((HG_GUARD_PY_K + 1))\" $n \"\$@\"
 }"
 }
 _hg_guard_def_found() {
@@ -569,7 +591,7 @@ _hg_guard_def_found() {
       seen="$seen$n "
       case "$n" in
         python*) _hg_guard_def_py "$n" ;;
-        pip*) alias "$n" >/dev/null 2>&1 || eval "$n() { hiveguard_guard_ensure || { command $n \"\$@\"; return \$?; }; _hg_guard_pip 1 $n \"\$@\"; }" ;;
+        pip*) eval "function $n { hiveguard_guard_ensure || { command $n \"\$@\"; return \$?; }; _hg_guard_pip 1 $n \"\$@\"; }" ;;
       esac
     done
   done

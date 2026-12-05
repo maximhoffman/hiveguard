@@ -594,6 +594,74 @@ in 2" python3 ${argv[@]+"${argv[@]}"}
   check "$sh: snapshot without the helpers: python3 -m pip still stops" "2|0" "$RC|$(stub_calls python3)"
 done
 
+# --- review fix wave: aliases, an unloadable guard, pip.__main__, a venv later ----
+mkdir -p "$SB/venv/bin"; ln -sf "$STUBS/python" "$SB/venv/bin/python"; ln -sf "$STUBS/pip" "$SB/venv/bin/pip"
+for sh in bash zsh; do
+  [ "$sh" = zsh ] && [ -z "$ZSH" ] && continue
+  # user aliases set before the guard is sourced (twice)
+  pre=':'; [ "$sh" = bash ] && pre='shopt -s expand_aliases'
+  body="$pre"'
+alias pip=pip3; alias pip3="python3 -m pip"; alias npm=pnpm
+source "$1"; echo "rc=$?"; source "$1"; echo "rc2=$?"
+for n in go cargo python3 npm pip pip3 pnpm; do
+  if [ -n "${ZSH_VERSION:-}" ]; then whence -w $n; else printf "%s: %s\n" $n "$(type -t $n)"; fi
+done'
+  reset_all
+  if [ "$sh" = zsh ]; then
+    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" "$ZSH" -f -c "$body" zsh "$GUARD" 2>&1)"; RC=$?
+  else
+    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash --norc --noprofile -c "$body" bash "$GUARD" 2>&1)"; RC=$?
+  fi
+  check "$sh: aliases pip, pip3, npm before the guard: it loads completely and silently, twice" \
+    "rc=0|rc2=0|go: function|cargo: function|python3: function|npm: alias|pip: alias|pip3: alias|pnpm: function" \
+    "$(printf '%s\n' "$OUT" | tr '\n' '|' | sed 's/|$//')"
+  reset_all
+  if [ "$sh" = zsh ]; then
+    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" "$ZSH" -f -c 'alias pip=pip3; alias pip3="python3 -m pip"; source "$1"; eval "pip install bad-all"' zsh "$GUARD" 2>&1)"; RC=$?
+  else
+    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash --norc --noprofile -c 'shopt -s expand_aliases; alias pip=pip3; alias pip3="python3 -m pip"; . "$1"; eval "pip install bad-all"' bash "$GUARD" 2>&1)"; RC=$?
+  fi
+  check "$sh: alias pip → pip3 → python3 -m pip: the guarded python3 stops it" "2|0|0" "$RC|$(stub_calls python3)|$(stub_calls pip)"
+  reset_all
+  if [ "$sh" = zsh ]; then
+    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" "$ZSH" -f -i -c 'alias pip3=pip; source "$1"; unalias pip3; typeset -f pip' zsh "$GUARD" 2>&1 </dev/null)"; RC=$?
+  else
+    OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash --norc --noprofile -i -c 'alias pip3=pip; . "$1"; unalias pip3; type pip' bash "$GUARD" 2>&1 </dev/null)"; RC=$?
+  fi
+  check "$sh interactive, alias pip3=pip: pip keeps its own body" 'has "_hg_guard_pip 1 pip " && ! has "_hg_guard_pip 1 pip3"'
+
+  # the guard's file unloadable: -m pip install says not checked; other calls stay silent
+  for c in "-m|pip|install|six" "-I|script.py" "-m|pip|--version" "-m|venv|x"; do
+    IFS='|' read -r -a argv <<<"$c"
+    cp "$GUARD" "$SB/guard-py.sh"
+    reset_all
+    if [ "$sh" = zsh ]; then
+      OUT="$(cd "$P" && PATH="$HG_TEST_PATH" "$ZSH" -f -c 'source "$1"; for f in ${(k)functions[(I)_hg_guard_*]}; do unfunction $f; done; rm -f "$1"; shift; "$@"' zsh "$SB/guard-py.sh" python3 "${argv[@]}" 2>&1)"; RC=$?
+    else
+      OUT="$(cd "$P" && PATH="$HG_TEST_PATH" bash --norc --noprofile -c '. "$1"; for f in $(compgen -A function _hg_guard_); do unset -f "$f"; done; rm -f "$1"; shift; "$@"' bash "$SB/guard-py.sh" python3 "${argv[@]}" 2>&1)"; RC=$?
+    fi
+    if [ "$c" = "-m|pip|install|six" ]; then
+      check "$sh: guard file gone, python3 -m pip install: runs, says not checked" "0|1|-m pip install six" "$RC|$(stub_calls python3)|$(argv_of python3 1)"
+      check "$sh: … the line" 'has "hiveguard: not checked: the shell guard could not be loaded"'
+    else
+      check "$sh: guard file gone, python3 ${c//|/ }: runs, nothing from hiveguard" '[ "$(stub_calls python3)" = 1 ] && ! has hiveguard'
+    fi
+  done
+
+  gb $sh python3 -m pip.__main__ install bad-all
+  check "$sh: python3 -m pip.__main__ install <listed>: stops" "2|0" "$RC|$(stub_calls python3)"
+
+  # no python at source time, a virtual environment activated later
+  reset_all
+  if [ "$sh" = zsh ]; then
+    OUT="$(cd "$P" && PATH="$SB/sysbin" "$ZSH" -f -c 'source "$1"; PATH="$2:$PATH"; python -m pip install bad-all; echo "rc=$?"; pip install bad-all; echo "rc=$?"' zsh "$GUARD" "$SB/venv/bin" 2>&1)"; RC=$?
+  else
+    OUT="$(cd "$P" && PATH="$SB/sysbin" bash --norc --noprofile -c '. "$1"; PATH="$2:$PATH"; python -m pip install bad-all; echo "rc=$?"; pip install bad-all; echo "rc=$?"' bash "$GUARD" "$SB/venv/bin" 2>&1)"; RC=$?
+  fi
+  check "$sh: a venv activated after the guard: its python -m pip and pip are guarded" "2|0|0" \
+    "$(printf '%s\n' "$OUT" | grep -c '^rc=2$')|$(stub_calls python)|$(stub_calls pip)"
+done
+
 # inside hiveguard add: the new wrappers step aside like pip
 rm -rf "$SB/bin5"; cp -R "$SB/bin" "$SB/bin5"
 cat > "$SB/bin5/safe-add" <<'EOF'

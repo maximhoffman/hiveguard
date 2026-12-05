@@ -950,3 +950,25 @@ hiveguard line. uv follows as a separate task.
   the shared pip check. hiveguard's own scripts that call python3 do not
   source the guard.
 - Not covered: uv, pipx, `pip download`, `pip wheel`, `python -m ensurepip`.
+
+Review fix wave (same day):
+- A user alias named like a guarded command (`alias pip=pip3`, common on
+  macOS, or `alias npm=pnpm`) made zsh refuse the `name() {` line, so sourcing
+  stopped with 126 and every later wrapper was missing; in bash it redefined
+  the aliased target. Every wrapper is now `function name { … }`, which
+  neither shell alias-expands: the guard loads completely and silently. The
+  alias still expands first when typed (`pip` → `pip3` → `python3 -m pip`
+  reaches a guarded wrapper); an alias to a full path is not guarded (README).
+- The python recogniser is public (`hiveguard_guard_py_pip`), so a plain
+  python call never reloads the helpers in a shell snapshot, and a recognised
+  `-m pip install` with the guard's file gone says "not checked … running
+  unchecked"; every other python call stays silent.
+- `python3 -m pip.__main__ …` is recognised as pip.
+- `pip`, `pip3`, `python`, `python3` are wrapped whether or not installed
+  (as `pip` always was), so a virtual environment activated later is
+  guarded; `command -v python` then names a function. Versioned names stay
+  found-on-PATH only. A user alias is no longer a reason to skip a python
+  wrapper; a user function still is.
+- `hiveguard add pip` notes now say the guard does not see that install
+  (pip runs by the interpreter's full path), instead of "does not cover
+  'python -m pip'".
