@@ -195,8 +195,8 @@ Everything below is **optional but recommended**:
   release notes from GitHub.
 - **terminal-notifier** (`brew install terminal-notifier`) — desktop notifications when
   a scan finds something. Without it, findings still land in the report and the log.
-- **The shell guard** — checks `npm`, `pnpm`, `yarn`, `bun`, `pip`, `go` and `cargo`
-  installs typed in the terminal against
+- **The shell guard** — checks `npm`, `pnpm`, `yarn`, `bun`, `pip` (also `pip3` and
+  `python3 -m pip`), `go` and `cargo` installs typed in the terminal against
   [hiveguard's list of compromised packages](#hiveguards-list-of-compromised-packages).
   It is part of hiveguard (no separate tool); source it in your shell:
 
@@ -303,8 +303,8 @@ keeps the notice next to them in `downloaded/NOTICE-datadog.txt`.
 ### The shell guard
 
 Sourced in `~/.zshrc` (bash works too), the guard wraps `npm`, `pnpm`, `yarn`, `bun`,
-`pip`, `go` and `cargo`. Commands that do not install (`npm run`, `npm test`, …) pass
-straight through; `gem` and `composer` are not wrapped.
+`pip`, `pip3`, `python -m pip`, `go` and `cargo`. Commands that do not install (`npm run`,
+`npm test`, `python3 script.py`, …) pass straight through; `gem` and `composer` are not wrapped.
 
 - **A listed exact version, or a package whose every version is listed** — stopped
   before anything is downloaded:
@@ -355,8 +355,19 @@ straight through; `gem` and `composer` are not wrapped.
   listed. An exact version also matches its trailing-zero forms (`==1.0.0` is stopped
   when `1.0` is listed); other spellings are compared as written. With nothing
   checkable by name (`pip install ./pkg`) it stays `not checked`, naming any
-  requirement file it could not read. Only `pip` itself is wrapped: `pip3`, `python -m pip`, `uv add` and
-  `uv pip install` are not. **go**: `go
+  requirement file it could not read. The same checks cover `pip3`, `python -m pip` and
+  `python3 -m pip` (interpreter options before `-m` such as `-I` or `-X dev` are read), each
+  run with the program you typed, so the plan is that program's own; versioned names
+  (`pip3.12`, `python3.12`) are wrapped when they are on `PATH` as the guard is loaded.
+  Every other use of python (a script, `-c`, `-m venv`) runs as typed with nothing said,
+  and a `python` function of your own is left alone. `pip`, `pip3`, `python` and `python3`
+  are wrapped even when not installed, so a virtual environment activated later is guarded.
+  The guard works by name: a full path (`/opt/homebrew/bin/python3 -m pip`, or an alias
+  to one) is not guarded; an alias to another name (`alias pip=pip3`) reaches that
+  name's wrapper. Because these names are shell functions now, in zsh `time python3 …`
+  prints no timing and `which python3` prints the function: use `command time python3 …`,
+  and `whence -p python3` (bash: `type -P python3`) for the program. `uv add`,
+  `uv pip install`, `pipx`, `pip download` and `pip wheel` are not covered. **go**: `go
   get`, `go install`, `go mod tidy` and `go mod download` only (the named modules first,
   then `go.mod`, except after `go install`, which builds outside the project); `go build` and every other command are untouched. **cargo**: `cargo
   audit` when it is installed.
@@ -1175,8 +1186,8 @@ below). The [shell guard](#the-shell-guard) is loaded for it when its file is fo
 after a check it steps aside with one line (add checked the whole tree itself); an
 unchecked install (`--allow-unchecked`) gets the guard's own checks. hiveguard says
 `hiveguard's shell guard not found — installing without it` when the file is missing.
-The check itself never goes through the guard. A `pip` install runs as `python -m pip`,
-which the guard's `pip` wrapper does not see; the run says on every path whether the
+The check itself never goes through the guard. A `pip` install runs as `python -m pip` with the
+interpreter's full path, which the guard's wrappers (by name) do not see; the run says on every path whether the
 checked versions were compared with the list (`… hiveguard compared the checked
 versions with its list of compromised packages instead (N entries for Python in
 <folder>: <sources and age>)`, `… its list of compromised packages was not consulted

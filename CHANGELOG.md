@@ -42,6 +42,18 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **The shell guard covers `pip3` and `python -m pip`.** `pip3`, `pip3.N` and
+  `python` / `python3` / `python3.N … -m pip install` are checked exactly like
+  `pip`, with the program that was typed. On a bare Mac there is no `pip`
+  outside a virtual environment, only these spellings, and they used to run
+  with no check. Every other python call passes straight through. `python` is
+  now a shell function: in zsh `time python3 …` prints no timing (use
+  `command time`) and `which python3` shows the function (use `whence -p`).
+  A full path such as `/opt/homebrew/bin/python3 -m pip` is not guarded.
+- **The guard loads completely when the shell has an alias named like a
+  guarded command.** With `alias pip=pip3` in `~/.zshrc`, zsh stopped reading
+  the guard at that line with a parse error, and `go`, `cargo` and everything
+  defined after it were left unguarded without a word.
 - **The shell guard with an old pip checks what it can and says so.** A pip
   older than 23 (Apple's Command Line Tools ship 21) cannot print an install
   plan. The guard then checks the packages named on the command line and in
