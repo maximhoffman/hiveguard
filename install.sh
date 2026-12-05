@@ -31,16 +31,29 @@ warn() { printf '  \033[33m! %s\033[0m\n' "$1"; }
 
 # ── 1. prerequisites ────────────────────────────────────────────────────────
 say "Checking prerequisites"
-MISSING=()
-need() { command -v "$1" >/dev/null 2>&1 && ok "$1" || { warn "$1 missing"; MISSING+=("$2"); }; }
-need brew        "install Homebrew: https://brew.sh"
+# Required tools: hiveguard cannot scan without them, so a missing one stops the
+# installer here, before anything is linked (non-zero exit). Optional tools only
+# add features: a missing one is a single line and the install carries on.
+# (Kept as plain strings, not arrays: bash 3.2 + set -u trips on empty arrays.)
+REQ_FIX=""
+need() {  # tool, install command
+  if command -v "$1" >/dev/null 2>&1; then ok "$1"
+  else warn "$1 missing (required)"; REQ_FIX="$REQ_FIX     $2"$'\n'; fi
+}
+want() {  # tool, install command, what it is used for
+  if command -v "$1" >/dev/null 2>&1; then ok "$1"
+  else warn "$1 not installed (optional: $3). To add it: $2"; fi
+}
+want brew        "see https://brew.sh" "hiveguard brew and the brew install commands use it"
 need jq          "brew install jq"
 need osv-scanner "brew install osv-scanner"
-need gh          "brew install gh   (optional: brew-changelog uses it)"
+want gh          "brew install gh" "hiveguard brew uses it for release notes"
 
-if [ "${#MISSING[@]}" -gt 0 ]; then
-  echo; warn "Resolve the above, then re-run. Required: jq, osv-scanner."
-  printf '   %s\n' "${MISSING[@]}"
+if [ -n "$REQ_FIX" ]; then
+  echo; warn "A required tool is missing. Install it, then re-run ./install.sh:"
+  printf '%s' "$REQ_FIX"
+  echo "     (nothing was linked or changed)"
+  exit 1
 fi
 
 # ── 2. symlink the CLI into ~/bin ───────────────────────────────────────────

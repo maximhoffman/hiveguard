@@ -146,6 +146,10 @@ A source install pulls the required tools yourself:
 brew install jq osv-scanner
 ```
 
+If `jq` or `osv-scanner` is missing, the installer says so and stops before linking
+anything (exit 1); install them and re-run it. A missing optional tool (`gh`, `brew`) is
+one line saying what it adds, and the install carries on.
+
 ### Updating
 
 ```bash

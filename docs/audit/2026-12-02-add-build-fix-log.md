@@ -750,3 +750,27 @@ plugin whose exact name is trusted; kept closed on purpose until decided.
   A path with spaces is recognised (each prefix of the command line that ends
   at a space is tried); a guard linked from `~/bin`, a linked `safe-add` and a
   linked folder all resolve to the same real file (tests in guard.test.sh).
+
+## Fresh-install check, 5 Dec 2026: small fixes
+
+A fresh install on a bare macOS 15.6.1 machine showed two rough edges.
+
+- **Installer prerequisites.** With only the optional `gh` missing, install.sh
+  printed "Resolve the above, then re-run. Required: jq, osv-scanner." and then
+  went on anyway; with a required tool really missing it also printed that line,
+  linked everything and exited 0. No test or doc gave a reason to carry on, so
+  the behaviour now matches the words: a missing `jq` or `osv-scanner` stops the
+  installer before anything is linked (exit 1, the install command, "re-run
+  ./install.sh"); a missing optional tool (`gh`, `brew`) is one line saying what
+  it adds and how to add it, and the install carries on with no re-run request.
+  `hiveguard update` runs the installer under `set -e`, so a stop there ends the
+  update without its "Updated" line. README (source install) says so.
+- **`hiveguard --version` without git.** A copy installed from a source archive
+  (no `.git`, no VERSION) printed git's "fatal: not a git repository" and exited
+  128. It now prints `hiveguard (version unknown: no VERSION file and no git
+  checkout)` and exits 0 (a `.git` git cannot read gets its own plain line).
+  Git checkouts and VERSION-file (Homebrew) installs print what they did.
+  `hiveguard status` turns that line into the empty version string its JSON
+  contract asks for (docs/status-json.md).
+- Tests: tests/install.test.sh (new; HOME and PATH sandboxed, the installer run
+  with --no-agent --no-strict, stubs only, no network).
