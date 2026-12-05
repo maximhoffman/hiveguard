@@ -6,6 +6,74 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **hiveguard's own list of compromised packages.** It lives in
+  `~/.hiveguard/compromised/` (`HIVEGUARD_COMPROMISED` moves it). Your own
+  `*.json` files are read next to a downloaded copy of Datadog's Malicious
+  Software Packages Dataset (npm and PyPI, Apache-2.0; about 50,000 npm and
+  1,800 PyPI entries).
+  - The download uses two fixed HTTPS addresses, follows no redirects, and is
+    checked before it replaces the old copy; a failed download keeps the
+    previous one and is reported.
+  - It is refreshed by the daily scan and `hiveguard scan`, at most every
+    6 hours, never by `hiveguard add` or the shell guard. Switch it off with
+    `compromised_download=0` in `~/.hiveguard/config`.
+- **`hiveguard list status | update | verify`.** `status` shows the files,
+  their entries, the age of the download and its last error; `update`
+  downloads now (one update at a time); `verify` reads every file with the
+  real reader and names any it cannot read.
+- **`hiveguard add` compares every covered manager's checked tree with the
+  list**, before and after the install: npm, pnpm, Yarn, bun, pip, uv,
+  Composer, go and gem (cargo is not compared; the list has no crates). A
+  listed package stops the install and names package@version and the source.
+  A manager for which the list has no entries is said to be "not consulted",
+  never "compared".
+- **`hiveguard doctor`** checks the list folder, the age of the download,
+  `jq`, every list file with the real reader, and a built-in test list that
+  must give exactly one hit.
+
+### Changed
+
+- **The shell guard checks against hiveguard's own list and no longer needs
+  bumblebee.** The file is now `hiveguard-guard.sh`.
+  - A listed version, or a package with every version listed, is stopped
+    before anything is downloaded. When only some versions are listed and no
+    exact version was asked for, it warns and names them.
+  - For npm, pnpm, Yarn and bun the install runs with install scripts held
+    back, the project's lockfile is checked (the nearest one, never above the
+    project or its workspace root), and the scripts run only after a clean
+    check.
+  - A check that could not run says `not checked: <reason>` and the command
+    runs as typed; a green line appears only after a real check and says what
+    was checked against. Repeats of the same reason in one shell are dimmed.
+  - Flags before the subcommand, npm's aliases, `yarn global add` and bundled
+    short flags are read; a command it cannot read says "not checked".
+  - go is checked on `get`, `install`, `mod tidy` and `mod download` only.
+  - Inside `hiveguard add` the guard steps aside only when hiveguard's own
+    `add` really started the shell; `HIVEGUARD_GUARD_CONTEXT=add` set by
+    anything else is ignored and said so.
+  - It no longer fails with "command not found" in shells that replay a
+    snapshot of functions (for example an agent's shell): it reloads itself.
+- For pip the guard reads pip's own plan (`--dry-run --report`). pip builds
+  source distributions to compute it, so build code can run before the plan
+  is checked; `hiveguard add pip` is the check that runs before any of it.
+
+### Removed
+
+- **The dependence on bumblebee**: its binary, the `~/bumblebee-src`
+  catalogue and `BB_CATALOG` (no longer read; hiveguard says so once). With a
+  bumblebee binary older than its catalogue the old guard printed "clean"
+  without having checked anything.
+
+### Migration
+
+- Run `./install.sh` again to link the new guard. An existing `~/.zshrc`
+  line that sources `bumblebee-guard.sh` keeps working: that file now only
+  loads the new guard.
+- Put your own entries in `~/.hiveguard/compromised/*.json`, then run
+  `hiveguard list update` and `hiveguard doctor`.
+
 ## [1.11.0] - 2026-12-04
 
 ### Added
