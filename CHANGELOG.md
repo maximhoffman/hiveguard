@@ -58,6 +58,21 @@ adhere to [Semantic Versioning](https://semver.org/).
 - For pip the guard reads pip's own plan (`--dry-run --report`). pip builds
   source distributions to compute it, so build code can run before the plan
   is checked; `hiveguard add pip` is the check that runs before any of it.
+- **Composer: an allowed plugin that is not installed no longer stops the check.** A
+  plugin allowed in `config.allow-plugins` that is installed nowhere (not in
+  `composer.lock`, not in `vendor/composer/installed.json`) and is not part of the new
+  tree cannot act; the check goes on and a dim note says so. Fresh Symfony skeletons,
+  which pre-allow `php-http/discovery`, now pass. A plugin that arrives with the package
+  being added (e.g. `php-http/discovery` via `openai-php/client`) stops after the
+  resolve with its own reason and a hint; nothing is installed. Projects without a
+  lockfile, with a custom vendor folder, or that are plugins themselves keep the old
+  stop.
+- **`hiveguard add` is 2 to 7 seconds faster.** Commands that hiveguard runs
+  under a time limit (the package manager, the scanner) now return as soon as
+  they finish. Each used to cost at least one second, because hiveguard looked
+  once a second whether the command had ended. The time limit, its result and
+  the clean-up of a hung command's process tree are unchanged. The test suites
+  for `add` drop from about 75 minutes to 25.
 
 ### Removed
 

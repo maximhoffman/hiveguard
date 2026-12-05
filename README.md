@@ -1558,6 +1558,21 @@ manager to open it.
   global setup with its own vendor folder does); a Symfony Flex version pin in a form
   other than `X.Y.*`, or when Flex 2.12 is not both allowed and locked, or when the
   pin's list of Symfony versions cannot be downloaded; local `path` repositories.
+- **Plugins your project allows.** The check runs without plugins, so a plugin
+  allowed in `config.allow-plugins` that is not on its short list of harmless ones
+  (Flex without a pin, `symfony/runtime`, `composer/installers` and similar) stops
+  the check when it is installed: listed in `composer.lock` or in
+  `vendor/composer/installed.json`. One that is installed nowhere and is not part of
+  the new tree cannot act, and the check goes on with a dim note saying so; the
+  standard Symfony skeleton pre-allows `php-http/discovery` this way. One that
+  **arrives with the package you add** (libraries such as `openai-php/client` bring
+  `php-http/discovery`) stops the check after the resolve: at install it would add
+  HTTP client packages the check never saw. Set it to `false` in `allow-plugins`, or
+  require the client and PSR-17 factory packages yourself. Without a `composer.lock`,
+  with a custom `vendor-dir` or `COMPOSER_VENDOR_DIR`, an allowed plugin always
+  stops; a wildcard (`"*": true`, `vendor/*`, `allow-plugins: true`) counts as
+  allowing every plugin, so any installed or arriving package of plugin type
+  outside the harmless list stops.
 - **Symfony projects.** A Flex version pin (`extra.symfony.require`, such as `8.1.*`,
   which the standard Symfony project has) is applied by the check itself: it
   downloads the list of Symfony packages that Flex limits (from Symfony's recipe

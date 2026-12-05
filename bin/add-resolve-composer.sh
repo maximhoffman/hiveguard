@@ -41,6 +41,8 @@ _HGR_COMPOSER_HARMLESS=" process-timeout cache-dir cache-files-dir cache-repo-di
 _HGR_COMPOSER_NOTE_AGAIN="composer resolves again at install; a release published since the check would not have been checked"
 _HGR_COMPOSER_RUNS="the install runs this project's scripts and allowed plugins, which the check ran without"
 _HGR_COMPOSER_SVN_HINT="the check hid svn from Composer so that it would not write into ~/.subversion; run svn once yourself, then repeat"
+_HGR_COMPOSER_AP_OLD="is allowed in this project; the check runs without plugins and cannot tell whether it changes what is installed"
+_HGR_COMPOSER_AP_ABSENT="allowed by the project but not installed and not part of this install"
 # The Symfony Flex pin (D§16.3 (b); probe of 2026-12-04 with Composer 2.11.3
 # and Flex 2.12.0). Flex reads its versions index from these two files (its
 # default endpoints, merged in this order, the first one winning per key).
@@ -385,13 +387,21 @@ _hgr_composer_refused() {
 # Composer. Sets _HGR_COMPOSER_HOSTS to the hosts of the composer-type
 # repositories it declares and _HGR_COMPOSER_FLEX to 1 when the project pins
 # Symfony through Flex (applied by _hgr_composer_flexpin after these stops);
-# returns 1 with the reason on a stop. Output of the jq program, one line
-# each, in this order:
-#   F | M | R<TAB>type | P<TAB>plugin | H<TAB>host
+# returns 1 with the reason on a stop. The plugins it allows outside the
+# inert list do not stop here: they are collected for _hgr_composer_apbefore
+# and _hgr_composer_apafter (D§16.3, 2026-12-04) — _HGR_COMPOSER_APN the
+# named ones (lower case, one per line), _HGR_COMPOSER_APW the wildcard forms
+# ('*' for allow-plugins true or not a table), _HGR_COMPOSER_APFIRST the stop
+# for the first of them. Output of the jq program, one line each, in this
+# order:
+#   F | M | B | V | T | R<TAB>type | P<TAB>plugin | W<TAB>pattern | H<TAB>host
+# B: extra.bamarni-bin; V: config.vendor-dir; T: the project is a plugin itself.
 _hgr_composer_content() {
-  local f="$1" d="$TMP/composer" out rc kind val line tab=$'\t'
+  local f="$1" d="$TMP/composer" out rc kind val line tab=$'\t' nl=$'\n'
   _HGR_COMPOSER_HOSTS=" "
   _HGR_COMPOSER_FLEX=0
+  _HGR_COMPOSER_APN=""; _HGR_COMPOSER_APW=""; _HGR_COMPOSER_APFIRST=""
+  _HGR_COMPOSER_BIN=0; _HGR_COMPOSER_VDIR=0; _HGR_COMPOSER_APROOT=0
   rc=0
   out="$(jq -r --arg inert "$_HGR_COMPOSER_INERT" '
     def clean: tostring | gsub("[[:cntrl:]]"; "?");
@@ -405,6 +415,10 @@ _hgr_composer_content() {
     | ($inert | split(" ") | map(select(. != ""))) as $ok
     | [ (if $flex then "F" else empty end),
         (if $x | has("merge-plugin") then "M" else empty end),
+        (if $bin then "B" else empty end),
+        (if .config | obj | has("vendor-dir") then "V" else empty end),
+        (.type // "" | tostring | ascii_downcase
+         | if . == "composer-plugin" or . == "composer-installer" then "T" else empty end),
         ($repos[]
           | if . == false then empty
             elif type == "object" and (has("type") | not) and length > 0 and all(.[]; . == false) then empty
@@ -412,13 +426,13 @@ _hgr_composer_content() {
             elif type == "object" and has("type") and .type != null then "R\t\(.type | clean | ascii_downcase)"
             else "R\t(no type)" end),
         (if $ap == null or $ap == false then empty
-         elif $ap == true then "P\t*"
          elif ($ap | type) == "object" then
            ($ap | to_entries[] | select(.value != false)
             | select((.key as $k | $ok | any(. == $k) | not)
                      or (.key == "bamarni/composer-bin-plugin" and $bin))
-            | "P\t\(.key | clean)")
-         else "P\t*" end),
+            | if .key | contains("*") then "W\t\(.key | clean)"
+              else "P\t\(.key | ascii_downcase | clean)" end)
+         else "W\t*" end),
         ($repos[] | objects | select((.type | type) == "string" and (.type | ascii_downcase) == "composer")
           | (.url // "" | tostring | ascii_downcase
              | [capture("^https?://([^/?#]*@)?(?<h>[^/:?#@]+)") | .h][0] // empty)
@@ -435,13 +449,129 @@ _hgr_composer_content() {
       F) _HGR_COMPOSER_FLEX=1 ;;
       M) UNCHECKED_REASON="this project merges other composer.json files through the merge plugin (extra.merge-plugin); the check runs without plugins and would resolve another tree; not covered"; return 1 ;;
       R) UNCHECKED_REASON="this project takes packages from a '$val' repository; the scanner checks registry names only; not covered"; return 1 ;;
-      P) UNCHECKED_REASON="plugin '$val' is allowed in this project; the check runs without plugins and cannot tell whether it changes what is installed"; return 1 ;;
+      B) _HGR_COMPOSER_BIN=1 ;;
+      V) _HGR_COMPOSER_VDIR=1 ;;
+      T) _HGR_COMPOSER_APROOT=1 ;;
+      P|W)
+        [ -n "$_HGR_COMPOSER_APFIRST" ] || _HGR_COMPOSER_APFIRST="plugin '$val' $_HGR_COMPOSER_AP_OLD"
+        if [ "$kind" = P ]; then _HGR_COMPOSER_APN="$_HGR_COMPOSER_APN$val$nl"
+        else _HGR_COMPOSER_APW="$_HGR_COMPOSER_APW$val$nl"; fi ;;
       H) _HGR_COMPOSER_HOSTS="$_HGR_COMPOSER_HOSTS$val " ;;
       *) UNCHECKED_REASON="internal: the project's composer.json could not be read"; return 1 ;;
     esac
   done <<EOF
 $out
 EOF
+  return 0
+}
+
+# _hgr_composer_aphit <file> <reason prefix> — the first package of a
+# composer.lock (packages, packages-dev) or a vendor/composer/installed.json
+# (Composer 2 object or Composer 1 list) that an allowed plugin can be:
+# "N<TAB>name" for a name in _HGR_COMPOSER_APN (case ignored), with a
+# wildcard form "W<TAB>name" for any package of plugin type outside the inert
+# list (bamarni/composer-bin-plugin left out with extra.bamarni-bin). Sets
+# _HGR_COMPOSER_HIT ("" when none); 1 with the reason when unreadable.
+_hgr_composer_aphit() {
+  local f="$1" d="$TMP/composer" ok="$_HGR_COMPOSER_INERT" wild=false rc=0
+  [ -z "$_HGR_COMPOSER_APW" ] || wild=true
+  [ "$_HGR_COMPOSER_BIN" != 1 ] || ok="${ok/ bamarni\/composer-bin-plugin / }"
+  _HGR_COMPOSER_HIT="$(jq -r --arg names "$_HGR_COMPOSER_APN" --argjson wild "$wild" --arg ok "$ok" '
+    def clean: tostring | gsub("[[:cntrl:]]"; "?");
+    def list($k): (.[$k] // []) | if type == "array" then . else error("\($k) is not a list") end;
+    ($names | split("\n") | map(select(. != ""))) as $nl
+    | ($ok | split(" ") | map(select(. != ""))) as $okl
+    | (if type == "array" then . elif type == "object" then list("packages") + list("packages-dev")
+       else error("not a JSON object") end)
+    | [ .[]
+        | if type == "object" and (.name | type) == "string" then . else error("an entry without a name") end
+        | (.name | ascii_downcase) as $n
+        | (.type // "" | tostring | ascii_downcase) as $t
+        | if any($nl[]; . == $n) then "N\t\($n | clean)"
+          elif $wild and ($t == "composer-plugin" or $t == "composer-installer") and (any($okl[]; . == $n) | not)
+            then "W\t\($n | clean)"
+          else empty end ] | .[0] // ""' "$f" 2> "$d/plugins.err")" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    UNCHECKED_REASON="$2: $(hg_first_line "$d/plugins.err" '.')"
+    return 1
+  fi
+  return 0
+}
+
+# _hgr_composer_apbefore — the allowed plugins outside the inert list, before
+# Composer runs (D§16.3, 2026-12-04). Composer loads plugins from the
+# project's vendor/composer/installed.json and installs what composer.lock
+# lists, so a plugin found in either stops as before. Absence is shown only
+# with a composer.lock and the default vendor folder; without a lockfile, with
+# config.vendor-dir or COMPOSER_VENDOR_DIR, or when the project is a plugin
+# itself, every such plugin stops as before (fail closed). A wildcard form
+# counts as allowing every plugin.
+_hgr_composer_apbefore() {
+  local l="$PROJ_COPY_CWD/composer.lock" f
+  [ -n "$_HGR_COMPOSER_APN$_HGR_COMPOSER_APW" ] || return 0
+  if [ "$_HGR_COMPOSER_APROOT" = 1 ] || [ "$_HGR_COMPOSER_VDIR" = 1 ] || [ -n "${COMPOSER_VENDOR_DIR:-}" ] \
+     || [ ! -f "$l" ] || [ -L "$l" ]; then
+    UNCHECKED_REASON="$_HGR_COMPOSER_APFIRST"
+    return 1
+  fi
+  _hgr_composer_aphit "$l" "the project's composer.lock could not be read" || return 1
+  if [ -z "$_HGR_COMPOSER_HIT" ]; then
+    f="$PROJ_TOP${PROJ_COPY_CWD#"$PROJ_COPY"}/vendor/composer/installed.json"
+    if [ -e "$f" ] || [ -L "$f" ]; then
+      _hgr_composer_aphit "$f" "the project's vendor/composer/installed.json could not be read" || return 1
+    fi
+  fi
+  case "$_HGR_COMPOSER_HIT" in
+    '') return 0 ;;
+    N$'\t'*) UNCHECKED_REASON="plugin '${_HGR_COMPOSER_HIT#N?}' $_HGR_COMPOSER_AP_OLD" ;;
+    *) UNCHECKED_REASON="plugin '${_HGR_COMPOSER_APW%%$'\n'*}' $_HGR_COMPOSER_AP_OLD" ;;
+  esac
+  return 1
+}
+
+# _hgr_composer_apafter <count> — the same plugins in the resolved tree: one
+# that arrives with this add runs at install (php-http/discovery then adds
+# packages of its own) and stops; otherwise none can act, and
+# _HGR_COMPOSER_APNOTES gets the dim lines that say so.
+_hgr_composer_apafter() {
+  local p how hint names="" n=0 w="" wn=0
+  _HGR_COMPOSER_APNOTES=()
+  [ -n "$_HGR_COMPOSER_APN$_HGR_COMPOSER_APW" ] || return 0
+  _hgr_composer_aphit "$PROJ_NEW_LOCK" "composer wrote a lockfile the check cannot read" || return 1
+  if [ -n "$_HGR_COMPOSER_HIT" ]; then
+    p="${_HGR_COMPOSER_HIT#?$'\t'}"
+    how="in allow-plugins"; hint=""
+    case "$_HGR_COMPOSER_HIT" in
+      W*) how="in allow-plugins ('${_HGR_COMPOSER_APW%%$'\n'*}')"; hint=", ahead of the wildcard entry" ;;
+    esac
+    UNCHECKED_REASON="plugin '$p' arrives with this install (one of the $1 packages of the checked tree) and this project allows it $how; it runs at install and may add packages the check cannot see; not covered"
+    if [ "$p" = php-http/discovery ]; then
+      UNCHECKED_HINT="to make the result predictable, set \"$p\": false in config.allow-plugins of composer.json$hint, or require the HTTP client and PSR-17 factory packages yourself (such as symfony/http-client and nyholm/psr7)"
+    else
+      UNCHECKED_HINT="to make the result predictable, set \"$p\": false in config.allow-plugins of composer.json$hint if this project does not need the plugin"
+    fi
+    return 1
+  fi
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    names="${names:+$names, }'$p'"; n=$((n + 1))
+  done <<EOF
+$_HGR_COMPOSER_APN
+EOF
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    w="${w:+$w, }'$p'"; wn=$((wn + 1))
+  done <<EOF
+$_HGR_COMPOSER_APW
+EOF
+  if [ "$n" -eq 1 ]; then
+    _HGR_COMPOSER_APNOTES+=("plugin $names is $_HGR_COMPOSER_AP_ABSENT; it cannot act")
+  elif [ "$n" -gt 1 ]; then
+    _HGR_COMPOSER_APNOTES+=("plugins $names are $_HGR_COMPOSER_AP_ABSENT; they cannot act")
+  fi
+  if [ "$wn" -gt 0 ]; then
+    _HGR_COMPOSER_APNOTES+=("Composer plugins are allowed in this project by $w, but none outside the known harmless ones is installed or part of this install; none can act")
+  fi
   return 0
 }
 
@@ -681,6 +811,8 @@ hg_resolve_composer() {
   _HGR_COMPOSER_PIN=""
   if [ "$PROJ_MODE" = project ]; then
     _hgr_composer_content "$PROJ_COPY_CWD/composer.json" || return 1
+    # Allowed plugins: installed ones stop now, arriving ones after the resolve.
+    _hgr_composer_apbefore || return 1
     # The Symfony pin (D§16.3 (b)): applied to the copy, or a stop.
     if [ "$_HGR_COMPOSER_FLEX" = 1 ] || [ -n "${SYMFONY_REQUIRE:-}" ]; then
       _hgr_composer_flexpin || return 1
@@ -779,6 +911,10 @@ hg_resolve_composer() {
     UNCHECKED_REASON="composer wrote a lockfile without packages; there is no tree to check"
     return 1
   fi
+  _HGR_COMPOSER_APNOTES=()
+  if [ "$PROJ_MODE" = project ]; then
+    _hgr_composer_apafter "$min" || return 1
+  fi
 
   TREE_LOCKS=("$PROJ_NEW_LOCK")
   TREE_MIN=("$min")
@@ -799,6 +935,7 @@ hg_resolve_composer() {
     if [ -n "$_HGR_COMPOSER_PIN" ]; then
       TREE_NOTES+=("Symfony packages limited to $_HGR_COMPOSER_PIN, as the Flex plugin does at install (extra.symfony.require)")
     fi
+    TREE_NOTES+=(${_HGR_COMPOSER_APNOTES[@]+"${_HGR_COMPOSER_APNOTES[@]}"})
     TREE_NOTES+=("$_HGR_COMPOSER_NOTE_AGAIN")
   else
     TREE_WHERE="no composer.json in this folder: resolved in an empty project — Composer picked the newest mutually compatible versions, as installing here would"

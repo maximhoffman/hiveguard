@@ -689,6 +689,120 @@ cd "$SB/work" || exit 1
 rm -rf "$P"
 
 # ============================================================================
+# 7c. an allowed plugin that is installed nowhere (D§16.3, 2026-12-04): it
+#     cannot act, so it no longer stops; one arriving with the add does
+# ============================================================================
+AP_OLD="is allowed in this project; the check runs without plugins and cannot tell whether it changes what is installed"
+AP_NOTE1="plugin 'php-http/discovery' is allowed by the project but not installed and not part of this install; it cannot act"
+AP_LATE="plugin 'php-http/discovery' arrives with this install (one of the 3 packages of the checked tree) and this project allows it in allow-plugins; it runs at install and may add packages the check cannot see; not covered"
+AP_HINT_DISC="to make the result predictable, set \"php-http/discovery\": false in config.allow-plugins of composer.json, or require the HTTP client and PSR-17 factory packages yourself (such as symfony/http-client and nyholm/psr7)"
+DISC='{"name":"php-http/discovery","version":"1.21.0","type":"composer-plugin","dist":{"type":"zip","url":"https://api.github.com/repos/php-http/discovery/zipball/x"}}'
+APLUG='{"name":"acme/plug","version":"1.0.0","type":"composer-plugin","dist":{"type":"zip","url":"https://api.github.com/repos/acme/plug/zipball/x"}}'
+AFLEX='{"name":"symfony/flex","version":"v2.12.0","type":"composer-plugin","dist":{"type":"zip","url":"https://api.github.com/repos/symfony/flex/zipball/x"}}'
+jq --argjson p "$DISC" '.packages += [$p]' "$HG_FIX/composer-project-after.lock.json" > "$SB/fx/ap-after-disc.lock.json"
+jq --argjson p "$APLUG" '.packages += [$p]' "$HG_FIX/composer-project-after.lock.json" > "$SB/fx/ap-after-plug.lock.json"
+jq --argjson p "$AFLEX" '.packages += [$p]' "$HG_FIX/composer-project-after.lock.json" > "$SB/fx/ap-after-flex.lock.json"
+jq --argjson p "$DISC" '.packages += [$p]' "$HG_FIX/composer-project-before.lock.json" > "$SB/fx/ap-before-disc.lock.json"
+jq --argjson p "$DISC" '."packages-dev" = [$p | .name = "PHP-HTTP/Discovery"]' "$HG_FIX/composer-project-before.lock.json" > "$SB/fx/ap-before-disc-dev.lock.json"
+jq --argjson p "$APLUG" '.packages += [$p]' "$HG_FIX/composer-project-before.lock.json" > "$SB/fx/ap-before-plug.lock.json"
+jq --argjson p "$AFLEX" '.packages += [$p]' "$HG_FIX/composer-project-before.lock.json" > "$SB/fx/ap-before-flex.lock.json"
+AP_DISC='{"require":{"psr/log":"^1.1"},"config":{"allow-plugins":{"php-http/discovery":true,"symfony/runtime":true}}}'
+
+# apcase label composer.json before-lock|"" resolved-lock expect [needle] [env]
+#   expect: run (checked, with needle as a dim note when given), stop (before
+#   Composer), late (after the resolution: Composer ran once, no install)
+apcase() {
+  local _l="$1" _j="$2" _b="$3" _r="$4" _x="$5" _n="${6:-}" _e="${7:-}"
+  cd "$SB/work" && newproj "$P" "$_b" && cd "$P"
+  printf '%s\n' "$_j" > "$P/composer.json"
+  [ -z "${AP_VENDOR:-}" ] || { mkdir -p "$P/vendor/composer" && printf '%s\n' "$AP_VENDOR" > "$P/vendor/composer/installed.json"; }
+  cz "$_r" 0
+  jq -r '.packages[] | "1 \(.name) \(.version)"' "$_r" > "$SB/spec-ap"
+  [ -z "$_b" ] || jq -r '.packages[] | "2 \(.name) \(.version)"' "$_b" >> "$SB/spec-ap"
+  stub_osv 0 "$SB/spec-ap"
+  if [ -n "$_e" ]; then
+    env "$_e" PATH="$HG_TEST_PATH" bash "$SB/bin/safe-add" composer monolog/monolog > "$SB/add.out" 2> "$SB/add.err"; ADD_RC=$?
+    ADD_OUT="$(_add_strip < "$SB/add.out")"
+  else
+    run_add composer monolog/monolog
+  fi
+  case "$_x" in
+    run)
+      check "7c $1: the check runs" "[ \"\$ADD_RC\" = 0 ] && has 'checked and clean' \"\$ADD_OUT\""
+      if [ -n "$_n" ]; then check "7c $1: the note" "has \"\$_n\" \"\$ADD_OUT\""
+      else check "7c $1: no plugin note" "! has 'it cannot act' \"\$ADD_OUT\" && ! has 'none can act' \"\$ADD_OUT\""; fi ;;
+    stop)
+      check "7c $1: exit 3" 3 "$ADD_RC"
+      _px="NOT CHECKED — $_n"
+      check "7c $1: reason" "has \"\$_px\" \"\$ADD_OUT\""
+      check "7c $1: stub not run" 0 "$(stub_calls composer)" ;;
+    late)
+      check "7c $1: exit 3" 3 "$ADD_RC"
+      _px="NOT CHECKED — $_n"
+      check "7c $1: reason" "has \"\$_px\" \"\$ADD_OUT\""
+      check "7c $1: resolved once, nothing installed" 1 "$(stub_calls composer)"
+      check "7c $1: nothing installed line" "has \"\$L_NOTHING\" \"\$ADD_OUT\"" ;;
+  esac
+  rm -rf "$P/vendor"
+}
+B="$HG_FIX/composer-project-before.lock.json"
+A="$HG_FIX/composer-project-after.lock.json"
+
+# absent from the lock and from the resolved tree: runs, with the note
+apcase "discovery allowed, installed nowhere" "$AP_DISC" "$B" "$A" run "$AP_NOTE1"
+AP_DIM="$(printf '\033[2m')$AP_NOTE1"
+check "7c discovery allowed, installed nowhere: the note is dim" "grep -q -F -e \"\$AP_DIM\" \"\$SB/add.out\""
+apcase "key in capitals, installed nowhere" '{"config":{"allow-plugins":{"PHP-HTTP/Discovery":true}}}' "$B" "$A" run "plugin 'php-http/discovery' is allowed by the project but not installed and not part of this install; it cannot act"
+apcase "two allowed, installed nowhere: one note" '{"config":{"allow-plugins":{"php-http/discovery":true,"acme/plug":true}}}' "$B" "$A" run "plugins 'php-http/discovery', 'acme/plug' are allowed by the project but not installed and not part of this install; they cannot act"
+apcase "only inert plugins: no note" '{"config":{"allow-plugins":{"symfony/runtime":true,"composer/installers":true}}}' "$B" "$A" run ""
+# present in the project's lock (packages or packages-dev, any case): stops as before
+apcase "discovery in the lock" "$AP_DISC" "$SB/fx/ap-before-disc.lock.json" "$SB/fx/ap-after-disc.lock.json" stop "plugin 'php-http/discovery' $AP_OLD"
+apcase "discovery in packages-dev, other case" "$AP_DISC" "$SB/fx/ap-before-disc-dev.lock.json" "$A" stop "plugin 'php-http/discovery' $AP_OLD"
+# installed in vendor/ although the lock does not list it: Composer loads plugins from there
+AP_VENDOR="{\"packages\":[$DISC],\"dev\":true,\"dev-package-names\":[]}" \
+  apcase "discovery in vendor/composer/installed.json" "$AP_DISC" "$B" "$A" stop "plugin 'php-http/discovery' $AP_OLD"
+AP_VENDOR="[$DISC]" apcase "discovery in a Composer 1 installed.json" "$AP_DISC" "$B" "$A" stop "plugin 'php-http/discovery' $AP_OLD"
+AP_VENDOR='{"packages":[{"name":"psr/log","version":"1.1.4","type":"library"}]}' \
+  apcase "installed.json without it" "$AP_DISC" "$B" "$A" run "$AP_NOTE1"
+AP_VENDOR='{not json' apcase "installed.json unreadable" "$AP_DISC" "$B" "$A" stop "the project's vendor/composer/installed.json could not be read"
+# where vendor/ may lie elsewhere, absence cannot be shown: stops as before
+apcase "own vendor-dir" '{"config":{"vendor-dir":"lib","allow-plugins":{"php-http/discovery":true}}}' "$B" "$A" stop "plugin 'php-http/discovery' $AP_OLD"
+apcase "COMPOSER_VENDOR_DIR" "$AP_DISC" "$B" "$A" stop "plugin 'php-http/discovery' $AP_OLD" "COMPOSER_VENDOR_DIR=lib"
+# no composer.lock: stops as before (what is installed cannot be told from a lock)
+apcase "no composer.lock" "$AP_DISC" "" "$A" stop "plugin 'php-http/discovery' $AP_OLD"
+# the project is itself a plugin: stops as before
+apcase "root package is a plugin" '{"type":"composer-plugin","config":{"allow-plugins":{"php-http/discovery":true}}}' "$B" "$A" stop "plugin 'php-http/discovery' $AP_OLD"
+# arrives with the package being added: stops after the resolution
+apcase "discovery arrives with the add" "$AP_DISC" "$B" "$SB/fx/ap-after-disc.lock.json" late "$AP_LATE"
+check "7c discovery arrives: the discovery hint" "has \"\$AP_HINT_DISC\" \"\$ADD_OUT\""
+apcase "another plugin arrives" '{"config":{"allow-plugins":{"acme/plug":true}}}' "$B" "$SB/fx/ap-after-plug.lock.json" late "plugin 'acme/plug' arrives with this install (one of the 3 packages of the checked tree) and this project allows it in allow-plugins; it runs at install and may add packages the check cannot see; not covered"
+check "7c another plugin arrives: the generic hint" "has 'to make the result predictable, set \"acme/plug\": false in config.allow-plugins of composer.json if this project does not need the plugin' \"\$ADD_OUT\""
+# --allow-unchecked installs as for any other stop
+cd "$SB/work" && newproj "$P" "$B" && cd "$P"
+printf '%s\n' "$AP_DISC" > "$P/composer.json"
+cz "$SB/fx/ap-after-disc.lock.json" 0
+stub_osv 0 "$SB/spec-after-1"
+run_add composer --allow-unchecked monolog/monolog
+check "7c discovery arrives, --allow-unchecked: exit 0" 0 "$ADD_RC"
+check "7c discovery arrives, --allow-unchecked: installs the user's words" "$(printf 'require\nmonolog/monolog\n')" "$(cat "$STUBS/composer.argv.2" 2>/dev/null)"
+
+# wildcards: every plugin counts as allowed; any non-inert plugin installed or arriving stops
+AP_W="Composer plugins are allowed in this project by '*', but none outside the known harmless ones is installed or part of this install; none can act"
+apcase "'*': true, no plugin anywhere" '{"config":{"allow-plugins":{"*":true}}}' "$B" "$A" run "$AP_W"
+apcase "allow-plugins true, no plugin anywhere" '{"config":{"allow-plugins":true}}' "$B" "$A" run "$AP_W"
+apcase "pattern, no plugin anywhere" '{"config":{"allow-plugins":{"symfony/*":true}}}' "$B" "$A" run "Composer plugins are allowed in this project by 'symfony/*', but none outside the known harmless ones is installed or part of this install; none can act"
+apcase "'*': true, only inert flex in the lock" '{"config":{"allow-plugins":{"*":true}}}' "$SB/fx/ap-before-flex.lock.json" "$SB/fx/ap-after-flex.lock.json" run "$AP_W"
+apcase "'*': true, a plugin in the lock" '{"config":{"allow-plugins":{"*":true}}}' "$SB/fx/ap-before-plug.lock.json" "$SB/fx/ap-after-plug.lock.json" stop "plugin '*' $AP_OLD"
+apcase "pattern of another vendor, a plugin in the lock (any plugin counts)" '{"config":{"allow-plugins":{"symfony/*":true}}}' "$SB/fx/ap-before-plug.lock.json" "$SB/fx/ap-after-plug.lock.json" stop "plugin 'symfony/*' $AP_OLD"
+apcase "allow-plugins not a table, a plugin in the lock" '{"config":{"allow-plugins":"yes"}}' "$SB/fx/ap-before-plug.lock.json" "$SB/fx/ap-after-plug.lock.json" stop "plugin '*' $AP_OLD"
+apcase "'*': true, discovery arrives" '{"config":{"allow-plugins":{"*":true}}}' "$B" "$SB/fx/ap-after-disc.lock.json" late "plugin 'php-http/discovery' arrives with this install (one of the 3 packages of the checked tree) and this project allows it in allow-plugins ('*'); it runs at install and may add packages the check cannot see; not covered"
+apcase "'*': true with extra.bamarni-bin, bin plugin locked" '{"config":{"allow-plugins":{"*":true}},"extra":{"bamarni-bin":{"forward-command":true}}}' \
+  "$(jq '.packages += [{"name":"bamarni/composer-bin-plugin","version":"1.8.2","type":"composer-plugin","dist":{"type":"zip","url":"https://api.github.com/repos/b/c/zipball/x"}}]' "$B" > "$SB/fx/ap-before-bin.lock.json"; printf '%s' "$SB/fx/ap-before-bin.lock.json")" "$A" stop "plugin '*' $AP_OLD"
+apcase "'*': true, no lock" '{"config":{"allow-plugins":{"*":true}}}' "" "$A" stop "plugin '*' $AP_OLD"
+cd "$SB/work" || exit 1
+rm -rf "$P"
+
+# ============================================================================
 # 8. global Composer configuration (each alone)
 # ============================================================================
 gcase() {  # label file content expect(stop|run) [needle]
