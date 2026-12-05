@@ -90,6 +90,20 @@ _hg_guard_nchk() {
 }
 _hg_guard_warn() { _hg_guard_say 33 "⚠ hiveguard: $1"; }
 
+# _hg_guard_absent <program> — 0 (and the shell's own "command not found"
+# words; the caller returns 127) when no executable of that name is on PATH
+# beyond this guard's function: the guard then says nothing of its own.
+_hg_guard_absent() {
+  if [ -n "${ZSH_VERSION:-}" ]; then
+    whence -p "$1" >/dev/null 2>&1 && return 1
+    printf 'zsh: command not found: %s\n' "$1" >&2
+  else
+    type -P "$1" >/dev/null 2>&1 && return 1
+    printf '%s: command not found\n' "$1" >&2
+  fi
+  return 0
+}
+
 # _hg_guard_list <subcommand> <args…> — hiveguard's list, in bash. It is
 # told the reasons already shown and hands new ones back on fd 3.
 _hg_guard_list() {
@@ -252,6 +266,7 @@ _hg_guard_run_extra() {
 _hg_guard_node() {
   local mgr="$1" rc a g="" prev="" yv="" ykind=""
   shift
+  _hg_guard_absent "$mgr" && return 127
   if ! _hg_guard_maybe "$mgr" "$@"; then command "$mgr" "$@"; return $?; fi
   if _hg_guard_in_add; then command "$mgr" "$@"; return $?; fi
   _hg_guard_list check-command "$mgr" "$@"; rc=$?
@@ -324,6 +339,7 @@ _hg_guard_node() {
 _hg_guard_pip() {
   local mgr="$1" rc report
   shift
+  _hg_guard_absent "$mgr" && return 127
   case "${1:-}" in
     install) ;;
     -V|--version|-h|--help) [ $# = 1 ] && { command "$mgr" "$@"; return $?; } ;;
@@ -366,6 +382,7 @@ _hg_guard_pip() {
 # read by the check; an unreadable shape says "not checked".
 _hg_guard_go() {
   local rc prc a sub="" sub2="" skip="" cdir=""
+  _hg_guard_absent go && return 127
   for a in "$@"; do
     if [ -n "$skip" ]; then cdir="$a"; skip=""; continue; fi
     case "$a" in
@@ -402,6 +419,7 @@ _hg_guard_go() {
 # --- cargo: the list has no crates; RustSec does ------------------------------
 _hg_guard_cargo() {
   local rc
+  _hg_guard_absent cargo && return 127
   case "${1:-}" in
     add|install|update|build)
       if command -v cargo-audit >/dev/null 2>&1; then

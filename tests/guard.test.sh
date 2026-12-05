@@ -404,6 +404,17 @@ check "pip, no plan: a bidi control in a file name is shown as ?" 'has "requirem
 unset PIPFAIL
 rm -rf "$P/req.txt" "$P/more.txt" "$P/reqs"
 
+# --- a manager that is not installed (a bare Mac has pip3, no pip) ---------------
+for mg in pip npm pnpm yarn bun go cargo; do
+  reset_all
+  OUT="$(cd "$P" && PATH="$SB/sysbin" bash --norc --noprofile -c '. "$1"; shift; "$@"' bash "$GUARD" "$mg" install six 2>&1)"; RC=$?
+  check "bash: $mg not installed: the shell's answer only, exit 127" "127|$mg: command not found" "$RC|$OUT"
+  if [ -n "$ZSH" ]; then
+    OUT="$(cd "$P" && PATH="$SB/sysbin" "$ZSH" -f -c 'source "$1"; shift; "$@"' zsh "$GUARD" "$mg" install six 2>&1)"; RC=$?
+    check "zsh: $mg not installed: the shell's answer only, exit 127" "127|zsh: command not found: $mg" "$RC|$OUT"
+  fi
+done
+
 # --- go -------------------------------------------------------------------------
 gb bash go get example.com/evil@v1.2.3
 check "go: a listed module version stops before go runs" "2|0" "$RC|$(stub_calls go)"
