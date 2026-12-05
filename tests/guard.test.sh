@@ -342,14 +342,65 @@ gb bash pip install -r missing.txt requests
 check "pip, no plan: an unreadable requirement file is named" "0|2" "$RC|$(stub_calls pip)"
 check "… in the partial line" 'has "partly checked: only the packages named (requests) were checked" && has "; requirement file missing.txt could not be read, NOT checked;"'
 own b.json "$(entry pypi some-py 1.0 2.0)"
-gb bash pip install some_py requests
-check "pip, no plan: some versions listed, none asked → named in the partial line" "0|2" "$RC|$(stub_calls pip)"
+printf 'some_py\n' > "$P/req.txt"
+gb bash pip install -r req.txt requests
+check "pip, no plan: some versions listed, none asked (in a file) → named in the partial line" "0|2" "$RC|$(stub_calls pip)"
 check "… the version pip picks was not checked" 'has "; some versions of some_py are on the list (1.0, 2.0): the version pip picks was NOT checked (to check first: hiveguard add pip some_py);"'
 rm -f "$LIST/b.json"
 gb bash pip install ./pkg
 check "pip, no plan, nothing named: today's not-checked line, installs as typed" "0|2|install ./pkg" "$RC|$(stub_calls pip)|$(argv_of pip 2)"
 check "… says why" 'has "⚠ hiveguard: not checked: pip could not compute an install plan (--dry-run --report needs pip 23 or later); pip installs as typed"'
 check "… nothing partial" '! has "partly checked"'
+# review fix wave: short bundles, abbreviations, line ends, versions, bounds
+printf 'bad-all\n' > "$P/req.txt"
+gb bash pip install -Ur req.txt
+check "pip, no plan: -Ur FILE (a bundle ending in r) reads the file and stops" "2|1" "$RC|$(stub_calls pip)"
+gb bash pip install -qrreq.txt
+check "pip, no plan: -qrFILE stops" "2|1" "$RC|$(stub_calls pip)"
+gb bash pip install --requirem req.txt
+check "pip, no plan: an unambiguous abbreviation of --requirement stops" "2|1" "$RC|$(stub_calls pip)"
+gb bash pip install --req req.txt requests
+check "pip, no plan: an ambiguous abbreviation: the file is never a checked name" "0|2" "$RC|$(stub_calls pip)"
+check "… both named as NOT checked" 'has "not checkable by name, NOT checked: option --req, req.txt (after --req)" && has "packages named (requests)"'
+gb bash pip install -Zx req.txt requests
+check "pip, no plan: an unknown bundle: the next argument is named, not checked" 'has "NOT checked: option -Zx, req.txt (after -Zx)" && has "packages named (requests)"'
+printf 'bad-all\r\nrequests\r\n' > "$P/req.txt"
+gb bash pip install -r req.txt
+check "pip, no plan: CRLF line ends" "2|1" "$RC|$(stub_calls pip)"
+printf '\357\273\277bad-all\n' > "$P/req.txt"
+gb bash pip install -r req.txt
+check "pip, no plan: a UTF-8 BOM" "2|1" "$RC|$(stub_calls pip)"
+printf 'bad\\\n-all\n' > "$P/req.txt"
+gb bash pip install -r req.txt
+check "pip, no plan: a continuation joins with nothing" "2|1" "$RC|$(stub_calls pip)"
+gb bash pip install Evil_Py==1.0.0
+check "pip, no plan: ==1.0.0 when 1.0 is listed (trailing .0) stops" "2|1" "$RC|$(stub_calls pip)"
+check "… names the listed version" 'has "  ✖ Evil_Py@1.0 is on hiveguard'"'"'s list"'
+gb bash pip install Evil_Py==2.0
+check "pip, no plan: another exact version: the listed ones are named" "0|2" "$RC|$(stub_calls pip)"
+check "… in the partial line" 'has "none listed for every version or for the version asked" && has "; some versions of Evil_Py are on the list (1.0): the version asked is not one of them as written"'
+gb bash pip install 'evil-py==1.0;python_version>"3"'
+check "pip, no plan: a marker on the command line keeps the version" "2|1" "$RC|$(stub_calls pip)"
+gb bash pip install 'evil-py == 1.0'
+check "pip, no plan: spaces on the command line keep the version" "2|1" "$RC|$(stub_calls pip)"
+printf '${PKG}==1.0\nrequests\n' > "$P/req.txt"
+gb bash pip install -r req.txt
+check "pip, no plan: an environment variable in a line is named as not checked" 'has "NOT checked: \${PKG}==1.0"'
+awk 'BEGIN { for (i = 0; i < 3000; i++) printf "pkg-%d==1.%d ; python_version > \"3\"  # c\n", i, i }' > "$P/req.txt"
+t0=$(date +%s); gb bash pip install -r req.txt; t1=$(date +%s)
+check "pip, no plan: a 3,000-line file in at most 3 s" "0|yes" "$RC|$([ $((t1 - t0)) -le 3 ] && echo yes || echo "no ($((t1 - t0)) s)")"
+check "… counted" 'has "pkg-7, and 2992 more)"'
+mkdir -p "$P/reqs"
+gb bash pip install -r reqs
+check "pip, no plan, no names, an unreadable file: the not-checked line names it" 'has "⚠ hiveguard: not checked: pip could not compute an install plan (--dry-run --report needs pip 23 or later); requirement file reqs could not be read; pip installs as typed"'
+own b.json "$(entry pypi some-py 1.0 2.0)"
+gb bash pip install some_py
+check "pip, no plan: the some-versions warning once" "1" "$(printf '%s\n' "$OUT" | grep -c 'some versions')"
+rm -f "$LIST/b.json"
+gb bash pip install requests -e a -e b -e c -e d -e e -e f -e g
+check "pip, no plan: the not-checked items are bounded" 'has "NOT checked: -e a, -e b, -e c, -e d, -e e, and 2 more;"'
+gb bash pip install requests -r "$(printf 'x\342\200\256y.txt')"
+check "pip, no plan: a bidi control in a file name is shown as ?" 'has "requirement file x?y.txt could not be read"'
 unset PIPFAIL
 rm -rf "$P/req.txt" "$P/more.txt" "$P/reqs"
 

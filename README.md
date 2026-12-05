@@ -343,9 +343,12 @@ straight through; `gem` and `composer` are not wrapped.
   only the packages named (…) were checked …; their dependencies were NOT checked: pip
   could not compute an install plan (…); for a full check, upgrade pip: python -m pip
   install -U pip; pip installs as typed`. It also names what could not be checked by
-  name (`-e`, paths, URLs, requirement files it could not read) and names with only
-  some versions listed. With nothing checkable by name (`pip install ./pkg`) it stays
-  `not checked`. Only `pip` itself is wrapped: `pip3`, `python -m pip`, `uv add` and
+  name (`-e`, paths, URLs, `${VAR}` lines, an option it cannot read and the argument
+  after it, requirement files it could not read) and names with only some versions
+  listed. An exact version also matches its trailing-zero forms (`==1.0.0` is stopped
+  when `1.0` is listed); other spellings are compared as written. With nothing
+  checkable by name (`pip install ./pkg`) it stays `not checked`, naming any
+  requirement file it could not read. Only `pip` itself is wrapped: `pip3`, `python -m pip`, `uv add` and
   `uv pip install` are not. **go**: `go
   get`, `go install`, `go mod tidy` and `go mod download` only (the named modules first,
   then `go.mod`, except after `go install`, which builds outside the project); `go build` and every other command are untouched. **cargo**: `cargo
