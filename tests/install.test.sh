@@ -34,6 +34,10 @@ hasnt() {  # label needle haystack
        in:         [$3]" ;; *) ok "$1" ;; esac
 }
 
+# The installer reads these; a caller's values must never leak in (one could
+# make it create a real folder, or find the real Homebrew tools).
+unset HIVEGUARD_COMPROMISED HIVEGUARD_TOOL_PATH HIVEGUARD_INSTALL_SEARCH_DIRS
+
 T="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
 
@@ -49,9 +53,17 @@ done
 # stubs: present tools are no-op scripts that must never be asked to install
 mk_stub() { printf '#!/bin/sh\nexit 0\n' > "$1/$2"; chmod +x "$1/$2"; }
 
-run_install() {  # stubdir → sets OUT, RC; HOME is fresh per run
+# The installer also looks in the Homebrew folders the other scripts add
+# (/opt/homebrew/bin …). Those hold the real jq/osv-scanner on a dev machine,
+# so every run points that search at an empty folder
+# (HIVEGUARD_INSTALL_SEARCH_DIRS) unless a test gives its own;
+# HIVEGUARD_TOOL_PATH stays unset unless a test gives one.
+mkdir -p "$T/empty"
+run_install() {  # stubdir [tool_path] [search_dirs] → sets OUT, RC; fresh HOME
   export HOME="$T/home.$1"; mkdir -p "$HOME"
-  OUT="$(PATH="$T/stubs.$1:$T/sys" HIVEGUARD_COMPROMISED_DOWNLOAD=0 \
+  OUT="$(if [ -n "${2:-}" ]; then export HIVEGUARD_TOOL_PATH="$2"; fi
+    PATH="$T/stubs.$1:$T/sys" HIVEGUARD_COMPROMISED_DOWNLOAD=0 \
+    HIVEGUARD_INSTALL_SEARCH_DIRS="${3:-$T/empty}" \
     "$HG/install.sh" --no-agent --no-strict </dev/null 2>&1)"; RC=$?
 }
 
@@ -86,7 +98,9 @@ run_install nojq
 [ "$RC" -ne 0 ] && ok "A3 non-zero exit when jq (required) is missing (rc=$RC)" \
   || bad "A3 exit 0 although jq (required) is missing"
 has "A3 names jq as missing" "jq missing" "$OUT"
-has "A3 asks to re-run" "re-run" "$OUT"
+has "A3 asks to re-run the installer by its full path" "re-run $HG/install.sh" "$OUT"
+has "A3 says nothing was linked" "nothing was linked" "$OUT"
+hasnt "A3 does not claim nothing changed (update has already pulled)" "or changed" "$OUT"
 has "A3 gives the install command" "brew install jq" "$OUT"
 hasnt "A3 does not reach the linking step" "Linking hiveguard" "$OUT"
 [ -e "$HOME/bin/hiveguard" ] && bad "A3 hiveguard was linked anyway" \
@@ -101,6 +115,43 @@ run_install noosv
 has "A4 install command for osv-scanner" "brew install osv-scanner" "$OUT"
 hasnt "A4 jq is not listed as missing" "jq missing" "$OUT"
 has "A4 optional gh still mentioned" "brew install gh" "$OUT"
+
+# ── A5. tools only in a folder given via HIVEGUARD_TOOL_PATH ─────────────────
+mkdir -p "$T/stubs.tp" "$T/tp"
+for s in brew gh; do mk_stub "$T/stubs.tp" "$s"; done
+for s in jq osv-scanner; do mk_stub "$T/tp" "$s"; done
+run_install tp "$T/tp"
+check "A5 jq/osv-scanner found via HIVEGUARD_TOOL_PATH: exit 0" 0 "$RC"
+hasnt "A5 nothing reported missing" "missing" "$OUT"
+[ -L "$HOME/bin/hiveguard" ] && ok "A5 hiveguard linked" || bad "A5 hiveguard not linked"
+
+# ── A6. tools only in the Homebrew folders (not on the caller's PATH) ────────
+mkdir -p "$T/stubs.hb" "$T/hb1" "$T/hb2"
+mk_stub "$T/hb1" jq
+for s in osv-scanner brew gh; do mk_stub "$T/hb2" "$s"; done
+run_install hb "" "$T/hb1:$T/hb2"
+check "A6 tools in the Homebrew folders are found: exit 0" 0 "$RC"
+hasnt "A6 nothing reported missing" "missing" "$OUT"
+[ -L "$HOME/bin/hiveguard" ] && ok "A6 hiveguard linked" || bad "A6 hiveguard not linked"
+
+# ── A7. Homebrew itself missing (jq, osv-scanner present) ────────────────────
+mkdir -p "$T/stubs.nobrew"
+for s in jq osv-scanner; do mk_stub "$T/stubs.nobrew" "$s"; done
+run_install nobrew
+check "A7 exit 0 with brew and gh missing (both optional)" 0 "$RC"
+bl="$(printf '%s\n' "$OUT" | grep 'brew not installed' || true)"
+has "A7 brew line says what hiveguard uses it for" "changelogs" "$bl"
+hasnt "A7 brew line drops the vague wording" "brew install commands" "$bl"
+gl="$(printf '%s\n' "$OUT" | grep 'gh not installed' || true)"
+has "A7 gh hint says Homebrew is needed first" "install Homebrew first" "$gl"
+
+# ── A8. jq missing and Homebrew missing ──────────────────────────────────────
+mkdir -p "$T/stubs.nobrewjq"
+mk_stub "$T/stubs.nobrewjq" osv-scanner
+run_install nobrewjq
+[ "$RC" -ne 0 ] && ok "A8 non-zero exit" || bad "A8 exit 0 although jq is missing"
+has "A8 jq hint says Homebrew is needed first" \
+  "install Homebrew first (https://brew.sh), then: brew install jq" "$OUT"
 
 # ── B. hiveguard --version without git and without VERSION ───────────────────
 mkdir -p "$T/src"; cp -R "$HG/bin" "$T/src/bin"
