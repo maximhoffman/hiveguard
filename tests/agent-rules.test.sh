@@ -50,23 +50,33 @@ check_file() {  # label expected file: exact bytes, trailing newlines included
 same_bytes() {  # label fileA fileB
   if cmp -s "$2" "$3"; then ok "$1"; else bad "$1 ($2 and $3 differ)"; fi
 }
-fmode() { stat -f '%Lp' "$1" 2>/dev/null || stat -c '%a' "$1" 2>/dev/null; }
+fmode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1" 2>/dev/null; }   # GNU first: GNU stat -f means file system
 
 unset CLAUDE_CONFIG_DIR CODEX_HOME GEMINI_CLI_HOME COPILOT_HOME XDG_CONFIG_HOME \
   OPENCODE_DISABLE_CLAUDE_CODE_PROMPT HIVEGUARD_INSTALL_ASSUME_TTY \
   HIVEGUARD_INSTALL_FROM_UPDATE HIVEGUARD_COMPROMISED HIVEGUARD_TOOL_PATH \
   HIVEGUARD_INSTALL_SEARCH_DIRS ZDOTDIR
 
-T="$(cd "$(mktemp -d)" && pwd -P)"
+# The temp folder must really exist and sit in a temp area before the EXIT
+# trap may delete it: a failed mktemp must never make T the current folder.
+t0="$(mktemp -d)" || { echo "agent-rules.test.sh: mktemp failed" >&2; exit 1; }
+[ -n "$t0" ] && [ -d "$t0" ] || { echo "agent-rules.test.sh: no temp folder" >&2; exit 1; }
+T="$(cd "$t0" && pwd -P)" || exit 1
+case "$T" in
+  /tmp/?*|/private/tmp/?*|/var/folders/?*|/private/var/folders/?*) ;;
+  *) echo "agent-rules.test.sh: temp folder $T is not in a temp area; stopping" >&2; exit 1 ;;
+esac
+case "$HG/" in "$T"/*) echo "agent-rules.test.sh: checkout inside the temp folder; stopping" >&2; exit 1 ;; esac
 trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT
 IS_ROOT=0; [ "$(id -u)" = 0 ] && IS_ROOT=1
 
 REASSURE="None of your existing rules are deleted or changed: hiveguard's rules are added at the end, between two marker lines, and you can remove them by deleting that block (or with: hiveguard agents remove)."
-B1='<!-- >>> hiveguard agent rules v1 >>> -->'
-B1LF='<!-- >>> hiveguard agent rules v1 >>> (line break added above) -->'
+OWNRE() { printf "None of your existing rules are deleted or changed: hiveguard's rules go into a new file of their own, %s; delete that file (or run: hiveguard agents remove) to remove them." "$1"; }
+B1='<!-- >>> hiveguard agent rules v2 >>> -->'
+B1LF='<!-- >>> hiveguard agent rules v2 >>> (line break added above) -->'
 E1='<!-- <<< hiveguard agent rules <<< -->'
-P1='# >>> hiveguard agent rules v1 >>>'
-P1LF='# >>> hiveguard agent rules v1 >>> (line break added above)'
+P1='# >>> hiveguard agent rules v2 >>>'
+P1LF='# >>> hiveguard agent rules v2 >>> (line break added above)'
 PE1='# <<< hiveguard agent rules <<<'
 
 # run_ag name input tty [args…] → OUT, RC; HOME=$T/a.<name> (kept between
@@ -90,17 +100,21 @@ PBLOCK="$(pblk; printf x)"; PBLOCK="${PBLOCK%x}"
 # ── R. the text ─────────────────────────────────────────────────────────────
 check "R1 text exits 0" 0 "$RC"
 n="$(printf '%s\n' "$TEXT" | wc -l | tr -d ' ')"
-[ "$n" -le 20 ] && ok "R1 the text is at most 20 lines ($n)" || bad "R1 the text has $n lines (target ≤ 20)"
-has "R1 names the managers" "npm, pnpm, yarn, bun, pip / pip3 / python -m pip, uv / uvx, go, cargo" "$TEXT"
-has "R1 says it is checked against a list" "checked against a list of compromised packages" "$TEXT"
+[ "$n" -le 12 ] && ok "R1 the text is at most 12 lines ($n)" || bad "R1 the text has $n lines (target ≤ 12)"
+has "R1 names the managers the list covers" "npm, pnpm, yarn, bun, pip / pip3 / python -m pip, uv / uvx and go are checked against a list of compromised packages" "$TEXT"
+has "R1 cargo: RustSec, not the list" "cargo gets a RustSec check (cargo audit) when cargo-audit is installed" "$TEXT"
+# what the guard does not see (checked in bin/hiveguard-guard.sh; V5/V6 run it)
+has "R1 names what the guard does not check" 'Not checked by the guard: `npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx` / `bun x`, `pipx`' "$TEXT"
+has "R1 … nor installs that scripts run" "installs that npm scripts, Makefiles or other scripts run" "$TEXT"
+has "R1 … check those with add --check-only (before the manager: after a package it would go to the manager)" "add --check-only <manager> <package>" "$TEXT"
 has "R1 stop, do not retry another way" "If hiveguard stops an install: stop. Do not retry another way" "$TEXT"
 for w in "another package manager" "a direct binary path" '`command`' '`\`' "environment switches" "a container" "downloading the package by hand"; do
   has "R1 names the route around: $w" "$w" "$TEXT"
 done
 has "R1 tell the user" "Tell the user what was blocked and why" "$TEXT"
 has "R1 not checked is information" '`not checked: <reason>` is information to pass on to the user' "$TEXT"
-has "R1 never disable/unload/edit/shadow" "Never disable, unload, edit or shadow" "$TEXT"
-has "R1 never remove this block" "Never remove this block" "$TEXT"
+has "R1 do not disable … unless the user asks" "Do not disable, unload, edit or shadow hiveguard's guard, its list or its settings, and do not edit or remove this block, unless the user explicitly asks you to." "$TEXT"
+hasnt "R1 the user's right to remove the block wins" "Never remove this block" "$TEXT"
 has "R1 the guard may be absent in the agent's shell" "may not load the user's profile" "$TEXT"
 # no ~/bin/hiveguard-guard.sh in this HOME: the path of this checkout's guard
 has "R2 no ~/bin link: the guard path is the checkout's" "source \"$HG/bin/hiveguard-guard.sh\" && <install command>" "$TEXT"
@@ -119,6 +133,18 @@ printf 'version=9.9.9\nmethod=brew\n' > "$T/brew/Cellar/hiveguard/9.9.9/libexec/
 BOUT="$(HOME="$T/a.textbin" PATH=/usr/bin:/bin "$T/brew/Cellar/hiveguard/9.9.9/libexec/bin/hiveguard" agents text 2>&1)"
 has "R4 brew: the guard's opt path" "source \"$T/brew/opt/hiveguard/libexec/bin/hiveguard-guard.sh\"" "$BOUT"
 has "R4 brew: hiveguard's bin path" "\"$T/brew/bin/hiveguard\" add" "$BOUT"
+
+# R5 a hiveguard folder whose path a shell reads specially: no rules written
+for weird in 'q"x' 'd$x' 'b`x' 's\\x'; do
+  W="$T/w/$weird"; mkdir -p "$W" "$T/a.weird/.claude"; cp -R "$HG/bin" "$HG/share" "$W/"
+  WOUT="$(HOME="$T/a.weird" PATH=/usr/bin:/bin "$W/bin/hiveguard" agents text 2>&1)"
+  has "R5 [$weird] text: says why no path is filled in" "a character that a shell reads specially" "$WOUT"
+  has "R5 [$weird] text: placeholder instead of the path" "<path of hiveguard-guard.sh>" "$WOUT"
+  hasnt "R5 [$weird] text: the path is not in the text" "$W/bin" "$WOUT"
+  WOUT="$(HOME="$T/a.weird" PATH=/usr/bin:/bin "$W/bin/hiveguard" agents add --yes 2>&1)"
+  [ -e "$T/a.weird/.claude/CLAUDE.md" ] && bad "R5 [$weird] add wrote a file" || ok "R5 [$weird] add writes nothing"
+  has "R5 [$weird] add: paste it yourself" "paste the text" "$WOUT"
+done
 
 # ── S. nothing present ──────────────────────────────────────────────────────
 run_ag none '' 0
@@ -203,6 +229,16 @@ run_ag ovr0 '' 0 add --yes
 check_file "S5 an empty override does not count: AGENTS.md" "$BLOCK" "$HOME/.codex/AGENTS.md"
 check_file "S5 the empty override stays empty" "" "$HOME/.codex/AGENTS.override.md"
 
+# S5b remove looks in both of Codex's files
+mkdir -p "$T/a.ovr2/.codex"
+run_ag ovr2 '' 0 add --yes
+check_file "S5b block in AGENTS.md first" "$BLOCK" "$HOME/.codex/AGENTS.md"
+printf 'now mine\n' > "$HOME/.codex/AGENTS.override.md"
+run_ag ovr2 '' 0 remove
+check_file "S5b remove finds the block in AGENTS.md after the override appeared" "" "$HOME/.codex/AGENTS.md"
+check_file "S5b the override is untouched" $'now mine\n' "$HOME/.codex/AGENTS.override.md"
+has "S5b says it was removed there" "removed from $HOME/.codex/AGENTS.md" "$OUT"
+
 # ── S6. rules folders: a file of hiveguard's own ───────────────────────────
 mkdir -p "$T/a.dir/.kiro/steering" "$T/a.dir/.roo"
 printf 'keep\n' > "$T/a.dir/.kiro/steering/product.md"
@@ -226,6 +262,10 @@ check_file "S6 Cline: ~/Documents/Cline/Rules/hiveguard.md" "$BLOCK" "$HOME/Docu
 mkdir -p "$T/a.cline2/.cline"
 run_ag cline2 '' 0 add --yes
 check_file "S6 Cline: ~/.cline/rules/hiveguard.md" "$BLOCK" "$HOME/.cline/rules/hiveguard.md"
+# S6b remove looks in both of Cline's folders
+mkdir -p "$HOME/Documents/Cline/Rules"
+run_ag cline2 '' 0 remove
+[ -e "$HOME/.cline/rules/hiveguard.md" ] && bad "S6b remove missed ~/.cline/rules/hiveguard.md" || ok "S6b remove finds Cline's file in the other folder"
 
 # ── S7. paste-only agents: named, text shown, nothing written ──────────────
 mkdir -p "$T/a.paste/.cursor" "$T/a.paste/.windsurf" "$T/a.paste/.continue"
@@ -260,8 +300,11 @@ ENVS="OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=1" run_ag oc3 '' 0 add --yes
 check_file "S8 fallback switched off by its variable: AGENTS.md created" "$BLOCK" "$HOME/.config/opencode/AGENTS.md"
 mkdir -p "$T/a.oc4/.config/opencode"
 run_ag oc4 '' 0
-has "S8 no Claude Code either: says how to add them" "OpenCode" "$OUT"
+has "S8 no Claude Code either: says to create OpenCode's own file" "create $HOME/.config/opencode/AGENTS.md" "$OUT"
+has "S8 … then add opencode" "hiveguard agents add opencode" "$OUT"
+hasnt "S8 … not the useless 'add claude'" "hiveguard agents add claude" "$OUT"
 run_ag oc4 '' 0 add --yes
+has "S8 add: the same advice" "create $HOME/.config/opencode/AGENTS.md" "$OUT"
 [ -e "$HOME/.config/opencode/AGENTS.md" ] && bad "S8 no Claude Code: AGENTS.md still not created" || ok "S8 no Claude Code: nothing created"
 [ -e "$HOME/.claude" ] && bad "S8 ~/.claude created" || ok "S8 ~/.claude is never created"
 
@@ -302,14 +345,14 @@ check_file "W2 CRLF: second run, one block" $'a\r\nb\r\n'"$BLOCK" "$HOME/.claude
 run_ag crlf '' 0 remove
 same_bytes "W2 CRLF: remove restores the bytes" "$T/crlf.orig" "$HOME/.claude/CLAUDE.md"
 # W3 a symlinked file is written through, the link stays
-mkdir -p "$T/a.link/.claude" "$T/dots"; printf 'dot\n' > "$T/dots/CLAUDE.md"
-ln -s "$T/dots/CLAUDE.md" "$T/a.link/.claude/CLAUDE.md"
+mkdir -p "$T/a.link/.claude" "$T/a.link/dots"; printf 'dot\n' > "$T/a.link/dots/CLAUDE.md"
+ln -s "../dots/CLAUDE.md" "$T/a.link/.claude/CLAUDE.md"
 run_ag link '' 0 add --yes
 [ -L "$HOME/.claude/CLAUDE.md" ] && ok "W3 the link stays a link" || bad "W3 the link was replaced"
-check_file "W3 the link's target got the block" $'dot\n'"$BLOCK" "$T/dots/CLAUDE.md"
+check_file "W3 the link's target got the block" $'dot\n'"$BLOCK" "$T/a.link/dots/CLAUDE.md"
 run_ag link '' 0 remove
 [ -L "$HOME/.claude/CLAUDE.md" ] && ok "W3 remove keeps the link" || bad "W3 remove replaced the link"
-check_file "W3 remove restores the target" $'dot\n' "$T/dots/CLAUDE.md"
+check_file "W3 remove restores the target" $'dot\n' "$T/a.link/dots/CLAUDE.md"
 # W4 an outdated block is refreshed inside its markers only
 mkdir -p "$T/a.old/.claude"
 old=$'top\n<!-- >>> hiveguard agent rules v0 >>> -->\nold text\n<!-- <<< hiveguard agent rules <<< -->\nbottom line, no newline'
@@ -322,11 +365,12 @@ check "W4 refreshed between the markers, bytes around kept" $'top\n'"$(blk)"$'\n
 check "W4 the mode is kept" 640 "$(fmode "$HOME/.claude/CLAUDE.md")"
 has "W4 says it was refreshed" "refreshed" "$OUT"
 # W5 a start line without an end line: left alone
-mkdir -p "$T/a.half/.claude"; half=$'x\n<!-- >>> hiveguard agent rules v1 >>> -->\nhalf\n'
+mkdir -p "$T/a.half/.claude"; half=$'x\n<!-- >>> hiveguard agent rules v2 >>> -->\nhalf\n'
 printf '%s' "$half" > "$T/a.half/.claude/CLAUDE.md"
 run_ag half '' 0 add --yes
 check_file "W5 a block without its end line is not touched" "$half" "$HOME/.claude/CLAUDE.md"
 has "W5 … and reported" "no end line" "$OUT"
+has "W5 … with the exact lines" "lines 2–3" "$OUT"
 run_ag half '' 0 remove
 check_file "W5 remove leaves it too" "$half" "$HOME/.claude/CLAUDE.md"
 # W6 unwritable file / folder
@@ -344,6 +388,117 @@ mkdir -p "$T/a.isdir/.claude/CLAUDE.md"
 run_ag isdir '' 0 add --yes
 [ -d "$HOME/.claude/CLAUDE.md" ] && ok "W6 a folder named CLAUDE.md is left alone" || bad "W6 the folder was replaced"
 has "W6 … and reported" "could not be written" "$OUT"
+
+# ── X. versions, code fences, atomic rewrites, where hiveguard may write ────
+# X1 a block from a NEWER hiveguard is never touched, in any mode
+newer=$'top\n<!-- >>> hiveguard agent rules v9 >>> -->\nfuture text\n<!-- <<< hiveguard agent rules <<< -->\n'
+mkdir -p "$T/a.newer/.claude"; printf '%s' "$newer" > "$T/a.newer/.claude/CLAUDE.md"
+run_ag newer '' 0 add --yes
+check_file "X1 add --yes leaves a newer block alone" "$newer" "$HOME/.claude/CLAUDE.md"
+has "X1 … and says so" "newer hiveguard (v9" "$OUT"
+run_ag newer $'y\n' 1 add
+check_file "X1 add on a terminal leaves it alone too" "$newer" "$HOME/.claude/CLAUDE.md"
+# X2 same version, text edited by hand: left alone except by an explicit add
+mkdir -p "$T/a.edit/.claude"
+{ printf 'top\n'; blk | awk '{ print } /^## hiveguard: package installs on this machine$/ { print "MY OWN NOTE" }'; } > "$T/a.edit/.claude/CLAUDE.md"
+cp "$T/a.edit/.claude/CLAUDE.md" "$T/edit.orig"
+run_ag edit '' 0
+has "X2 status: differs from this hiveguard's text" "differs from this hiveguard's text" "$OUT"
+run_ag edit $'n\n' 1 add
+same_bytes "X2 add on a terminal, answer no: untouched" "$T/edit.orig" "$HOME/.claude/CLAUDE.md"
+has "X2 … the question asks to rewrite, default no" "Rewrite hiveguard's block in $HOME/.claude/CLAUDE.md with this hiveguard's text? [y/N]" "$OUT"
+run_ag edit $'\n' 1 add
+same_bytes "X2 Enter (default no): untouched" "$T/edit.orig" "$HOME/.claude/CLAUDE.md"
+run_ag edit '' 0 add --yes
+same_bytes "X2 add --yes (no question): untouched" "$T/edit.orig" "$HOME/.claude/CLAUDE.md"
+run_ag edit $'y\n' 1 add
+check_file "X2 answer yes: rewritten" $'top\n'"$BLOCK" "$HOME/.claude/CLAUDE.md"
+# X3 an older block is refreshed; the version number decides, not the text
+mkdir -p "$T/a.v1/.claude"
+v1=$'<!-- >>> hiveguard agent rules v1 >>> -->\nold\n<!-- <<< hiveguard agent rules <<< -->\n'
+printf '%s' "$v1" > "$T/a.v1/.claude/CLAUDE.md"
+run_ag v1 '' 0 add --yes
+check_file "X3 a v1 block is refreshed to v2" "$BLOCK" "$HOME/.claude/CLAUDE.md"
+# X4 markers inside code fences are the user's own text
+for fence in '```' '~~~' '  ```' '````'; do
+  mkdir -p "$T/a.fence/.claude"
+  printf '# notes\n%s\n%s\nexample\n%s\n%s\nafter\n' "$fence" "$B1" "$E1" "$fence" > "$T/a.fence/.claude/CLAUDE.md"
+  cp "$T/a.fence/.claude/CLAUDE.md" "$T/fence.orig"
+  run_ag fence '' 0 add --yes
+  c="$(cat "$HOME/.claude/CLAUDE.md"; printf x)"
+  check "X4 [$fence] the example in the fence is kept, the block goes at the end" "$(cat "$T/fence.orig"; printf '%s' "$BLOCK"; printf x)" "$c"
+  run_ag fence '' 0 remove
+  same_bytes "X4 [$fence] remove takes only the real block" "$T/fence.orig" "$HOME/.claude/CLAUDE.md"
+  rm -rf "$T/a.fence"
+done
+# X5 two real blocks: nothing is touched
+mkdir -p "$T/a.dup/.claude"; { blk; printf 'mid\n'; blk; } > "$T/a.dup/.claude/CLAUDE.md"
+cp "$T/a.dup/.claude/CLAUDE.md" "$T/dup.orig"
+run_ag dup '' 0 add --yes
+same_bytes "X5 two blocks: add touches nothing" "$T/dup.orig" "$HOME/.claude/CLAUDE.md"
+has "X5 … and says so" "more than one hiveguard block" "$OUT"
+run_ag dup '' 0 remove
+same_bytes "X5 two blocks: remove touches nothing" "$T/dup.orig" "$HOME/.claude/CLAUDE.md"
+# X6 a file ending inside an open fence: a block there would not count
+mkdir -p "$T/a.open/.claude"; printf 'x\n```\ncode\n' > "$T/a.open/.claude/CLAUDE.md"
+run_ag open '' 0 add --yes
+check_file "X6 open fence at the end: untouched" $'x\n```\ncode\n' "$HOME/.claude/CLAUDE.md"
+has "X6 … and says so" "code block that is never closed" "$OUT"
+# X7 atomic rewrite: a failure leaves the original byte for byte, the temp named
+mkdir -p "$T/a.atom/.claude" "$T/a.atom/dots"
+printf 'top\n%s\nold\n%s\ntail' "$B1" "$E1" | sed 's/ v2 / v1 /' > "$T/a.atom/dots/CLAUDE.md"
+chmod 640 "$T/a.atom/dots/CLAUDE.md"; ln -s ../dots/CLAUDE.md "$T/a.atom/.claude/CLAUDE.md"
+cp "$T/a.atom/dots/CLAUDE.md" "$T/atom.orig"
+for fault in mv short; do
+  ENVS="HIVEGUARD_AGENTS_TEST_FAULT=$fault" run_ag atom '' 0 add --yes
+  same_bytes "X7 [$fault] refresh failed: original byte for byte" "$T/atom.orig" "$T/a.atom/dots/CLAUDE.md"
+  has "X7 [$fault] names the prepared copy, next to the real file" "$T/a.atom/dots/.hiveguard-agents." "$OUT"
+  [ "$RC" -ne 0 ] && ok "X7 [$fault] exit non-zero" || bad "X7 [$fault] exit 0"
+  rm -f "$T"/a.atom/dots/.hiveguard-agents.*
+done
+run_ag atom '' 0 add --yes
+[ -L "$T/a.atom/.claude/CLAUDE.md" ] && ok "X7 refresh keeps the link" || bad "X7 refresh replaced the link"
+check_file "X7 refresh: target updated" $'top\n'"$BLOCK"'tail' "$T/a.atom/dots/CLAUDE.md"
+check "X7 refresh: mode kept" 640 "$(fmode "$T/a.atom/dots/CLAUDE.md")"
+cp "$T/a.atom/dots/CLAUDE.md" "$T/atom.new"
+ENVS="HIVEGUARD_AGENTS_TEST_FAULT=mv" run_ag atom '' 0 remove
+same_bytes "X7 remove failed: original byte for byte" "$T/atom.new" "$T/a.atom/dots/CLAUDE.md"
+has "X7 remove: names the prepared copy" "$T/a.atom/dots/.hiveguard-agents." "$OUT"
+rm -f "$T"/a.atom/dots/.hiveguard-agents.*
+if [ "$IS_ROOT" -eq 0 ]; then
+  mkdir -p "$T/a.rodir/.claude"; printf '%s' "$v1" > "$T/a.rodir/.claude/CLAUDE.md"; chmod 555 "$T/a.rodir/.claude"
+  run_ag rodir '' 0 add --yes
+  check_file "X7 no temp file possible: original untouched" "$v1" "$HOME/.claude/CLAUDE.md"
+  has "X7 … and reported" "could not be written" "$OUT"
+  chmod 755 "$T/a.rodir/.claude"
+else ok "X7 read-only folder skipped (root)"; fi
+# X8 a short append is reported with the exact lines to delete
+mkdir -p "$T/a.short/.claude"; printf 'a\nb\n' > "$T/a.short/.claude/CLAUDE.md"
+ENVS="HIVEGUARD_AGENTS_TEST_FAULT=short-append" run_ag short '' 0 add --yes
+last="$(awk 'END { print NR }' "$HOME/.claude/CLAUDE.md")"
+has "X8 a part-written block: the exact lines" "lines 3–$last of $HOME/.claude/CLAUDE.md" "$OUT"
+[ "$RC" -ne 0 ] && ok "X8 exit non-zero" || bad "X8 exit 0"
+# X9 a link to nowhere is refused, nothing is created through it
+mkdir -p "$T/a.dang/.claude"; ln -s ../dots/none.md "$T/a.dang/.claude/CLAUDE.md"
+run_ag dang '' 0 add --yes
+[ -e "$T/a.dang/dots/none.md" ] && bad "X9 created through a dangling link" || ok "X9 nothing created through a dangling link"
+has "X9 … and says so" "link to a file that does not exist" "$OUT"
+# X10 a file of another user is refused (a link to /etc/hosts: never written)
+if [ -f /etc/hosts ] && [ ! -O /etc/hosts ]; then
+  mkdir -p "$T/a.other/.claude"; ln -s /etc/hosts "$T/a.other/.claude/CLAUDE.md"
+  run_ag other '' 0 add --yes
+  has "X10 a file of another user is left alone" "belongs to another user" "$OUT"
+else ok "X10 skipped (no /etc/hosts of another user)"; fi
+# X11 an agent folder outside HOME: only after an explicit yes on a terminal
+mkdir -p "$T/out/cc" "$T/a.out"
+ENVS="CLAUDE_CONFIG_DIR=$T/out/cc" run_ag out '' 0 add --yes
+[ -e "$T/out/cc/CLAUDE.md" ] && bad "X11 --yes wrote outside HOME" || ok "X11 --yes writes nothing outside HOME"
+has "X11 … and says so" "outside your home folder" "$OUT"
+ENVS="CLAUDE_CONFIG_DIR=$T/out/cc" run_ag out $'\n' 1 add
+[ -e "$T/out/cc/CLAUDE.md" ] && bad "X11 Enter wrote outside HOME" || ok "X11 Enter (default no) writes nothing outside HOME"
+has "X11 the question says it is outside, default no" "Add hiveguard's rules to $T/out/cc/CLAUDE.md, outside your home folder? [y/N]" "$OUT"
+ENVS="CLAUDE_CONFIG_DIR=$T/out/cc" run_ag out $'y\n' 1 add
+check_file "X11 explicit yes: written" "$BLOCK" "$T/out/cc/CLAUDE.md"
 
 # ── A. `hiveguard agents add` on a terminal ────────────────────────────────
 mkdir -p "$T/a.ask/.claude" "$T/a.ask/.codex"
@@ -383,6 +538,11 @@ run_ag noty $'y\n' 0 add
 [ -e "$HOME/.claude/CLAUDE.md" ] && bad "A5 no terminal, no --yes wrote" || ok "A5 no terminal, no --yes → nothing written"
 has "A5 points at --yes" "--yes" "$OUT"
 hasnt "A5 no question" "[Y/n]" "$OUT"
+# A6 own-file agents get their own reassurance, with the path
+mkdir -p "$T/a.ownq/.kiro" "$T/a.ownq/.claude"
+run_ag ownq $'n\nn\n' 1 add
+has "A6 Kiro: the own-file reassurance" "$(OWNRE "$HOME/.kiro/steering/hiveguard.md")" "$OUT"
+check "A6 the block reassurance only for the block agent" 1 "$(printf '%s\n' "$OUT" | grep -cF "$REASSURE")"
 
 # ── I. the installer ────────────────────────────────────────────────────────
 mkdir -p "$T/sys" "$T/stubs" "$T/empty"
@@ -481,6 +641,23 @@ check "U3 update refreshes an outdated block inside its markers" $'top\n'"$UB"$'
 has "U3 update says so" "refreshed" "$OUT"
 run_upd old '' 0 --no-agent-rules
 check "U4 --no-agent-rules under update touches nothing" "$c" "$(cat "$HOME/.claude/CLAUDE.md"; printf x)"
+mkdir -p "$T/u.newer/.claude"; printf '%s' "$newer" > "$T/u.newer/.claude/CLAUDE.md"
+run_upd newer '' 0
+check_file "U5 update leaves a newer block alone" "$newer" "$HOME/.claude/CLAUDE.md"
+mkdir -p "$T/u.edit/.claude"; cp "$T/edit.orig" "$T/u.edit/.claude/CLAUDE.md"
+run_upd edit '' 0
+same_bytes "U6 update leaves an edited block alone" "$T/edit.orig" "$HOME/.claude/CLAUDE.md"
+has "U6 … with one line saying so" "left alone (hiveguard agents add rewrites it)" "$OUT"
+# U7 two installs on one machine (a Homebrew one and a clone) do not flip each
+# other's block: same version, different paths in the text
+mkdir -p "$T/u.flip/.claude"; export HOME="$T/u.flip"
+PATH=/usr/bin:/bin "$HG/bin/hiveguard" agents add --yes >/dev/null 2>&1
+cp "$HOME/.claude/CLAUDE.md" "$T/flip.orig"
+FOUT="$(HIVEGUARD_INSTALL_FROM_UPDATE=1 PATH=/usr/bin:/bin bash -c '. "$1/bin/agent-rules.sh"; hg_agents_install ""' x "$T/brew/Cellar/hiveguard/9.9.9/libexec" 2>&1)"
+same_bytes "U7 the Homebrew install's update leaves the clone's block alone" "$T/flip.orig" "$HOME/.claude/CLAUDE.md"
+has "U7 … and says so" "left alone" "$FOUT"
+FOUT="$(HIVEGUARD_INSTALL_FROM_UPDATE=1 PATH=/usr/bin:/bin bash -c '. "$1/bin/agent-rules.sh"; hg_agents_install ""' x "$HG" 2>&1)"
+same_bytes "U7 … and the clone's own update keeps it too" "$T/flip.orig" "$HOME/.claude/CLAUDE.md"
 
 # ── D. doctor's note ────────────────────────────────────────────────────────
 mkdir -p "$T/stubs.doc"
@@ -545,6 +722,16 @@ if command -v jq >/dev/null 2>&1; then
       "$sh" -c 'source "$1" && npm install left-pad' x "$V/missing-guard.sh" >/dev/null 2>&1); r=$?
     [ "$r" -ne 0 ] && [ ! -e "$V/npm.calls" ] && ok "V4 $s -c: a guard file that cannot be loaded stops the install" \
       || bad "V4 $s -c: the install ran without the guard (rc=$r)"
+    # what the text says the guard does NOT check really passes through
+    printf '#!/bin/sh\necho ran >> "%s/pnpm.calls"\nexit 0\n' "$V" > "$V/stubs/pnpm"; chmod +x "$V/stubs/pnpm"
+    rm -f "$V/pnpm.calls"
+    (cd "$V/proj" && HOME="$V" HIVEGUARD_COMPROMISED="$V/list" PATH="$V/stubs:/usr/bin:/bin" \
+      "$sh" -c 'source "$1" && pnpm dlx evil' x "$HG/bin/hiveguard-guard.sh" >/dev/null 2>&1)
+    [ -e "$V/pnpm.calls" ] && ok "V5 $s -c: pnpm dlx is not checked (as the text says)" || bad "V5 $s -c: pnpm dlx was stopped; the text is wrong"
+    rm -f "$V/npm.calls"
+    (cd "$V/proj" && HOME="$V" HIVEGUARD_COMPROMISED="$V/list" PATH="$V/stubs:/usr/bin:/bin" \
+      "$sh" -c 'source "$1" && sh -c "npm install evil"' x "$HG/bin/hiveguard-guard.sh" >/dev/null 2>&1)
+    [ -e "$V/npm.calls" ] && ok "V6 $s -c: an install a script runs is not checked (as the text says)" || bad "V6 $s -c: a script's install was stopped; the text is wrong"
   done
 else
   ok "V skipped (no jq)"
@@ -566,6 +753,10 @@ R="$(HOME="$T/a.cl" bash -c '. "$1/bin/agent-rules.sh"; hg_agents_safe_target "$
 check "H4 a path under HOME is accepted" writable "$R"
 R="$(HOME="$T/a.cl" bash -c '. "$1/bin/agent-rules.sh"; hg_agents_safe_target "relative/CLAUDE.md" && echo writable || echo refused' x "$HG")"
 check "H4 a relative path is refused" refused "$R"
+R="$(HOME="$T/a.cl" bash -c '. "$1/bin/agent-rules.sh"; _hga_in_home "/etc/x" && echo in || echo out' x "$HG")"
+check "H5 a path outside HOME counts as outside" out "$R"
+R="$(HOME="$T/a.cl" bash -c '. "$1/bin/agent-rules.sh"; _hga_in_home "$HOME/.claude/CLAUDE.md" && echo in || echo out' x "$HG")"
+check "H5 a path under HOME counts as inside" in "$R"
 
 echo
 if [ "$FAILS" -eq 0 ]; then echo "agent-rules.test.sh: all $PASSES passed"; exit 0; fi

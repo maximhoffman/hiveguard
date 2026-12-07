@@ -205,15 +205,26 @@ hiveguard can add a short set of rules (`share/agent-rules.md`, under 20 lines) 
 agent's **global** instructions. They ask the agent to load the guard in the same command
 before any install (`source "<guard>" && npm install …`), not to install when it cannot be
 loaded, to stop and tell you when hiveguard blocks something instead of retrying another
-way, and never to disable the guard. **These rules are a request to the agent, not an
+way, and not to disable the guard or edit the block unless you ask. They also name what
+the guard does not see (`npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx`, `pipx`, and
+installs run by npm scripts or Makefiles) and ask the agent to check those first with
+`hiveguard add --check-only`. **These rules are a request to the agent, not an
 enforcement: the shell guard is the protection.**
 
 The installer finds the agents present (an agent counts only when its own folder exists)
 and asks once per agent, after saying: *None of your existing rules are deleted or
 changed: hiveguard's rules are added at the end, between two marker lines, and you can
-remove them by deleting that block (or with: hiveguard agents remove).* Without a
-terminal it writes only with `--agent-rules`; `--no-agent-rules` never asks. An update
-never asks and never adds a block; it only refreshes a block of an older version.
+remove them by deleting that block (or with: hiveguard agents remove).* For Kiro, Roo
+Code and Cline it says instead that the rules go into a new file of their own, which you
+delete to remove them. Without a terminal it writes only with `--agent-rules`;
+`--no-agent-rules` never asks.
+
+Versions: the block's start line carries the version of the text. An update never asks
+and never adds a block; it refreshes only a block of an **older** version. A block from a
+newer hiveguard is never touched. A block of the same version whose text differs (edited
+by hand, or written by a second hiveguard install with other paths, e.g. Homebrew and a
+clone) is left alone and reported; only `hiveguard agents add` on a terminal rewrites it,
+after its own question (default no), so two installs never flip each other's block.
 
 **Homebrew installs do not run `install.sh`**, so there the command does it:
 
@@ -240,8 +251,19 @@ hiveguard agents remove       # remove hiveguard's block (nothing else is touche
 
 The block keeps your file byte for byte (a missing final newline or CRLF lines are
 handled, a symlink is written through, the file keeps its permissions) and is never
-added twice. `hiveguard doctor` lists agents found without the rules as a note, never a
-failure.
+added twice. A rewrite goes through a copy next to the file that is moved over it, so a
+failure leaves your file unchanged (the copy's path is printed); an append that stops
+part way names the exact lines to delete. Marker lines inside a fenced code block (an
+example you quote) do not count; two blocks, a start line without an end line, or a file
+ending in an unclosed code fence: nothing is touched, and the run says so. hiveguard
+writes only regular files you own under your home folder; a file outside it (an agent's
+variable or a link leads there) only after a terminal question that says so (default
+no), and a link to nothing is refused. If hiveguard's own folder holds `"`, `$`, a
+backtick, a backslash or a line break, no file is written and you paste the text
+yourself. `remove` also looks in Codex's other file and Cline's other rules folder.
+OpenCode without a `~/.claude` folder: create `~/.config/opencode/AGENTS.md` (empty is
+enough), then `hiveguard agents add opencode`. `hiveguard doctor` lists agents found
+without the rules as a note, never a failure.
 
 A source install pulls the required tools yourself:
 

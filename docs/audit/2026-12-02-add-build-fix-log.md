@@ -1180,3 +1180,36 @@ Implementation choices:
   twice), lets a clean package through, and that a missing guard file stops
   the install.
 - Tests: tests/agent-rules.test.sh (227 checks).
+
+Fix wave after the Opus review (7 Dec 2026), text and markers now v2:
+- Version rule: only a block with a LOWER version is refreshed (every mode).
+  A newer one is never touched. Same version, different text = edited (or
+  written by another install with other paths): left alone with one line;
+  rewritten only by `hiveguard agents add` on a terminal after its own
+  question, default no. `--yes` does not rewrite it either (a deliberate
+  choice: a hand edit is only overwritten after a question that says so).
+  Homebrew + clone on one machine no longer flip the block (tested).
+- Markers count only at the start of a line and outside fenced code (``` or
+  ~~~, indented too); the single real block is the one. Two blocks, a half
+  block or a file ending in an open fence: nothing touched, said so.
+- Atomic rewrites: copy in the resolved target's folder, its mode, size
+  checked, `mv` over the resolved target (a link stays a link); on failure
+  the file is byte-identical and the copy's path is printed. An append is one
+  `cat` of a prepared copy; a short append names the exact line range.
+- Targets: regular files the user owns, under $HOME; outside $HOME only after
+  an explicit terminal question (default no), never with --yes or in the
+  installer; a dangling link is refused; remove refuses outside $HOME.
+- Paths go into the text through ENVIRON; a hiveguard folder with `"`, `$`,
+  backtick, backslash or newline gives paste-only with a clear line.
+- remove looks in both Codex files and both Cline folders. OpenCode without
+  ~/.claude: advise creating ~/.config/opencode/AGENTS.md. Own-file agents
+  get their own reassurance sentence.
+- Text: last line replaced per the review; a line names what the guard does
+  not see (npx, npm exec, pnpm dlx, yarn dlx, bunx / bun x, pipx, installs
+  run by npm scripts or Makefiles: the guard's functions are not exported)
+  and asks for `hiveguard add --check-only <manager> <package>` (the flag
+  must come before the package, else it goes to the manager). Correction
+  found while checking: cargo is not compared with the list, it gets
+  `cargo audit` when cargo-audit is installed; the text now says so.
+- Test temp folder: mktemp checked, must resolve under a temp area, trap set
+  only after that (MUST-FIX 5). Tests: 319 checks.
