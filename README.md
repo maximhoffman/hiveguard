@@ -77,8 +77,8 @@ of installs typed in the terminal against hiveguard's list of compromised packag
 plan; with an older pip only the packages named (on the command and in `-r` files) are
 checked, and the guard says so.  ⁴ the named modules
 before, `go.mod` after.  ⁵ only the packages named on the command (and in `-r` files),
-never their dependencies, and the guard says so; before `uv sync` and `uv run` the
-project's whole `uv.lock` is checked; `uv lock` is not.  ² "full tree" = the manager's own resolver works out everything
+never their dependencies, and the guard says so; before `uv sync`, `uv run`, `uv add`
+and `uv remove` the project's whole `uv.lock` is checked; `uv lock` is not.  ² "full tree" = the manager's own resolver works out everything
 the install would bring and OSV scans all of it, not only the package you named. What a
 clean answer still does not cover is listed under
 [What a clean answer does not cover](#what-a-clean-answer-does-not-cover).
@@ -599,7 +599,7 @@ Sourced in `~/.zshrc` (bash works too), the guard wraps `npm`, `pnpm`, `yarn`, `
   with nothing said and no process started first; so do `uv --version` and `--help`.
   A script with a `#!/usr/bin/env -S uv run --script` line starts uv directly, not
   through the shell, and is not guarded.
-- **uv sync, uv run: the project's `uv.lock`** (owner decision, 7 Dec 2026). Before
+- **uv sync, uv run, uv add, uv remove: the project's `uv.lock`** (owner decision, 7 Dec 2026). Before
   `uv sync` and `uv run`, the name and version of every entry in the `uv.lock` uv may
   install from are checked against the list, so cloning someone's project and typing
   `uv run main.py` stops before uv installs a listed package (exit 2, uv not run; the
@@ -617,6 +617,17 @@ Sourced in `~/.zshrc` (bash works too), the guard wraps `npm`, `pnpm`, `yarn`, `
   - without them: one dim line, `hiveguard: uv.lock checked, none of N packages listed;
     uv may update the lock before installing, and what it adds is not checked (exactly
     this lock: uv sync --locked)` (`uv run`: once per shell).
+
+  **`uv add` and `uv remove` get the same check** (8 Dec 2026): by default they update
+  the lock and then install the project's environment from it, every locked package
+  included, so they are treated as `uv sync`: the same project discovery, the same
+  stop (`uv add stopped before anything was installed: found in uv.lock:`), the same
+  lines (`--locked` / `UV_LOCKED`: the green one; otherwise the dim one, without the
+  "exactly this lock" hint, as adding or removing changes the lock by design), and a
+  full check every time. `uv add` checks the packages it names first; a listed name
+  stops it before the lock is read. Not checked, as uv then neither locks nor syncs:
+  `--no-sync`, `--frozen`, `--script <file>` (the script's metadata, not the project),
+  and `UV_NO_SYNC` / `UV_FROZEN` set true.
 
   The project is the first folder from where uv starts (the current folder as the
   system resolves it, symlinks followed; or `--directory` / `--project`, or
@@ -664,11 +675,13 @@ Sourced in `~/.zshrc` (bash works too), the guard wraps `npm`, `pnpm`, `yarn`, `
   --dry-run`, `--check`, `--script`, and `UV_NO_SYNC` / `UV_NO_PROJECT` set true
   (both read by uv 0.13.13; `1`/`true`/`yes`/`on` is true, `0`/`false`/`no`/`off`
   false, and an empty value or `2` makes uv stop with an error).
-  `uv run --with` gets both checks; one block if either finds a listed package.
+  `uv run --with` and `uv add` get both checks, the names first; one block if either
+  finds a listed package. The names line ("… uv runs as typed") is held until the lock
+  has not stopped the command, then said just before the lock's line.
   **Not covered** by this check: whatever uv adds when it updates the lock in an
   ordinary `uv sync` / `uv run` (a changed constraint, a new dependency or member, an
   upgrade, another index or config): use `--frozen` / `--locked` or `hiveguard add
-  uv`; `uv add` / `uv remove` (they re-lock; `hiveguard add uv` covers them); a PEP 723
+  uv` (for `uv add` / `uv remove`, which always re-lock: `hiveguard add uv`); a PEP 723
   script's own dependencies; what a git, URL or file entry holds; and a lock written
   in TOML spellings uv itself does not produce (refused as unreadable, not parsed).
 - **go**: `go

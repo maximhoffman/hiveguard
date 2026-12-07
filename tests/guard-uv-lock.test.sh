@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # tests/guard-uv-lock.test.sh — the shell guard's uv.lock check (owner
-# decision, 7 Dec 2026): before `uv sync` and `uv run`, the project's uv.lock
-# is checked against hiveguard's list of compromised packages. uv and uvx are
-# stubs on a PATH with no real manager; the list is a fixture folder in the
-# sandbox; no network. Bash and zsh.
+# decision, 7 Dec 2026): before `uv sync` and `uv run` (and `uv add` / `uv
+# remove`, 8 Dec 2026), the project's uv.lock is checked against
+# hiveguard's list of compromised packages. uv and uvx are stubs on a PATH
+# with no real manager; the list is a fixture folder in the sandbox; no
+# network. Bash and zsh.
 #
 # Usage: bash tests/guard-uv-lock.test.sh
 set -uo pipefail
@@ -307,7 +308,7 @@ for sh in ${HG_TEST_SHELLS:-bash zsh}; do
   mkproj "$P" bad-all@0.3.0
   gl $sh "$P" "uv run --with six x.py"
   check "$sh: --with <clean> and a listed lock entry: stopped" "2|0" "$RC|$UV"
-  check "$sh: … the names line, then one block" 'has "only the packages named (six) were checked" && [ "$(lines "COMPROMISED PACKAGE")" = 1 ] && has "uv run stopped before anything was installed: found in uv.lock"'
+  check "$sh: … one block alone: the names line (\"uv runs as typed\") is held back when the lock stops" '! has "only the packages named (six) were checked" && ! has "uv runs as typed" && [ "$(lines "COMPROMISED PACKAGE")" = 1 ] && has "uv run stopped before anything was installed: found in uv.lock"'
   gl $sh "$P" "uv run --with evil-py==1.0 x.py"
   check "$sh: --with <listed> and a listed lock entry: one block" "2|0|1" "$RC|$UV|$(lines "COMPROMISED PACKAGE")"
 
@@ -961,6 +962,80 @@ EOF
   mkproj "$P" bad-all@0.3.0
   UV_NO_PROJECT=1 gl $sh "$P" "uv run x.py"
   check "$sh: UV_NO_PROJECT=1 uv run (listed lock): no line, uv runs" "0|1|0|[run][x.py]" "$RC|$UV|$RD|$OUT"
+
+  # --- uv add, uv remove: the same uv.lock check as uv sync (8 Dec 2026) ---------------------
+  rm -f "$CACHE"
+  mkproj "$P" six@1.16.0 bad-all@0.3.0
+  for c in "uv add six" "uv add --group dev six" "uv add --dev six" "uv add --optional net six" "uv add --package proj six" \
+           "uv add --bounds exact six" "uv --color never add six" "uv add --locked six" "uv remove six" "uv remove --group dev six" \
+           "uv remove --dev six" "uv -q remove --optional net six" "UV_NO_SYNC=0 uv remove six"; do
+    gl $sh "$P" "$c"
+    check "$sh: $c, listed in uv.lock: stopped, uv not run" "2|0" "$RC|$UV"
+  done
+  gl $sh "$P" "uv add six"
+  check "$sh: uv add: the named package first (one reader call), then the lock (a second)" "2" "$RD"
+  check "$sh: … the block names uv add and the lock" 'has "uv add stopped before anything was installed: found in uv.lock" && has "✖ bad-all@0.3.0 is on" && [ "$(lines "✖")" = 1 ]'
+  check "$sh: … stopped by the lock: the block alone, no line saying uv runs" '! has "uv runs as typed" && ! has "partly checked" && ! has "⚠"'
+  printf '%s\n' "$OUT" > "$SB/out-block-add-$sh.txt"
+  gl $sh "$P" "uv run -w six x.py"
+  check "$sh: uv run -w six, listed lock: stopped, the block alone (no line saying uv runs)" \
+    '[ "$RC|$UV|$RD" = "2|0|2" ] && has "uv run stopped before anything was installed" && ! has "uv runs as typed"'
+  gl $sh "$P" "uv remove six"
+  check "$sh: uv remove: the block names uv remove" 'has "uv remove stopped before anything was installed: found in uv.lock" && [ "$RD" = 1 ]'
+  gl $sh "$P/sub" "uv add --group dev six"
+  check "$sh: uv add from a subdirectory: the lock is named by its path" '[ "$RC|$UV" = "2|0" ] && has "found in $P/uv.lock"'
+  for c in "uv --project $P add six" "uv add --project $P six" "uv --directory $P remove six" "uv remove --directory=$P six"; do
+    gl $sh "$OUTSIDE" "$c"
+    check "$sh: from outside, $c: stopped" "2|0" "$RC|$UV"
+  done
+  gl $sh "$P" "uv add bad-all"
+  check "$sh: uv add <listed name> (listed lock too): stopped by the name, before the lock is read" \
+    '[ "$RC|$UV|$RD" = "2|0|1" ] && has "uv add stopped before anything was downloaded:" && ! has "found in uv.lock"'
+  # where uv add / remove do not sync: no lock check (uv add still checks its names)
+  printf 'print(1)\n' > "$P/s.py"
+  for c in "uv add --no-sync six" "uv add --frozen six" "uv add --script s.py six" "uv add --script=s.py six" \
+           "UV_NO_SYNC=1 uv add six" "UV_FROZEN=true uv add six" "uv add --help"; do
+    gl $sh "$P" "$c"
+    check "$sh: $c (listed lock): runs, no lock check" '[ "$RC|$UV" = "0|1" ] && ! has "uv.lock" && [ "$RD" -le 1 ]'
+  done
+  for c in "uv remove --no-sync six" "uv remove --frozen six" "uv remove --script s.py six" "UV_NO_SYNC=yes uv remove six" \
+           "UV_FROZEN=1 uv remove six" "uv remove -h"; do
+    gl $sh "$P" "$c"
+    check "$sh: $c (listed lock): runs, nothing read, silent" '[ "$RC|$UV|$RD" = "0|1|0" ] && ! has "hiveguard"'
+  done
+  # options that take a value: the value word is skipped, not read as an option
+  for c in "add -m --frozen six" "add -c --no-sync six" "add -r --frozen" "add --tag --no-sync six" "add --rev --frozen six" \
+           "add --branch --frozen six" "add --marker --frozen six" "add --optional --frozen six" "add --requirements --frozen" \
+           "add --constraints --frozen six" "remove --group --frozen six" "remove --package --no-sync six"; do
+    gl $sh "$P" "_hg_guard_uv_lock_wants $c; echo \"w=\$?\""
+    check "$sh: lock wanted for uv $c (the option's value is skipped)" "w=0" "$OUT"
+  done
+  gl $sh "$P" '_hg_guard_uv_lock_wants run -m --frozen x; echo "w=$? f=$HG_UVL_FROZEN"'
+  check "$sh: uv run -m (--module, no value) --frozen x: -m takes no value, --frozen read as strict" "w=0 f=1" "$OUT"
+  # a clean lock: the uv sync lines
+  rm -f "$CACHE"
+  mkproj "$P" six@1.16.0 rich@13.0.0
+  INFOADD="hiveguard: uv.lock checked, none of 2 packages listed; uv may update the lock before installing, and what it adds is not checked"
+  gl $sh "$P" "uv remove rich"
+  check "$sh: clean lock, uv remove: runs, one dim line and nothing else" \
+    '[ "$RC|$UV" = "0|1" ] && has "$INFOADD" && ! has "exactly this lock" && [ "$(lines "hiveguard")" = 1 ] && ! has "✓" && ! has "⚠"'
+  printf '%s\n' "$OUT" > "$SB/out-info-remove-$sh.txt"
+  gl $sh "$P" "uv add six"
+  check "$sh: clean lock, uv add six: runs; one line per check (the names, then the lock)" \
+    '[ "$RC|$UV" = "0|1" ] && [ "$(lines "partly checked: only the packages named (six)")" = 1 ] && [ "$(lines "$INFOADD")" = 1 ] && [ "$(lines "hiveguard")" = 2 ]'
+  check "$sh: … the names line first, then the lock's, then uv" \
+    '[ "$(printf "%s\n" "$OUT" | grep -n -e "partly checked: only the packages named" -e "uv.lock checked" -e "^\[add\]" | cut -d: -f1 | tr "\n" " ")" = "1 2 3 " ]'
+  printf '%s\n' "$OUT" > "$SB/out-info-add-$sh.txt"
+  gl $sh "$P" "uv remove rich; uv remove rich"
+  check "$sh: uv remove twice: checked twice (as uv sync), the dim line twice" "2|2|2" "$UV|$RD|$(lines "$INFOADD")"
+  for c in "uv remove --locked rich" "UV_LOCKED=1 uv remove rich"; do
+    gl $sh "$P" "$c"
+    check "$sh: clean lock, $c (strict): one green line, as uv sync --locked" \
+      '[ "$RC|$UV" = "0|1" ] && has "✓ hiveguard: checked uv.lock (2 packages) against its list of compromised packages: none listed" && [ "$(lines "hiveguard")" = 1 ]'
+  done
+  # outside a project: nothing read, no process before uv
+  gl $sh "$OUTSIDE" "uv remove six"
+  check "$sh: outside a project, uv remove six: untouched, no process before uv" "0|1|0|0" "$RC|$UV|$RD|$ST"
 done
 
 # --- inside hiveguard add: stand aside ----------------------------------------------------
@@ -983,7 +1058,7 @@ for c in "uv sync" "uv run x.py"; do
 done
 
 # the exact lines, for the report
-for f in block-run block-sync green info nolock git; do
+for f in block-run block-sync block-add green info info-add info-remove nolock git; do
   [ -f "$SB/out-$f-bash.txt" ] && { echo "--- $f"; grep -v '^\[' "$SB/out-$f-bash.txt"; }
 done
 add_done

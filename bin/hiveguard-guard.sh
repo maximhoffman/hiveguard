@@ -58,7 +58,12 @@
 #                         package (uv lock, …). --script and inline-metadata
 #                         scripts: one dim "not checked" line for the
 #                         script's own dependencies.
-#   go                    `go get`, `go install`, `go mod tidy|download`: the
+#   uv add, uv remove     the same uv.lock check as `uv sync`, with the same
+#                         lines, as they lock and then install the project
+#                         from it (8 Dec 2026); `uv add` checks the packages
+#                         it names first. Skipped silently with --no-sync,
+#                         --frozen, --script, UV_NO_SYNC or UV_FROZEN set.
+#   go                   `go get`, `go install`, `go mod tidy|download`: the
 #                         modules named on the command before, go.mod after;
 #                         every other go command is untouched.
 # Flags before the subcommand (`npm --prefix x install …`, `npm -g i …`) and
@@ -140,12 +145,26 @@ _hg_guard_absent() {
 # _hg_guard_list <subcommand> <args…> — hiveguard's list, in bash. It is
 # told the reasons already shown and hands new ones back on fd 3.
 _hg_guard_list() {
-  local hg_new hg_rc
+  local hg_new hg_rc hg_all hg_col
+  HG_GUARD_HELD=""
   if [ ! -x "$HG_GUARD_DIR/compromised-list" ]; then
     _hg_guard_nchk "hiveguard's list reader is missing ($HG_GUARD_DIR/compromised-list)"
     return 2
   fi
-  { hg_new="$(HIVEGUARD_GUARD_SEEN="${HG_GUARD_SEEN-}" HIVEGUARD_GUARD_NOTES=3 "$HG_GUARD_DIR/compromised-list" "$@" 3>&1 1>&4 4>&-)"; hg_rc=$?; } 4>&1
+  if [ -n "${HG_GUARD_HOLD-}" ]; then
+    # held: what the reader says (stderr) is kept in HG_GUARD_HELD for the
+    # caller to print later, in colour when stderr is a terminal. One capture,
+    # no file: the notes (fd 3) come first, as the reader writes them, then
+    # \001 rc \001 and the held text, printed once the reader has ended.
+    if [ -t 2 ]; then hg_col=1; else hg_col="${HIVEGUARD_COLOR-}"; fi
+    { hg_all="$( { hg_new="$(HIVEGUARD_GUARD_SEEN="${HG_GUARD_SEEN-}" HIVEGUARD_GUARD_NOTES=3 HIVEGUARD_COLOR="$hg_col" "$HG_GUARD_DIR/compromised-list" "$@" 2>&1 3>&5 1>&4)"; printf '\001%s\001%s' "$?" "$hg_new"; } 5>&1)"; } 4>&1
+    hg_new="${hg_all%%$'\001'*}"; hg_all="${hg_all#*$'\001'}"
+    hg_rc="${hg_all%%$'\001'*}"; HG_GUARD_HELD="${hg_all#*$'\001'}"
+    case "$hg_rc" in ''|*[!0-9]*) hg_rc=2 ;; esac
+    hg_new="${hg_new%$'\n'}"
+  else
+    { hg_new="$(HIVEGUARD_GUARD_SEEN="${HG_GUARD_SEEN-}" HIVEGUARD_GUARD_NOTES=3 "$HG_GUARD_DIR/compromised-list" "$@" 3>&1 1>&4 4>&-)"; hg_rc=$?; } 4>&1
+  fi
   [ -z "$hg_new" ] || HG_GUARD_SEEN="${HG_GUARD_SEEN-}$hg_new
 "
   return "$hg_rc"
@@ -505,8 +524,8 @@ _hg_guard_go() {
 # "partly checked" line says their dependencies were NOT checked (uv resolves
 # them itself; the guard never asks uv for a plan, as resolving can build
 # source distributions). Commands that name no package (uv lock, uv run
-# without --with, …) skip this check; `uv sync` and `uv run` then get the
-# uv.lock check below.
+# without --with, …) skip this check; `uv sync`, `uv run`, `uv add` and
+# `uv remove` then get the uv.lock check below.
 # _hg_guard_uv_wants <uv|uvx> <args…> — 0 when the command may name packages
 # to install, and goes to the check (which answers 4 for "names none"). Only
 # string tests: a pass-through starts no process before uv.
@@ -563,14 +582,20 @@ _hg_guard_uv_wants() {
   return 1
 }
 
-# --- uv sync, uv run: the project's uv.lock (owner decision, 7 Dec 2026) ------
-# Before `uv sync` and `uv run`, every package and version in the uv.lock that
-# uv may install from is checked against the list (bin/compromised-list
-# check-uv-lock): a listed one stops the command (exit 2, uv not run).
+# --- uv sync, uv run, uv add, uv remove: the project's uv.lock ----------------
+# (owner decision, 7 Dec 2026; uv add / uv remove since 8 Dec 2026, as they
+# lock and then sync the project's environment from uv.lock too)
+# Before `uv sync`, `uv run`, `uv add` and `uv remove`, every package and
+# version in the uv.lock that uv may install from is checked against the list
+# (bin/compromised-list check-uv-lock): a listed one stops the command (exit
+# 2, uv not run). `uv add` checks the packages it names first (above); a
+# listed one stops it before the lock is read. Add and remove say what
+# `uv sync` says.
 # Skipped silently where uv does not install from the lock: `uv run --no-sync
 # | --no-project | --script`, a .py script with a PEP 723 block, `uv sync
-# --dry-run | --check | --script`, --help, and UV_NO_SYNC / UV_NO_PROJECT set
-# true. The folder uv starts in is taken as the system resolves it (symlinks
+# --dry-run | --check | --script`, `uv add|remove --no-sync | --frozen |
+# --script`, --help, UV_NO_SYNC / UV_NO_PROJECT set true for run, and
+# UV_NO_SYNC / UV_FROZEN set true for add / remove. The folder uv starts in is taken as the system resolves it (symlinks
 # followed), as uv does. Outside a project (no pyproject.toml from there up to
 # /) nothing is looked at beyond those tests. The lock is checked as it is on
 # disk: whether uv will update it first is not predicted (owner decision, 7 Dec
@@ -655,26 +680,28 @@ _hg_guard_uv_inline() {
   done < "$1"
   return 1
 }
-# _hg_guard_uv_long <option word> — a long option of uv (global, sync, run):
-# HG_UVL_SKIP=1 when it takes the next word as its value (uv 0.13's option
-# tables for uv, uv run and uv sync, as the CLI reference lists them on
-# 5 Dec 2026, and the global --python-preference; --directory and --project
-# are read by the caller). An option missing here only makes the guard read
+# _hg_guard_uv_long <option word> — a long option of uv (global, sync, run,
+# add, remove): HG_UVL_SKIP=1 when it takes the next word as its value (uv
+# 0.13's option tables for uv, uv run and uv sync, as the CLI reference lists
+# them on 5 Dec 2026, those of uv add / uv remove as it lists them on 8 Dec
+# 2026, and the global --python-preference; --directory and --project are
+# read by the caller). An option missing here only makes the guard read
 # its value as the command: an extra check or the dim line, never less.
 _hg_guard_uv_long() {
   local n="${1%%=*}"
   HG_UVL_SKIP=""
   case "$1" in *=*) return 0 ;; esac
   case "$n" in
-    --allow-insecure-host|--trusted-host|--cache-dir|--color|--config-file|--config-setting|--config-settings|--config-settings-package|--default-index|--env-file|--exclude-newer|--exclude-newer-package|--extra|--extra-index-url|--find-links|--fork-strategy|--group|--index|--index-strategy|--index-url|--keyring-provider|--link-mode|--no-binary-package|--no-build-isolation-package|--no-build-package|--no-editable-package|--no-extra|--no-group|--no-install-package|--no-sources-package|--only-group|--output-format|--package|--prerelease|--prerelease-package|--python|--python-platform|--python-preference|--refresh-package|--reinstall-package|--resolution|--upgrade-group|--upgrade-package|--with|--with-editable|--with-requirements)
+    --allow-insecure-host|--trusted-host|--cache-dir|--color|--config-file|--config-setting|--config-settings|--config-settings-package|--default-index|--env-file|--exclude-newer|--exclude-newer-package|--extra|--extra-index-url|--find-links|--fork-strategy|--group|--index|--index-strategy|--index-url|--keyring-provider|--link-mode|--no-binary-package|--no-build-isolation-package|--no-build-package|--no-editable-package|--no-extra|--no-group|--no-install-package|--no-sources-package|--only-group|--output-format|--package|--prerelease|--prerelease-package|--python|--python-platform|--python-preference|--refresh-package|--reinstall-package|--resolution|--upgrade-group|--upgrade-package|--with|--with-editable|--with-requirements|--optional|--rev|--tag|--branch|--bounds|--marker|--requirements|--requirement|--constraints|--constraint)
       HG_UVL_SKIP=1 ;;
   esac
   return 0
 }
-# _hg_guard_uv_short <letters> — a bundle of uv's short options (without the
-# dash): no-value letters, then at most one that takes a value (the rest of
-# the word, or the next word: HG_UVL_SKIP=1). 1 for -h / -V, 3 for -s (run:
-# a script).
+# _hg_guard_uv_short <letters> [sub-command] — a bundle of uv's short options
+# (without the dash): no-value letters, then at most one that takes a value
+# (the rest of the word, or the next word: HG_UVL_SKIP=1). 1 for -h / -V, 3
+# for -s (run: a script). For `add`, -r (requirements), -c (constraints) and
+# -m (marker) take a value too (in `uv run`, -m is --module and takes none).
 _hg_guard_uv_short() {
   local s="$1" c
   HG_UVL_SKIP=""
@@ -684,12 +711,13 @@ _hg_guard_uv_short() {
       h|V) return 1 ;;
       s) return 3 ;;
       C|P|f|i|p|w) [ -n "$s" ] || HG_UVL_SKIP=1; return 0 ;;
+      r|c|m) if [ "${2-}" = add ]; then [ -n "$s" ] || HG_UVL_SKIP=1; return 0; fi ;;
     esac
   done
   return 0
 }
-# _hg_guard_uv_lock_wants <uv arguments…> — 0 when the command is a `uv sync`
-# or `uv run` that installs from a project found on disk. Sets HG_UVL_SUB,
+# _hg_guard_uv_lock_wants <uv arguments…> — 0 when the command is a `uv sync`,
+# `uv run`, `uv add` or `uv remove` that installs from a project found on disk. Sets HG_UVL_SUB,
 # HG_UVL_D0 (the first folder with a pyproject.toml, from where uv starts
 # upward; physical), HG_UVL_FROZEN (1 with --frozen / --locked / UV_FROZEN /
 # UV_LOCKED: strict) and HG_UVL_KEY (folder, sub-command, strict, list;
@@ -715,19 +743,26 @@ _hg_guard_uv_lock_wants() {
       -h|--help|-V|--version) return 1 ;;
       --*) _hg_guard_uv_long "$a"; [ -z "$HG_UVL_SKIP" ] || skip=1 ;;
       -?*) _hg_guard_uv_short "${a#-}"; [ $? = 1 ] && return 1; [ -z "$HG_UVL_SKIP" ] || skip=1 ;;
-      run|sync) sub="$a"; break ;;
-      init|add|remove|version|lock|export|tree|format|check|audit|tool|python|pip|venv|build|publish|cache|self|auth|workspace|generate-shell-completion|help) return 1 ;;
+      run|sync|add|remove) sub="$a"; break ;;
+      init|version|lock|export|tree|format|check|audit|tool|python|pip|venv|build|publish|cache|self|auth|workspace|generate-shell-completion|help) return 1 ;;
       *) ;;      # the value of an option the guard does not know: read on
     esac
   done
-  case "$sub" in sync|run) ;; *) return 1 ;; esac
+  case "$sub" in sync|run|add|remove) ;; *) return 1 ;; esac
   # UV_NO_SYNC and UV_NO_PROJECT: both read by uv 0.13.13 (checked in a VM,
-  # 7 Dec 2026); a value uv rejects (empty, 2) makes uv stop with an error
-  if [ "$sub" = run ]; then
-    _hg_guard_uv_true "${UV_NO_SYNC-}" && return 1
-    _hg_guard_uv_true "${UV_NO_PROJECT-}" && return 1
-  fi
-  # uv's own options, up to the command word or `--` (run)
+  # 7 Dec 2026); a value uv rejects (empty, 2) makes uv stop with an error.
+  # uv add / uv remove read UV_NO_SYNC and UV_FROZEN (CLI reference, 8 Dec
+  # 2026): with either they neither lock nor sync.
+  case "$sub" in
+    run)
+      _hg_guard_uv_true "${UV_NO_SYNC-}" && return 1
+      _hg_guard_uv_true "${UV_NO_PROJECT-}" && return 1 ;;
+    add|remove)
+      _hg_guard_uv_true "${UV_NO_SYNC-}" && return 1
+      _hg_guard_uv_true "${UV_FROZEN-}" && return 1 ;;
+  esac
+  # uv's own options, up to the command word or `--` (run); for add and
+  # remove the words that are not options are the packages: read on
   while [ $# -gt 0 ]; do
     a="$1"; shift
     case "$skip" in
@@ -738,6 +773,10 @@ _hg_guard_uv_lock_wants() {
     case "$sub:$a" in
       *:--) [ "$sub" = run ] && cmd="${1-}"; break ;;
       sync:--script|sync:--script=*|run:--script) HG_UVL_SCRIPT=1; return 1 ;;
+      # add / remove: the script's metadata, not the project; --frozen and
+      # --no-sync: no lock, no sync (uv installs nothing)
+      add:--script|add:--script=*|remove:--script|remove:--script=*) return 1 ;;
+      add:--frozen|add:--no-sync|remove:--frozen|remove:--no-sync) return 1 ;;
       *:-h|*:--help|sync:--dry-run|sync:--check|run:--no-sync|run:--no-project) return 1 ;;
       *:--frozen|*:--locked) frozen=1 ;;
       *:--directory) skip=dir ;;
@@ -745,7 +784,7 @@ _hg_guard_uv_lock_wants() {
       *:--project) skip=proj ;;
       *:--project=*) proj="${a#*=}" ;;
       *:--*) _hg_guard_uv_long "$a"; [ -z "$HG_UVL_SKIP" ] || skip=1 ;;
-      *:-?*) _hg_guard_uv_short "${a#-}"; r=$?
+      *:-?*) _hg_guard_uv_short "${a#-}" "$sub"; r=$?
              [ "$r" = 1 ] && return 1
              [ "$r" = 3 ] && [ "$sub" = run ] && { HG_UVL_SCRIPT=1; return 1; }
              [ -z "$HG_UVL_SKIP" ] || skip=1 ;;
@@ -855,7 +894,7 @@ _hg_guard_uv_lock() {
 }
 
 _hg_guard_uv() {
-  local prog="$1" rc names="" lock=""
+  local prog="$1" rc names="" lock="" held=""
   shift
   _hg_guard_absent "$prog" && return 127
   _hg_guard_uv_wants "$prog" "$@" && names=1
@@ -865,12 +904,33 @@ _hg_guard_uv() {
   # a script with its own dependencies (PEP 723, --script): they are not read
   [ -z "$HG_UVL_SCRIPT" ] || _hg_guard_dim "not checked: the script's own dependencies (uv installs them for the script; hiveguard does not read them)"
   [ -n "$names$lock" ] || { command "$prog" "$@"; return $?; }
+  # Both checks (uv add, uv run --with): the names first, and a listed one
+  # stops before the lock is read. What the names check says otherwise ("…
+  # uv runs as typed") is held, and said only once the lock has not stopped
+  # the command, just before the lock's own line; a stop by the lock prints
+  # its block alone.
   if [ -n "$names" ]; then
-    _hg_guard_list check-uv "$prog" "$@"; rc=$?
-    [ "$rc" = 1 ] && return 2
+    if [ -n "$lock" ]; then
+      HG_GUARD_HOLD=1 _hg_guard_list check-uv "$prog" "$@"; rc=$?
+      held="$HG_GUARD_HELD"; HG_GUARD_HELD=""
+      if [ "$rc" = 1 ]; then [ -z "$held" ] || printf '%s\n' "$held" >&2; return 2; fi
+    else
+      _hg_guard_list check-uv "$prog" "$@"; rc=$?
+      [ "$rc" = 1 ] && return 2
+    fi
   fi
   if [ -n "$lock" ]; then
-    _hg_guard_uv_lock; rc=$?
+    if [ -n "$names" ]; then
+      HG_GUARD_HOLD=1 _hg_guard_uv_lock; rc=$?
+      case "$rc" in
+        10|129|130|143) ;;
+        *) [ -z "$held" ] || printf '%s\n' "$held" >&2 ;;
+      esac
+      [ -z "$HG_GUARD_HELD" ] || printf '%s\n' "$HG_GUARD_HELD" >&2
+      HG_GUARD_HELD=""
+    else
+      _hg_guard_uv_lock; rc=$?
+    fi
     case "$rc" in
       10) return 2 ;;
       0|2|3|4) ;;

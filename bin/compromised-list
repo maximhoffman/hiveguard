@@ -22,8 +22,8 @@
 #   hiveguard list check-pip-names <reason> <hint> <pip arguments…>
 #                                                         no plan: the names typed and in -r files
 #   hiveguard list check-uv <uv|uvx> <arguments…>         the packages named on a uv command
-#   hiveguard list check-uv-lock <sync|run> <folder> <strict 0|1> <cache key>
-#                                                         the project's uv.lock before uv sync / uv run
+#   hiveguard list check-uv-lock <sync|run|add|remove> <folder> <strict 0|1> <cache key>
+#                                                         the project's uv.lock before uv sync / run / add / remove
 #   hiveguard list canary                                 self-test of the reader (doctor)
 #   hiveguard list verify                                 the real reader on every file of the list (doctor)
 # Exit codes of the checks: 0 checked, nothing listed; 1 listed (stop;
@@ -1075,10 +1075,11 @@ check_uv() {
 }
 
 # =============================================================================
-# check-uv-lock <sync|run> <first folder with a pyproject.toml> <strict 0|1> <cache key>
+# check-uv-lock <sync|run|add|remove> <first folder with a pyproject.toml> <strict 0|1> <cache key>
 # =============================================================================
 # The uv.lock(s) uv installs from, before `uv sync` / `uv run` (owner
-# decision, 7 Dec 2026): the name and version of every entry against the
+# decision, 7 Dec 2026; `uv add` / `uv remove` since 8 Dec 2026, which lock
+# and then sync from it too, and are said as `uv sync` is): the name and version of every entry against the
 # list, the lock as it is on disk. Whether uv will update the lock before it
 # installs is NOT predicted (owner decision, 7 Dec 2026 19:10): what uv adds
 # by re-locking is not checked; --frozen / --locked (strict: uv installs
@@ -1112,7 +1113,7 @@ check_uv() {
 #                        3, "partly checked: the workspace could not be determined"
 #   ordinary, a member's lock but no root lock
 #                        2, "not checked: there is no uv.lock in <root> yet"
-#   strict, clean        0: `uv sync` one green line, `uv run` nothing
+#   strict, clean        0: `uv sync`, `uv add`, `uv remove` one green line, `uv run` nothing
 #   ordinary, clean      0: one dim line (uv may update the lock first; that
 #                        is not checked); `uv run` once per shell
 # For `uv run`, a line already shown in this shell (HIVEGUARD_GUARD_SEEN) is
@@ -1449,7 +1450,7 @@ check_uv_lock() {
   local sig f x i n k v hv ld lk shown="" here summ line short code npy=0 up=""
   local odd="" oddn=0 nover="" novern=0 wsq="" noroot="" nolockd="" nocan=""
   local -a FILES LOCKS LDIRS UPL UPD
-  case "$sub" in sync|run) ;; *) nchk "internal: check-uv-lock needs sync or run"; return 2 ;; esac
+  case "$sub" in sync|run|add|remove) ;; *) nchk "internal: check-uv-lock needs sync, run, add or remove"; return 2 ;; esac
   case "$d0" in /*) ;; *) nchk "internal: check-uv-lock needs an absolute folder"; return 2 ;; esac
   [ "$strict" = 1 ] || strict=0
   # the checking code first: an upgrade of hiveguard expires every kept
@@ -1633,12 +1634,14 @@ check_uv_lock() {
   n="$(npk "$WORK/tree")"
   if [ -z "$odd$nover$nocan" ]; then
     if [ "$strict" = 1 ] && [ -z "$wsq$noroot" ]; then
-      [ "$sub" = sync ] && okl "checked $shown ($n) against its list of compromised packages: none listed ($summ)"
+      [ "$sub" != run ] && okl "checked $shown ($n) against its list of compromised packages: none listed ($summ)"
       _uvl_put "$key" "$sig" clean "" "${FILES[@]}"
       return 0
     fi
     if [ "$strict" != 1 ]; then
-      line="$shown checked, none of $n listed; uv may update the lock before installing, and what it adds is not checked (exactly this lock: uv $sub --locked)"
+      line="$shown checked, none of $n listed; uv may update the lock before installing, and what it adds is not checked"
+      # add / remove change the lock by design: no "exactly this lock" form
+      case "$sub" in sync|run) line="$line (exactly this lock: uv $sub --locked)" ;; esac
       _uvl_info "$sub" "$line"
       _uvl_put "$key" "$sig" info "$line" "${FILES[@]}"
       return 0
