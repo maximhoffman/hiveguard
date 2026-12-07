@@ -17,7 +17,7 @@
 #   hiveguard schedule on|off|status   # schedule the daily scan (time + folders)
 #   hiveguard doctor [--fix]   # diagnose install/migration health (repair with --fix)
 #   hiveguard status [--json]   # last scan, new findings, protection, strict — machine-readable with --json
-#   hiveguard update       # git pull the repo + re-run installer (scripts & agent)
+#   hiveguard update [--main]   # move to the latest release (--main: latest main) + re-run installer
 #   hiveguard version      # installed version (git describe)
 #   hiveguard where        # print the repo path
 #   hiveguard help         # this help
@@ -69,20 +69,83 @@ case "$cmd" in
   status)   exec "$BIN/status" "$@" ;;
 
   update)
+    # Default: the latest release (the version the update reminder names).
+    # --main: the latest state of the main branch (`git pull --ff-only`, the
+    # behaviour before 7 Dec 2026). Other flags go to the installer.
+    upd_main=0; upd_args=()
+    for a in "$@"; do
+      case "$a" in
+        --main) upd_main=1 ;;
+        -h|--help)
+          cat <<'EOF'
+hiveguard update            move to the latest release, then re-run the installer
+hiveguard update --main     the latest state of the main branch instead (git pull --ff-only)
+
+A git clone is moved forward only: on a branch it is fast-forwarded to the
+release tag; with a detached HEAD the release is checked out detached. A
+clone already ahead of the latest release (it follows main) stays where it
+is. Local changes, or commits the release does not contain: nothing is
+moved; resolve them in the clone first. A Homebrew install runs
+`brew upgrade hiveguard`. Installer flags (--wire-shell, --no-agent, …) are
+passed on.
+EOF
+          exit 0 ;;
+        *) upd_args+=("$a") ;;
+      esac
+    done
     if [ "$(install_method)" = brew ]; then
+      if [ "$upd_main" = 1 ]; then
+        echo "⚠ a Homebrew install follows releases only; to follow main, install from a git clone" >&2; exit 2
+      fi
       echo "🐝 Updating hiveguard via Homebrew"
       exec brew upgrade hiveguard
     fi
-    echo "🐝 Updating hiveguard ($REPO)"
-    if ! git -C "$REPO" pull --ff-only; then
-      echo "⚠ git pull could not fast-forward — resolve it manually in $REPO" >&2; exit 1
+    if [ "$upd_main" = 1 ]; then
+      echo "🐝 Updating hiveguard to the latest main ($REPO)"
+      if ! git -C "$REPO" pull --ff-only; then
+        echo "⚠ git pull could not fast-forward — resolve it manually in $REPO" >&2; exit 1
+      fi
+    else
+      echo "🐝 Updating hiveguard to the latest release ($REPO)"
+      if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+        echo "⚠ the clone has local changes, so it was not moved — resolve it manually in $REPO" >&2; exit 1
+      fi
+      if ! git -C "$REPO" fetch --quiet --tags; then
+        echo "⚠ git fetch failed (network?) — nothing was changed; resolve it manually in $REPO" >&2; exit 1
+      fi
+      rel="$(git -C "$REPO" tag -l 'v*' | "$BIN/release-check" pick)"
+      if [ -z "$rel" ]; then
+        echo "⚠ no release tag (vX.Y.Z) found in $REPO; for the latest main: hiveguard update --main" >&2; exit 1
+      fi
+      rel_c="$(git -C "$REPO" rev-parse --verify --quiet "v$rel^{commit}")"
+      head_c="$(git -C "$REPO" rev-parse --verify --quiet HEAD)"
+      if [ "$rel_c" = "$head_c" ]; then
+        echo "✓ already at release $rel"
+      elif git -C "$REPO" merge-base --is-ancestor "$rel_c" "$head_c"; then
+        # never move backwards: this clone already contains the release
+        echo "✓ this clone is ahead of release $rel (it follows main), so it stays where it is"
+        echo "  for the latest main: hiveguard update --main"
+      elif git -C "$REPO" merge-base --is-ancestor "$head_c" "$rel_c"; then
+        if git -C "$REPO" symbolic-ref -q HEAD >/dev/null; then
+          git -C "$REPO" merge --ff-only --quiet "v$rel" \
+            || { echo "⚠ could not fast-forward to release $rel — resolve it manually in $REPO" >&2; exit 1; }
+        else
+          git -C "$REPO" checkout --quiet --detach "v$rel" \
+            || { echo "⚠ could not check out release $rel — resolve it manually in $REPO" >&2; exit 1; }
+        fi
+        echo "✓ moved to release $rel"
+      else
+        echo "⚠ the clone has commits that release $rel does not contain, so it was not moved — resolve it manually in $REPO" >&2
+        echo "  (for the latest main: hiveguard update --main)" >&2
+        exit 1
+      fi
     fi
     echo "🔧 Re-running the installer (symlinks + launchd agent)"
     # An update never asks about the shell profile: it writes there only when
     # given --wire-shell, and otherwise warns if the guard is not connected.
     # The installer prints the "Updated" line itself (on success), so that a
     # not-connected warning stays the last thing on screen.
-    HIVEGUARD_INSTALL_FROM_UPDATE=1 "$REPO/install.sh" "$@"
+    HIVEGUARD_INSTALL_FROM_UPDATE=1 "$REPO/install.sh" ${upd_args[@]+"${upd_args[@]}"}
     ;;
   version|--version|-v)
     if [ -f "$REPO/VERSION" ]; then
