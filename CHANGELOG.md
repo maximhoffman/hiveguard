@@ -6,6 +6,20 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **The installer and `hiveguard update` no longer fail at the daily-scan step.**
+  Since the daily scan needs you to name the folders to scan, the step printed
+  "name at least one folder to scan" on every install and update, followed by a
+  "test now" hint for an agent that did not exist, and scheduled nothing. Now a
+  daily scan that is already scheduled is left exactly as it is. If none is, the
+  installer asks on a terminal: "Scan your projects every day at 10:00?",
+  suggesting `~/Projects` when it exists (Enter or `y` = yes, `n` = no, or type
+  other folders). Only a "no" is remembered, so `hiveguard update` does not ask again; a
+  fresh install asks again. Without a terminal nothing is scheduled, and the
+  installer prints `hiveguard schedule on <folder>` to do it. `--no-agent`
+  still skips the step. `--hour 08` / `--hour 09` (and the same for `--min`, and for
+  `hiveguard schedule on`) are read as 8 and 9 instead of failing.
+
 ## [1.12.0] - 2026-12-07
 
 ### Added

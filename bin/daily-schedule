@@ -144,6 +144,7 @@ cmd_on() {
 
   case "$hour" in ''|*[!0-9]*) echo "invalid --hour: '$hour' (0..23)" >&2; return 2 ;; esac
   case "$min"  in ''|*[!0-9]*) echo "invalid --min: '$min' (0..59)"  >&2; return 2 ;; esac
+  hour=$((10#$hour)); min=$((10#$min))   # 08/09: base 10, not octal
   [ "$hour" -ge 0 ] && [ "$hour" -le 23 ] || { echo "invalid --hour: $hour (0..23)" >&2; return 2; }
   [ "$min"  -ge 0 ] && [ "$min"  -le 59 ] || { echo "invalid --min: $min (0..59)"   >&2; return 2; }
 

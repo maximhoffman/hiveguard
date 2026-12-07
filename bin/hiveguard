@@ -159,7 +159,7 @@ EOF
         exit 1
       fi
     fi
-    echo "🔧 Re-running the installer (symlinks + launchd agent)"
+    echo "🔧 Re-running the installer (symlinks, shell guard check, list of compromised packages)"
     # An update never asks about the shell profile: it writes there only when
     # given --wire-shell, and otherwise warns if the guard is not connected.
     # The installer prints the "Updated" line itself (on success), so that a
