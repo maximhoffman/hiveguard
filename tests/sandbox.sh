@@ -17,11 +17,12 @@
 # mktemp is `cd ""`, which succeeds, so T was the current folder and the EXIT
 # trap's rm -rf deleted a whole git worktree.
 
+# Sourcing twice must not forget a sandbox that is already recorded.
 _HG_SB_REPO=""
-_HG_SB_MADE=""
-_HG_SB_PRE=""
-_HG_SB_HOME0=""
-_HG_SB_CWD0=""
+_HG_SB_MADE="${_HG_SB_MADE:-}"
+_HG_SB_PRE="${_HG_SB_PRE:-}"
+_HG_SB_HOME0="${_HG_SB_HOME0:-}"
+_HG_SB_CWD0="${_HG_SB_CWD0:-}"
 if [ -n "${BASH_VERSION:-}" ]; then
   _hg_sb_self="${BASH_SOURCE[0]}"
 else
@@ -48,11 +49,19 @@ _hg_sb_reason() {
   [ -n "$pre" ] || { _HG_SB_WHY="no prefix is known"; return; }
   case "${p##*/}" in "$pre".?*) ;; *) _HG_SB_WHY="its name does not start with $pre.: $p"; return ;; esac
   [ -n "$_HG_SB_REPO" ] || { _HG_SB_WHY="the repository root is unknown"; return; }
-  for o in "${HOME:-}" "$_HG_SB_HOME0" "$_HG_SB_CWD0" "$_HG_SB_REPO"; do
+  [ -n "$_HG_SB_CWD0" ] || { _HG_SB_WHY="the starting folder is unknown"; return; }
+  # Neither equal to nor an ancestor of the original HOME, the starting folder
+  # or the repository (as written and physically). The current HOME only by
+  # equality: the tests point HOME inside their own sandbox.
+  [ "$p" != "${HOME:-}" ] || { _HG_SB_WHY="it is HOME: $p"; return; }
+  op="$(cd -- "${HOME:-/nonexistent-hg-home}" 2>/dev/null && pwd -P)"   # empty when cd fails
+  [ -z "$op" ] || [ "$p" != "$op" ] || { _HG_SB_WHY="it is HOME: $p"; return; }
+  for o in "$_HG_SB_HOME0" "$_HG_SB_CWD0" "$_HG_SB_REPO"; do
     [ -n "$o" ] || continue
-    [ "$p" != "$o" ] || { _HG_SB_WHY="it is HOME, the starting folder or the repository: $p"; return; }
+    case "$o/" in "$p"/*) _HG_SB_WHY="it is (or contains) the original HOME, the starting folder or the repository: $p"; return ;; esac
     op="$(cd -- "$o" 2>/dev/null && pwd -P)"   # empty when cd fails
-    [ -z "$op" ] || [ "$p" != "$op" ] || { _HG_SB_WHY="it is HOME, the starting folder or the repository: $p"; return; }
+    [ -n "$op" ] || continue
+    case "$op/" in "$p"/*) _HG_SB_WHY="it is (or contains) the original HOME, the starting folder or the repository: $p"; return ;; esac
   done
   _HG_SB_OK=1
 }
@@ -74,10 +83,13 @@ hg_sandbox() {  # prefix
   case "$pre" in hg-?*) ;; *) _hg_sb_die "bad prefix '$pre' (must start with hg-)" ;; esac
   case "$pre" in */*) _hg_sb_die "bad prefix '$pre' (no slash)" ;; esac
   [ -n "$_HG_SB_REPO" ] || _hg_sb_die "the repository root could not be resolved"
+  [ -z "$_HG_SB_MADE" ] || _hg_sb_die "a sandbox is already recorded ($_HG_SB_MADE); one per test script"
   _HG_SB_HOME0="${HOME:-}"
   _HG_SB_CWD0="$(pwd -P)" || _hg_sb_die "the current folder could not be resolved"
   [ -n "$_HG_SB_CWD0" ] || _hg_sb_die "the current folder could not be resolved"
   base="${TMPDIR:-/tmp}"
+  # A relative base would make mktemp create the folder inside the current one.
+  case "$base" in /*) ;; *) _hg_sb_die "TMPDIR is not absolute: $base" ;; esac
   raw="$(mktemp -d "$base/$pre.XXXXXX")" || _hg_sb_die "mktemp failed under $base"
   [ -n "$raw" ] || _hg_sb_die "mktemp printed nothing"
   case "$raw" in /*) ;; *) _hg_sb_die "mktemp printed a relative path: $raw" ;; esac
@@ -86,6 +98,10 @@ hg_sandbox() {  # prefix
   [ -n "$phys" ] || _hg_sb_die "the physical path of $raw is empty"
   if _hg_sb_unsafe "$phys" "$pre"; then _hg_sb_die "refusing $phys: $_HG_SB_WHY"; fi
   _HG_SB_MADE="$phys"; _HG_SB_PRE="$pre"
+  # The unresolved spelling, tidied textually only: repeated slashes (macOS's
+  # TMPDIR ends in /) collapsed, no trailing slash.
+  while :; do case "$raw" in *//*) raw="${raw%%//*}/${raw#*//}" ;; *) break ;; esac; done
+  case "$raw" in /) ;; */) raw="${raw%/}" ;; esac
   HG_SANDBOX="$phys"; HG_SANDBOX_RAW="$raw"
 }
 

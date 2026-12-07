@@ -24,7 +24,11 @@ typeset -g HGGUARD="$REPO/bin/hiveguard-guard.sh"
 # guard canonicalises $PWD with ${PWD:A}, so canonicalise the root once here too.
 . "$REPO/tests/sandbox.sh" || exit 1
 hg_sandbox hg-test; typeset -g T="$HG_SANDBOX"
-trap 'hg_sandbox_cleanup' EXIT INT TERM
+trap 'hg_sandbox_cleanup' EXIT
+# A signal trap that does not exit lets the script go on and recreate "$T/…":
+# exit, and the EXIT trap cleans up.
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 export HOME="$T/home"
 # hiveguard never downloads its list of compromised packages in a test.

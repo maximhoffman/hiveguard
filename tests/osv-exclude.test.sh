@@ -80,6 +80,10 @@ check "worktree target under .claude/ is still scanned" "1" \
   "$(marked "$HOME/proj/app/.claude/worktrees/wt")"
 
 # --- 3. a target given through a symlinked path ------------------------------
+if [ "$RAW" = "$T" ]; then
+  # Without a symlink above the temp folder both spellings are the same path.
+  echo "SKIP symlinked target: the temp folder $T is not under a symlink, so this case tests nothing here"
+else
 : > "$HIVEGUARD_MARKERS"
 # A clean repo whose only "finding" sits in a nested .bun cache: it would be
 # marked red (the finding's nearest .git) unless the cache is excluded.
@@ -89,6 +93,7 @@ vuln "$HOME/proj/clean/tools/.bun/cache/pkg"
 check "symlinked target: the project is marked" "1" "$(marked "$HOME/proj/app")"
 check "symlinked target: a repo with only a nested .bun stays clean" "0" \
   "$(marked "$HOME/proj/clean")"
+fi
 
 if [ "$FAILED" -ne 0 ]; then echo "FAILED"; exit 1; fi
 echo "all osv-exclude checks passed"
