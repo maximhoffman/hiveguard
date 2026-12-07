@@ -406,6 +406,8 @@ for sh in ${HG_TEST_SHELLS:-bash zsh}; do
   uvlock "$W/uv.lock" m@member six@1.16.0; uvlock "$W/packages/m/uv.lock" bad-all@0.3.0; wstime
   gl $sh "$W/packages/m" "uv run x.py"
   check "$sh: … the listed entry only in the member's own lock: stopped as well (both locks)" "2|0" "$RC|$UV"
+  check "$sh: … the member's own lock named by its full path, not the root's" \
+    'has "found in $W/packages/m/uv.lock:" && ! has "found in uv.lock" && ! has "$W/uv.lock"'
   uvlock "$W/packages/m/uv.lock" six@1.16.0; wstime
   gl $sh "$W/packages/m" "uv sync --frozen"
   check "$sh: both locks clean, --frozen: one green line naming both" '[ "$RC" = 0 ] && has "✓ hiveguard: checked uv.lock and $W/uv.lock"'
@@ -689,6 +691,10 @@ EOF
   gl $sh "$W/packages/m" "uv sync"
   check "$sh: … ordinary: the dim line naming both locks, never green" \
     '[ "$RC|$UV" = "0|1" ] && has "hiveguard: uv.lock and $W/uv.lock checked, none of" && ! has "✓" && ! has "⚠"'
+  rm -f "$W/packages/m/uv.lock"
+  gl $sh "$W/packages/m" "uv sync --frozen"
+  check "$sh: … unsettled and no lock in the member: the line says so plainly" \
+    '[ "$RC|$UV" = "0|1" ] && has "there is no uv.lock in $W/packages/m yet" && has "only $W/uv.lock was checked" && ! has "✓"'
   ws3 '[project]\nname = "m"\ndescription = """x"""\n'; uvlock "$W/uv.lock" m@member six@1.16.0
   gl $sh "$W/packages/m" "uv sync --frozen"
   check "$sh: a \"\"\" description in the member: read, a member: both locks, green" '[ "$RC" = 0 ] && has "✓ hiveguard: checked uv.lock and $W/uv.lock"'
@@ -867,11 +873,24 @@ EOF
   uvlock "$W/a/uv.lock" bad-all@0.3.0
   gl $sh "$W/a/b" "uv sync --frozen"
   check "$sh: … its lock listed: stopped" "2|0" "$RC|$UV"
-  # a pyproject.toml with neither [project] nor a workspace above the project: uv's
-  # workspace search passes it by (uv's find_workspace), and so does the walk
-  printf '[tool.ruff]\nline-length = 100\n' > "$W/a/pyproject.toml"; rm -f "$W/a/uv.lock"
-  gl $sh "$W/a/b" "uv sync --frozen"
-  check "$sh: a tool-settings pyproject.toml in between: passed by, the workspace root's (listed) lock: stopped" "2|0" "$RC|$UV"
+  # wave 5 (uv 0.13.13 in a VM): the first pyproject.toml above ends uv's search whatever
+  # it holds; a tool-settings or [dependency-groups]-only file there: the project stands alone
+  rm -f "$W/a/uv.lock"
+  for mid in '[tool.ruff]\nline-length = 100\n' '[dependency-groups]\ndev = []\n'; do
+    printf "$mid" > "$W/a/pyproject.toml"
+    uvlock "$W/uv.lock" bad-all@0.3.0; uvlock "$W/a/b/uv.lock" six@1.16.0
+    gl $sh "$W/a/b" "uv sync --frozen"
+    check "$sh: '$mid' in between, b's lock clean, W's listed, strict: W's not read, green" \
+      '[ "$RC|$UV" = "0|1" ] && has "✓ hiveguard: checked uv.lock (" && ! has "partly"'
+    gl $sh "$W/a/b" "uv sync"
+    check "$sh: … ordinary: not stopped, the dim line" '[ "$RC|$UV" = "0|1" ] && has "hiveguard: uv.lock checked, none of" && ! has "⚠"'
+    uvlock "$W/uv.lock" six@1.16.0; rm -f "$W/a/b/uv.lock"
+    gl $sh "$W/a/b" "uv sync"
+    check "$sh: '$mid' in between, no lock in b, W's clean, ordinary: no uv.lock in b yet" \
+      '[ "$RC|$UV" = "0|1" ] && has "⚠ hiveguard: not checked: there is no uv.lock in $W/a/b yet" && ! has "none of"'
+    gl $sh "$W/a/b" "uv sync --frozen"
+    check "$sh: … strict: never green" '[ "$RC|$UV" = "0|1" ] && ! has "✓"'
+  done
   # an unreadable pyproject.toml higher than the deciding one is never read
   G="$SB/g"; rm -rf "$G"; mkdir -p "$G/a/b"; printf '[project\n' > "$G/pyproject.toml"
   printf '[project]\nname = "a"\nversion = "0.1.0"\n' > "$G/a/pyproject.toml"

@@ -472,11 +472,13 @@ Sourced in `~/.zshrc` (bash works too), the guard wraps `npm`, `pnpm`, `yarn`, `
   `UV_WORKING_DIRECTORY` / `UV_PROJECT`) upward that has a `pyproject.toml`, with or
   without `[project]`, as uv takes it (one that declares nothing uv installs and has
   no `uv.lock` beside it is left alone). For a `[project]`, the workspace root is
-  looked for as uv does: the first `pyproject.toml` above that declares a
-  `[project]` or a workspace decides, and nothing higher is read; a workspace there
-  that takes the project in is its root. Where the guard cannot be sure which lock uv
-  uses, it checks more, never less: a workspace member's own lock and the workspace
-  root's lock both. When the workspace cannot be determined (the project's or that
+  looked for as uv does: the first `pyproject.toml` above decides, whatever it holds
+  (uv 0.13.13 stops there even at a tool-settings-only file), and nothing higher is
+  read; a workspace there that takes the project in is its root. Where the guard
+  cannot be sure which lock uv uses, it checks more, never less: a workspace member's
+  own lock and the workspace root's lock both. A member's own leftover `uv.lock` is
+  checked too, although uv installs from the root's: a listed entry in it stops the
+  command, and the block names that file by its full path. When the workspace cannot be determined (the project's or that
   deciding `pyproject.toml` cannot be read here, root `members` / `exclude` globs that
   cannot be read here: `**`, other TOML forms, or a member match that differs only in
   letter case on a disk that ignores case), both locks are checked and the line is

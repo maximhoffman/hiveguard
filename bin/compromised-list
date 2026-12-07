@@ -1082,8 +1082,10 @@ check_uv() {
 # nothing uv installs and has no uv.lock: 4, silently). Its own uv.lock, and,
 # for a [project], the uv.lock of the workspace root above it when the root's
 # members globs take it in and its exclude globs do not. The root is looked
-# for as uv does: the first pyproject.toml above that declares a [project] or
-# a workspace decides, and nothing above it is read. When that cannot be
+# for as uv does: the first pyproject.toml above, whatever it holds, decides,
+# and nothing above it is read. A member's own leftover uv.lock is checked
+# too (uv installs from the root's; a listed entry in either stops: owner
+# decision, 7 Dec 2026), and a stop names the file. When that cannot be
 # settled (the project's or the deciding pyproject.toml cannot be read here,
 # members globs that cannot be read or expanded here, a match that differs
 # only in letter case) the project's lock and the deciding folder's are both
@@ -1447,12 +1449,12 @@ check_uv_lock() {
   LOCKS=(); LDIRS=(); UPL=(); UPD=()
   # The project is the nearest pyproject.toml, with or without [project]
   # (uv 0.13.13: uv does not walk past it). Only a [project] (or a file that
-  # cannot be read) makes uv look above it for a workspace root, as uv's
-  # workspace search does: up to the first pyproject.toml above that declares
-  # a [project] or a workspace (or cannot be read here); one that declares
-  # neither is passed by. That file decides (a workspace that takes the
-  # project in: the root; otherwise the project stands alone) and nothing
-  # above it is read. Every folder on the way is in the signature. UPL: the
+  # cannot be read) makes uv look above it for a workspace root, and uv's
+  # search stops at the FIRST pyproject.toml above, whatever it holds (uv
+  # 0.13.13 in a VM: a tool-settings-only file there ends it too). That file
+  # decides (a workspace that takes the project in: the root; otherwise the
+  # project stands alone; unreadable: not settled) and nothing above it is
+  # read. Every folder on the way is in the signature. UPL: the
   # locks checked when the workspace is not settled (the project's, and the
   # deciding folder's when it is a workspace root or cannot be read).
   proj="$d0"
@@ -1481,9 +1483,8 @@ check_uv_lock() {
     if [ "$UVL_W" = 1 ]; then
       root="$d"; rootpy="$WORK/py.$npy"; rootwh="$UVL_WH"
       [ -f "${d%/}/uv.lock" ] && { UPL+=("${d%/}/uv.lock"); UPD+=("$d"); }
-      break
     fi
-    [ "$UVL_PR" = 1 ] && break
+    break      # the first pyproject.toml above decides, whatever it holds
   done
   if [ -n "$root" ]; then
     UVL_WH="$rootwh"; _uvl_members "$root" "$rootpy"
@@ -1608,7 +1609,8 @@ check_uv_lock() {
           FILENAME == hf { h[$1] = 1; next }
           NF >= 2 && (($1 "@" $2) in h) { f = 1; exit }
           END { exit !f }' "$WORK/hits" "$WORK/t$i" "$WORK/t$i.vers" 2>/dev/null; then
-        if [ "${LDIRS[$i]}" = "$here" ]; then line="uv.lock"; else line="$(clean "${LOCKS[$i]}")"; fi
+        # more than one lock read (a member's own and the root's): the full path
+        if [ "${LDIRS[$i]}" = "$here" ] && [ "${#LOCKS[@]}" -eq 1 ]; then line="uv.lock"; else line="$(clean "${LOCKS[$i]}")"; fi
         x="${x:+$x and }$line"
       fi
     done
@@ -1637,7 +1639,13 @@ check_uv_lock() {
   [ -z "$odd" ] || line="$line; from git, a URL or a file, checked by name and version only, what they hold was NOT checked: $odd"
   [ -z "$nover" ] || line="$line; not checkable by name, NOT checked: $nover"
   [ -z "$nocan" ] || line="$line; not checkable by version (not a PEP 440 version), checked as written only: $nocan"
-  [ -z "$wsq" ] || line="$line; the workspace could not be determined (a pyproject.toml that cannot be read here, or members globs that cannot be read): uv may use another lock; every uv.lock from $(clean "$proj") up to the workspace root was checked"
+  if [ -n "$wsq" ]; then
+    if [ -f "${proj%/}/uv.lock" ]; then
+      line="$line; the workspace could not be determined (a pyproject.toml that cannot be read here, or members globs that cannot be read): uv may use another lock; the uv.lock of $(clean "$proj") and of the folder above that decides were checked"
+    else
+      line="$line; the workspace could not be determined (a pyproject.toml that cannot be read here, or members globs that cannot be read): there is no uv.lock in $(clean "$proj") yet (uv may create one and install what it resolves, NOT checked); only $shown was checked"
+    fi
+  fi
   [ -z "$noroot" ] || line="$line; the workspace root $(clean "$root") has no uv.lock yet: uv may create one and install what it resolves, NOT checked"
   [ "$strict" = 1 ] || line="$line; uv may update the lock before installing, and that is not checked"
   line="$line; uv runs as typed"

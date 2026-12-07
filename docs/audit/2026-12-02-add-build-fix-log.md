@@ -1465,3 +1465,37 @@ project 8.6 / 7.0 ms against 6.5 / 6.9 ms plain.
 
 Tests: tests/guard-uv-lock.test.sh 343 checks per shell (686 over bash and
 zsh).
+
+## Shell guard uv.lock check, wave 5 (fifth review; uv 0.13.13 in a VM, 7 Dec 2026)
+
+VM fact: in the layout W (a workspace, `members = ["a/b"]`) / a (its
+pyproject.toml holds only `[tool.black]`) / a/b (a project), `uv lock` in b
+wrote a/b/uv.lock, and W got no lock. So uv does NOT pass a settings-only
+pyproject.toml by: its workspace search stops at the first pyproject.toml
+above the project, whatever that file holds. Wave 4's pass-by, which
+followed uv's source as remembered, was wrong.
+
+Fixed:
+- MUST: the walk now stops at the first pyproject.toml above the project,
+  whatever it holds (settings only, or only `[dependency-groups]`).
+  - A workspace there that takes the project in is the root.
+  - Otherwise the project stands alone.
+  - If that file cannot be read, the workspace is unsettled, as before.
+  - Tests, for a settings-only and for a `[dependency-groups]`-only file in
+    the middle:
+    - b's lock clean, W's lock listed: not stopped; green in strict mode,
+      the dim line otherwise;
+    - no lock in b, W's lock clean: ordinary mode gives "no uv.lock in
+      W/a/b yet"; strict mode is never green.
+- Review item 2, the owner's decision: a member's own leftover uv.lock is
+  still checked, and a listed entry in it stops the command, although uv
+  installs from the root's lock. When more than one lock was read, the
+  block names the lock that holds the entry by its full path. README and
+  the code comment say so.
+- Review note: when the workspace is unsettled and the project has no lock,
+  the yellow line says so plainly: "there is no uv.lock in <proj> yet (uv
+  may create one and install what it resolves, NOT checked); only <locks>
+  was checked".
+
+Tests: tests/guard-uv-lock.test.sh 352 checks per shell (704 over bash and
+zsh).
