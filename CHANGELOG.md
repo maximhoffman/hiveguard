@@ -42,6 +42,15 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **The shell guard checks the packages named on `uv` and `uvx` commands.**
+  `uv add`, `uv pip install`, `uv pip sync`, `uv tool install / run /
+  upgrade`, `uvx` (the command's package or `--from`), `--with` on `uv run`,
+  and requirement files are checked against hiveguard's list before uv
+  downloads anything; a listed package stops the command, exit 2. It is a
+  check of the names only: the line says "partly checked", dependencies are
+  not checked, and `hiveguard add uv …` remains the full check of the tree.
+  `uv sync`, `uv lock` and `uv run` without `--with` pass through unchecked
+  and silent; a script with a `uv run --script` shebang is not seen at all.
 - **The installer connects the shell guard itself, and says loudly when it is
   not connected.** On a terminal it shows the profile file and a marked block
   of lines and asks `Connect the shell guard now? [Y/n]`; without a terminal

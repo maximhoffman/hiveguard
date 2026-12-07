@@ -21,11 +21,12 @@
 #   hiveguard list check-pip-plan <report.json>           pip's install plan (--dry-run --report)
 #   hiveguard list check-pip-names <reason> <hint> <pip arguments…>
 #                                                         no plan: the names typed and in -r files
+#   hiveguard list check-uv <uv|uvx> <arguments…>         the packages named on a uv command
 #   hiveguard list canary                                 self-test of the reader (doctor)
 #   hiveguard list verify                                 the real reader on every file of the list (doctor)
 # Exit codes of the checks: 0 checked, nothing listed; 1 listed (stop);
 # 2 not checked (and why); 3 checked, with a warning; 4 not an install
-# command (check-command: run it as typed).
+# command (check-command; check-uv: no package named) — run it as typed.
 # From the shell guard: HIVEGUARD_GUARD_SEEN holds the "not checked" reasons
 # this shell has already shown (one per line; a repeat is one dim line), and
 # with HIVEGUARD_GUARD_NOTES=3 each new reason is written to fd 3.
@@ -656,17 +657,89 @@ _pn_nchk() {
     1) t="$t; requirement file $PN_UNREAD could not be read" ;;
     *) t="$t; requirement files $(_pn_more "$PN_UNREAD" "$PN_UNREAD_N" "$PN_SHOW_ODD") could not be read" ;;
   esac
-  nchk "$t; pip installs as typed"
+  nchk "$t; $PN_RUNS"
+}
+
+# _pn_init — the counters and work files of one names check (pip or uv).
+# The words of the verdict, set by the caller after this: PN_STOP (the
+# banner's line), PN_STOP_END, PN_RUNS ("pip installs as typed"), PN_PICKS
+# (who picks a version), PN_ADD (the hiveguard add command to check first)
+# and PN_TYPED (1: names typed on the command get the some-versions note here,
+# as no check-command ran before).
+_pn_init() {
+  PN_N=0; PN_U=0; PN_SHOWN=""; PN_SHOWN_N=0; PN_ODD=""; PN_ODD_N=0; PN_UNREAD=""; PN_UNREAD_N=0; PN_FILES=0
+  PN_STOP="pip install stopped before anything was installed:"; PN_STOP_END="Install cancelled."
+  PN_RUNS="pip installs as typed"; PN_PICKS=pip; PN_ADD="hiveguard add pip"; PN_TYPED=""
+  : > "$WORK/pairs"; : > "$WORK/names-c"; : > "$WORK/names-f"; : > "$WORK/names-x"; : > "$WORK/names-u"
+  : > "$WORK/cmd"; : > "$WORK/cmd-u"
+}
+
+# _pn_add_hint <name> — PN_ADD with @N@ replaced by the name, or the name
+# appended when PN_ADD has no @N@ ("hiveguard add pip <name>").
+_pn_add_hint() {
+  case "$PN_ADD" in
+    *@N@*) printf '%s' "${PN_ADD//@N@/$1}" ;;
+    *) printf '%s %s' "$PN_ADD" "$1" ;;
+  esac
+}
+
+# _pn_finish <why> <hint> [<reason when nothing was checkable>] — the names
+# collected ($WORK/cmd, $WORK/cmd-u and the requirement files already read)
+# against the list: 1 listed (the banner), 2 not checked (said), 3 the
+# yellow "partly checked" line. Never a green line.
+_pn_finish() {
+  local why="$1" hint="$2" nwhy="${3:-$1}" line="" h some="" verdict="none listed" f
+  [ -s "$WORK/cmd" ] && _pn_read "$WORK/cmd" cmd "$WORK/names-c" "$PWD" 0
+  [ -s "$WORK/cmd-u" ] && _pn_read "$WORK/cmd-u" cmdu "$WORK/names-u" "$PWD" 0 "$WORK/names-u"
+  if [ "$PN_N" -le 0 ] && [ "$PN_U" -le 0 ]; then _pn_nchk "$nwhy"; return 2; fi
+  preflight || return 2
+  hg_cat_check pypi "$WORK/pairs" "$WORK"
+  if [ "${#GUARD_HITS[@]}" -gt 0 ]; then
+    report_hits before "$PN_STOP"
+    err "$PN_STOP_END"
+    return 1
+  fi
+  if [ "$HG_CAT_OK" != 1 ]; then nchk "$HG_CAT_WHY"; return 2; fi
+  # only uncertain arguments were checked: not a check of named packages
+  if [ "$PN_N" -le 0 ]; then _pn_nchk "$nwhy"; return 2; fi
+  # Some versions listed. pip: names typed without an exact version were
+  # already warned about by check-command (once is enough); file names and
+  # exact versions are named here. uv (PN_TYPED): every name is named here.
+  if [ -z "$PN_TYPED" ]; then
+    hg_cat_lookup pypi "$WORK/names-c" "$WORK"
+    [ "${#HG_CAT_SOME[@]}" = 0 ] || verdict="none listed for every version or for the version asked"
+  else
+    cat "$WORK/names-c" >> "$WORK/names-f"
+  fi
+  for f in names-f names-x; do
+    hg_cat_lookup pypi "$WORK/$f" "$WORK"
+    for h in ${HG_CAT_SOME[@]+"${HG_CAT_SOME[@]}"}; do
+      verdict="none listed for every version or for the version asked"
+      if [ "$f" = names-x ]; then
+        some="$some; some versions of $(clean "${h%%$'\t'*}") are on the list (${h#*$'\t'}): the version asked is not one of them as written"
+      else
+        some="$some; some versions of $(clean "${h%%$'\t'*}") are on the list (${h#*$'\t'}): the version $PN_PICKS picks was NOT checked (to check first: $(_pn_add_hint "$(clean "${h%%$'\t'*}")"))"
+      fi
+    done
+  done
+  line="partly checked: only the packages named ($(_pn_more "$PN_SHOWN" "$PN_N" "$PN_SHOW")) were checked against its list of compromised packages, $verdict ($(summary pypi))"
+  [ "$PN_ODD_N" = 0 ] || line="$line; not checkable by name, NOT checked: $(_pn_more "$PN_ODD" "$PN_ODD_N" "$PN_SHOW_ODD")"
+  case "$PN_UNREAD_N" in
+    0) ;;
+    1) line="$line; requirement file $PN_UNREAD could not be read, NOT checked" ;;
+    *) line="$line; requirement files $(_pn_more "$PN_UNREAD" "$PN_UNREAD_N" "$PN_SHOW_ODD") could not be read, NOT checked" ;;
+  esac
+  line="$line$some; their dependencies were NOT checked: $(clean "$why")${hint:+; $(clean "$hint")}; $PN_RUNS"
+  warnl "$line"
+  return 3
 }
 
 check_pip_names() {
-  local why="${1:-}" hint="${2:-}" a i=0 next="" unk="" s c line="" h some="" verdict="none listed" f
+  local why="${1:-}" hint="${2:-}" a i=0 next="" unk="" s c
   [ $# -ge 2 ] && shift 2
-  PN_N=0; PN_U=0; PN_SHOWN=""; PN_SHOWN_N=0; PN_ODD=""; PN_ODD_N=0; PN_UNREAD=""; PN_UNREAD_N=0; PN_FILES=0
+  _pn_init
   _find_sub pip pypi "$@"
   if [ -n "$AMBIG" ] || [ "$SUBC" != install ]; then nchk "$why; pip installs as typed"; return 2; fi
-  : > "$WORK/pairs"; : > "$WORK/names-c"; : > "$WORK/names-f"; : > "$WORK/names-x"; : > "$WORK/names-u"
-  : > "$WORK/cmd"; : > "$WORK/cmd-u"
   for a in "$@"; do
     i=$((i + 1))
     [ "$i" -gt "$SUBI" ] || continue
@@ -724,45 +797,272 @@ check_pip_names() {
          esac ;;
     esac
   done
-  [ -s "$WORK/cmd" ] && _pn_read "$WORK/cmd" cmd "$WORK/names-c" "$PWD" 0
-  [ -s "$WORK/cmd-u" ] && _pn_read "$WORK/cmd-u" cmdu "$WORK/names-u" "$PWD" 0 "$WORK/names-u"
-  if [ "$PN_N" -le 0 ] && [ "$PN_U" -le 0 ]; then _pn_nchk "$why"; return 2; fi
-  preflight || return 2
-  hg_cat_check pypi "$WORK/pairs" "$WORK"
-  if [ "${#GUARD_HITS[@]}" -gt 0 ]; then
-    report_hits before "pip install stopped before anything was installed:"
-    err "Install cancelled."
-    return 1
-  fi
-  if [ "$HG_CAT_OK" != 1 ]; then nchk "$HG_CAT_WHY"; return 2; fi
-  # only uncertain arguments were checked: not a check of named packages
-  if [ "$PN_N" -le 0 ]; then _pn_nchk "$why"; return 2; fi
-  # Some versions listed: names typed without an exact version were already
-  # warned about by check-command (once is enough); file names and exact
-  # versions are named here.
-  hg_cat_lookup pypi "$WORK/names-c" "$WORK"
-  [ "${#HG_CAT_SOME[@]}" = 0 ] || verdict="none listed for every version or for the version asked"
-  for f in names-f names-x; do
-    hg_cat_lookup pypi "$WORK/$f" "$WORK"
-    for h in ${HG_CAT_SOME[@]+"${HG_CAT_SOME[@]}"}; do
-      verdict="none listed for every version or for the version asked"
-      if [ "$f" = names-x ]; then
-        some="$some; some versions of $(clean "${h%%$'\t'*}") are on the list (${h#*$'\t'}): the version asked is not one of them as written"
-      else
-        some="$some; some versions of $(clean "${h%%$'\t'*}") are on the list (${h#*$'\t'}): the version pip picks was NOT checked (to check first: hiveguard add pip $(clean "${h%%$'\t'*}"))"
+  _pn_finish "$why" "$hint"
+}
+
+# =============================================================================
+# check-uv <uv|uvx> <arguments…>
+# =============================================================================
+# The packages NAMED on a uv command, before uv downloads anything (owner
+# decision, 5 Dec 2026): `uv add`, `uv pip install`, `uv tool install`,
+# `uv tool run` and `uvx` (the command's package, or --from), `uv run --with`
+# (only the --with packages: the command run is not a package), `uv tool
+# upgrade <name>`, and the requirements.txt files given with -r /
+# --requirements / --with-requirements. A listed name stops (1). Otherwise
+# one yellow "partly checked" line (3): only the names were checked, their
+# dependencies were not (uv resolves them itself; the guard never asks uv,
+# as resolving can build source distributions). What cannot be checked by
+# name is named as NOT checked: git, URL and path requirements, `name @ url`,
+# editable installs, pyproject.toml / pylock.toml / .py inputs, options it
+# cannot read and the argument after them. Nothing named that it could read
+# at all: the plain not-checked line (2). A command that names no package
+# (uv sync, uv lock, uv run without --with, uv tool upgrade --all, …): 4,
+# silently.
+# Options are read per subcommand, from uv's documented option tables (uv
+# 0.13, docs read 5 Dec 2026; uv was not run): VALUE options take the next
+# argument (or `=value`, or the rest of a short option's word). An option in
+# no table: the argument after it is checked as a name all the same and named
+# as uncertain (the rule pip's check uses). clap takes no abbreviations.
+UV_SUBS=" run init add remove version sync lock export tree format check audit tool python pip venv build publish cache self auth workspace generate-shell-completion help "
+UV_VAL_GLOBAL=" --allow-insecure-host --trusted-host --cache-dir --color --config-file --directory --project "
+UV_BOOL_GLOBAL=" -q -v -n -h -V --help --version --quiet --verbose --no-cache --no-cache-dir --no-config --no-progress --no-python-downloads --offline --managed-python --no-managed-python --system-certs "
+# the resolver options shared by add, run, pip install and the tool commands
+UV_VAL_R=" --config-setting --config-settings -C --config-settings-package --config-setting-package --default-index --exclude-newer --exclude-newer-package --extra-index-url --find-links -f --fork-strategy --index --index-strategy --index-url -i --keyring-provider --link-mode --no-binary-package --no-build-isolation-package --no-build-package --no-sources-package --prerelease --prerelease-package --python -p --python-platform --refresh-package --reinstall-package --resolution --upgrade-group --upgrade-package -P "
+UV_VAL_ADD=" --bounds --branch --constraints --constraint -c --extra --group --marker -m --no-install-package --optional --package --requirements --requirement -r --rev --script --tag "
+UV_VAL_RUN=" --env-file --extra --group --no-editable-package --no-extra --no-group --only-group --package --with -w --with-editable --with-requirements "
+UV_VAL_PIP=" --build-constraints --build-constraint -b --cert --constraints --constraint -c --editable -e --excludes --exclude --extra --group --no-binary --no-editable-package --only-binary --output-format --overrides --override --prefix --python-version --requirements --requirement -r --target -t --torch-backend "
+UV_VAL_TINST=" --build-constraints --build-constraint -b --constraints --constraint -c --excludes --exclude --overrides --override --torch-backend --with -w --with-editable --with-executables-from --with-requirements "
+UV_VAL_TRUN=" --build-constraints --build-constraint -b --constraints --constraint -c --env-file --from --overrides --override --torch-backend --with -w --with-editable --with-requirements "
+# no-value options of those subcommands (one list: a VALUE table is read first)
+UV_BOOL=" -U -m -s -e --active --all-extras --all-groups --all-packages --compile-bytecode --compile --exact --frozen --gui-script --isolated --locked --module --no-binary --no-build --no-build-isolation --no-default-groups --no-dev --no-editable --no-env-file --no-index --no-project --no_workspace --no-require-build-hashes --no-sources --no-sync --only-dev --refresh --reinstall --force-reinstall --require-build-hashes --script --upgrade --dev --editable --lfs --no-install-local --no-install-project --no-install-workspace --no-workspace --raw --raw-sources --workspace --break-system-packages --check --dry-run --no-break-system-packages --no-deps --no-verify-hashes --require-hashes --strict --system --user --force --all "
+
+# _uv_kind <value table> <option> — UVK: val, bool or unk.
+_uv_kind() {
+  case "$UV_VAL_GLOBAL$UV_VAL_R$1" in *" $2 "*) UVK=val; return 0 ;; esac
+  case "$UV_BOOL_GLOBAL$UV_BOOL" in *" $2 "*) UVK=bool; return 0 ;; esac
+  UVK=unk
+}
+# _uv_role <mode> <option> — what a value option's value is: UVR req (one
+# requirement), with (comma-separated requirements), file (a requirements
+# file), edit (an editable install), group (a dependency group installed
+# from pyproject.toml) or v (anything else).
+_uv_role() {
+  UVR=v
+  case "${1/#pips/pipi}:$2" in
+    run:--with|run:-w|tinst:--with|tinst:-w|tinst:--with-executables-from|trun:--with|trun:-w) UVR=with ;;
+    trun:--from) UVR=req ;;
+    *:--with-requirements|add:-r|add:--requirements|add:--requirement|pipi:-r|pipi:--requirements|pipi:--requirement) UVR=file ;;
+    *:--with-editable|pipi:-e|pipi:--editable) UVR=edit ;;
+    pipi:--group) UVR=group ;;
+  esac
+}
+# _uv_req <requirement> — one requirement for the names check.
+_uv_req() {
+  case "$1" in
+    *$'\n'*|*$'\r'*) _pn_odd "$1" ;;
+    *) printf '%s\n' "$1" >> "$WORK/cmd" ;;
+  esac
+}
+# _uv_req_at <spec> — uvx / uv tool: `name@1.2` means name==1.2, `name@latest`
+# the name with no version; any other `@` (name @ url, git refs) stays as
+# written and is named as not checkable.
+_uv_req_at() {
+  local n="${1%%@*}" v="${1#*@}"
+  case "$1" in
+    *@*) case "$n" in ''|*[!A-Za-z0-9._\[\],-]*) _uv_req "$1"; return 0 ;; esac
+         case "$v" in ''|*[!A-Za-z0-9.+!_-]*) _uv_req "$1"; return 0 ;; esac
+         if [ "$v" = latest ]; then _uv_req "$n"; else _uv_req "$n==$v"; fi ;;
+    *) _uv_req "$1" ;;
+  esac
+}
+# _uv_with <value> — --with a,b: split at commas; spaces around a piece are
+# trimmed. A piece that starts with a version operator (rich>12,<13) can only
+# continue the specifier before it. Any other piece starts a new package,
+# except inside an open [extras] bracket, where it continues the one before
+# AND its leading name is also checked (silently, as uncertain): when unsure
+# whether a piece is a new package, it is checked by name as well — an extra
+# check can only stop a listed name, never let one through.
+_uv_with() {
+  local rest="$1," part cur="" open close nm
+  while [ -n "$rest" ]; do
+    part="${rest%%,*}"; rest="${rest#*,}"
+    part="${part#"${part%%[![:space:]]*}"}"; part="${part%"${part##*[![:space:]]}"}"
+    [ -n "$part" ] || continue
+    open="${cur//[!\[]/}"; close="${cur//[!\]]/}"
+    case "$part" in
+      [\<\>=!~]*) if [ -n "$cur" ]; then cur="$cur,$part"; continue; fi ;;
+    esac
+    if [ -n "$cur" ] && [ "${#open}" -gt "${#close}" ]; then
+      cur="$cur,$part"
+      nm="${part%%[!A-Za-z0-9._-]*}"
+      [ -z "$nm" ] || printf '%s\n' "$nm" >> "$WORK/cmd-u"
+      continue
+    fi
+    [ -z "$cur" ] || _uv_req "$cur"
+    cur="$part"
+  done
+  [ -z "$cur" ] || _uv_req "$cur"
+}
+# _uv_file <option> <file> — a requirements file (requirements.txt format,
+# read with pip's reader); other formats are named as not checked.
+_uv_file() {
+  case "$2" in
+    -) _pn_unread "-" ;;
+    *.toml|*.py|*.pyw|setup.cfg|*/setup.cfg) _pn_odd "${1:+$1 }$2 (not a requirements.txt file)" ;;
+    *) _pn_req "$2" "$PWD" 1 ;;
+  esac
+}
+# _uv_value <mode> <option> <value> — a value option's value, by its role.
+_uv_value() {
+  _uv_role "$1" "$2"
+  case "$UVR" in
+    req) _uv_req_at "$3" ;;
+    with) _uv_with "$3" ;;
+    file) _uv_file "$2" "$3" ;;
+    edit) _pn_odd "$2 $3" ;;
+    group) _pn_odd "$2 $3 (from pyproject.toml)" ;;
+  esac
+}
+
+check_uv() {
+  local prog="${1:-}" a i=0 n start=0 sub="" sub2="" mode="" vals="" label="" next="" opt="" unk="" s c
+  local skip="" skip_unk="" dd="" help="" hint="" picks="hiveguard add uv"
+  shift || true
+  local -a A
+  A=("$@"); n=$#
+  _pn_init
+  # the subcommand, after uv's global options
+  if [ "$prog" = uvx ]; then
+    sub=tool; sub2=run; label=uvx
+  else
+    while [ "$i" -lt "$n" ]; do
+      a="${A[$i]}"; i=$((i + 1))
+      if [ -n "$skip" ]; then
+        skip=""
+        # after an unknown option: a subcommand word is the subcommand
+        [ "$skip_unk" = 1 ] && case "$UV_SUBS" in *" $a "*) ;; *) skip_unk=""; continue ;; esac
+        [ "$skip_unk" = 1 ] || continue
+      fi
+      skip_unk=""
+      case "$a" in
+        --*=*) continue ;;
+        -?*) case "$UV_VAL_GLOBAL" in *" $a "*) skip=1; continue ;; esac
+             case "$a" in -h|--help|-V|--version) help=1; continue ;; esac
+             case "$UV_BOOL_GLOBAL" in *" $a "*) continue ;; esac
+             case "${a#-}" in *[!qvnhV]*) ;; *[hV]*) help=1; continue ;; *) continue ;; esac   # -qq, -qn
+             skip=1; skip_unk=1; continue ;;
+      esac
+      if [ -z "$sub" ]; then sub="$a"; start="$i"
+        case "$sub" in tool|pip) ;; *) break ;; esac
+      else sub2="$a"; start="$i"; break
       fi
     done
-  done
-  line="partly checked: only the packages named ($(_pn_more "$PN_SHOWN" "$PN_N" "$PN_SHOW")) were checked against its list of compromised packages, $verdict ($(summary pypi))"
-  [ "$PN_ODD_N" = 0 ] || line="$line; not checkable by name, NOT checked: $(_pn_more "$PN_ODD" "$PN_ODD_N" "$PN_SHOW_ODD")"
-  case "$PN_UNREAD_N" in
-    0) ;;
-    1) line="$line; requirement file $PN_UNREAD could not be read, NOT checked" ;;
-    *) line="$line; requirement files $(_pn_more "$PN_UNREAD" "$PN_UNREAD_N" "$PN_SHOW_ODD") could not be read, NOT checked" ;;
+    label="uv $sub${sub2:+ $sub2}"
+  fi
+  case "$sub:$sub2" in
+    add:) mode=add; vals="$UV_VAL_ADD"; picks="hiveguard add uv add"
+          hint="for the whole tree first: hiveguard add uv add <package…>" ;;
+    pip:install) mode=pipi; vals="$UV_VAL_PIP"
+          picks="pin a version that is not listed, or in a uv project: hiveguard add uv add @N@" ;;
+    pip:sync) mode=pips; vals="$UV_VAL_PIP"
+          picks="pin a version that is not listed, or in a uv project: hiveguard add uv add @N@" ;;
+    tool:install) mode=tinst; vals="$UV_VAL_TINST"
+          hint="for the whole tree first: hiveguard add uv <package> [--with <package>]" ;;
+    tool:run) mode=trun; vals="$UV_VAL_TRUN"
+          hint="for the whole tree first: hiveguard add uv <package> [--with <package>]" ;;
+    tool:upgrade) mode=tupg; vals="" ;;
+    run:) mode=run; vals="$UV_VAL_RUN"; label="uv run --with" ;;
+    *) return 4 ;;
   esac
-  line="$line$some; their dependencies were NOT checked: $(clean "$why")${hint:+; $(clean "$hint")}; pip installs as typed"
-  warnl "$line"
-  return 3
+  local from="" cmdword=""
+  i="$start"
+  while [ "$i" -lt "$n" ]; do
+    a="${A[$i]}"; i=$((i + 1))
+    if [ -n "$next" ]; then
+      case "$next" in
+        val) next=""; _uv_value "$mode" "$opt" "$a"; [ "$opt" = --from ] && from=1; continue ;;
+        u) next=""
+           case "$a" in
+             -*) ;;
+             *) _pn_odd "$a (after $unk)"
+                case "$a" in *$'\n'*|*$'\r'*) ;; *) printf '%s\n' "$a" >> "$WORK/cmd-u" ;; esac
+                # uv run / uvx: this word is the unknown option's value or
+                # already the command. Followed by an option: taken as the
+                # value, and uv's options are read on (towards a check: a
+                # listed --with there stops, even if it was the script's).
+                # Followed by another word: that word may be the command, is
+                # checked too (silently, uncertain), and parsing stops; what
+                # follows is said to be unread.
+                if { [ "$mode" = run ] || [ "$mode" = trun ]; } && [ "$i" -lt "$n" ]; then
+                  case "${A[$i]}" in
+                    -*) ;;
+                    *) case "${A[$i]}" in *$'\n'*|*$'\r'*) ;; *) printf '%s\n' "${A[$i]}" >> "$WORK/cmd-u" ;; esac
+                       _pn_odd "what follows $a (the command's or uv's: not read)"
+                       dd=stop; break ;;
+                  esac
+                fi
+                continue ;;
+           esac ;;
+      esac
+    fi
+    if [ -z "$dd" ]; then
+      case "$a" in
+        --) dd=1; continue ;;
+        --*=*)
+          opt="${a%%=*}"; _uv_kind "$vals" "$opt"
+          case "$UVK" in
+            val) _uv_value "$mode" "$opt" "${a#*=}"; [ "$opt" = --from ] && from=1 ;;
+            unk) _pn_odd "option $opt" ;;
+          esac
+          continue ;;
+        --?*)
+          opt="$a"; _uv_kind "$vals" "$opt"
+          case "$UVK" in
+            val) next=val ;;
+            bool) [ "$opt" = --help ] && help=1 ;;
+            *) _pn_odd "option $a"; unk="$a"; next=u ;;
+          esac
+          continue ;;
+        -?*)
+          # a bundle of short options: no-value letters, then at most one
+          # that takes a value (the rest of the word, or the next argument)
+          s="${a#-}"
+          while [ -n "$s" ]; do
+            c="${s%"${s#?}"}"; s="${s#?}"; opt="-$c"
+            _uv_kind "$vals" "$opt"
+            case "$UVK" in
+              val) if [ -n "$s" ]; then _uv_value "$mode" "$opt" "$s"; else next=val; fi; break ;;
+              bool) [ "$c" = h ] && help=1; continue ;;
+              *) _pn_odd "option $a"; unk="$a"; next=u; break ;;
+            esac
+          done
+          continue ;;
+      esac
+    fi
+    # a positional argument
+    case "$mode" in
+      add|pipi|tupg) _uv_req "$a" ;;
+      pips) _uv_file "" "$a" ;;
+      tinst) _uv_req_at "$a" ;;
+      run) break ;;                       # the command: the rest is its own
+      trun) cmdword="$a"; break ;;
+    esac
+  done
+  [ -n "$help" ] && return 4
+  # uvx / uv tool run: the command's package, unless --from names it; a
+  # Python interpreter request (uvx python, python@3.12) is not a package
+  if [ "$mode" = trun ] && [ -z "$from" ] && [ -n "$cmdword" ]; then
+    case "${cmdword%%@*}" in python) ;; *) _uv_req_at "$cmdword" ;; esac
+  fi
+  # nothing named at all: not an install of named packages, silently
+  if [ ! -s "$WORK/cmd" ] && [ ! -s "$WORK/cmd-u" ] && [ "$PN_N" = 0 ] && [ "$PN_ODD_N" = 0 ] && [ "$PN_UNREAD_N" = 0 ]; then
+    return 4
+  fi
+  PN_STOP="$label stopped before anything was downloaded:"; PN_STOP_END="Nothing was installed."
+  case "$picks" in *@N@*) ;; *) picks="$picks @N@" ;; esac
+  PN_RUNS="uv runs as typed"; PN_PICKS=uv; PN_ADD="$picks"; PN_TYPED=1
+  _pn_finish "the shell guard reads only the command line, not what uv resolves" "$hint" \
+    "$label named no package hiveguard can check by name"
 }
 
 # =============================================================================
@@ -1054,6 +1354,7 @@ case "$sub" in
   check-project) check_project "$@" ;;
   check-pip-plan) check_pip_plan "$@" ;;
   check-pip-names) check_pip_names "$@" ;;
+  check-uv) check_uv "$@" ;;
   canary) cmd_canary ;;
   verify) cmd_verify ;;
   -h|--help|help)
