@@ -18,6 +18,11 @@ adhere to [Semantic Versioning](https://semver.org/).
   write the record never changes what `hiveguard scan` prints or its exit code.
 
 ### Fixed
+- **An interrupted or failed `hiveguard update` no longer leaves a false
+  update line.** `hiveguard update` now records the new version as soon as the
+  clone has moved, before the installer runs. Before, if the installer was
+  stopped (Ctrl-C, or a missing required tool), every new terminal kept saying
+  "version X is out, you have Y" for up to a day, until the next daily scan.
 - **`hiveguard status` no longer reads as a contradiction after `hiveguard scan`.**
   Before the first daily scan it said "No scan has completed yet" and
   "Protection: NOT WORKING — … no scan yet", even right after a manual

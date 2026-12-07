@@ -159,6 +159,11 @@ EOF
         exit 1
       fi
     fi
+    # The clone is in its final state: record its version for the shell
+    # guard's update reminder now, so an installer that stops early or is
+    # interrupted does not leave the old version (and a false "version X is
+    # out" line) until the next daily scan. The installer records it again.
+    "$BIN/release-check" record-installed </dev/null >/dev/null 2>&1 || true
     echo "🔧 Re-running the installer (symlinks, shell guard check, list of compromised packages)"
     # An update never asks about the shell profile: it writes there only when
     # given --wire-shell, and otherwise warns if the guard is not connected.
