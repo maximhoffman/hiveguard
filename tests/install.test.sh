@@ -809,7 +809,21 @@ has "E13 says it was stopped" "stopped (interrupted)" "$OUT"
 has "E13 the not-connected warning still prints" "$LOUD" "$OUT"
 has "E13 … and is last" "$BORDER" "$(last_line)"
 hasnt "E13 no Done line" "Done. Try" "$OUT"
+check "E13 the closing warning appears exactly once" 1 "$(printf '%s\n' "$OUT" | grep -c -F "$LOUD")"
 [ -n "$SPID" ] && kill "$SPID" 2>/dev/null
+
+# E14. a garbled fetched time never changes the exit code
+for v in 08 0123456789 123456789012345678901234567890; do
+  run_l garb --wire-shell
+  set_fetched "$v"
+  run_l garb --wire-shell --no-list-update
+  check "E14 fetched=$v, --no-list-update: exit 0" 0 "$RC"
+  has "E14 fetched=$v: at an unknown time" "npm 3 entries (downloaded at an unknown time)" "$OUT"
+  n0="$(curl_calls)"
+  run_l garb --wire-shell
+  check "E14 fetched=$v: exit 0" 0 "$RC"
+  check "E14 fetched=$v: --auto fetches again" 2 "$(( $(curl_calls) - n0 ))"
+done
 fi
 
 # ── B. hiveguard --version without git and without VERSION ───────────────────

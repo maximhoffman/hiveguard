@@ -1195,3 +1195,18 @@ end of the install.
   (failure and cut-off with a previous copy: bytes unchanged, per-dataset
   age), E9, E10, E11, E12 (no temp folder), E13 (SIGINT); and
   compromised-list.test.sh "--auto, fresh state, file missing".
+
+#### Residuals from the Sonnet re-review (7 Dec 2026)
+
+- A garbled state time (`fetched=08`: a leading zero, or more than 12
+  digits) made `$(( ))` fail ("value too great for base") and aborted the
+  installer. `hg_list_epoch_ok` now rejects such values everywhere a state
+  time enters arithmetic or `date` (hg_list_age, `list update --auto`,
+  fmt_time): the time shows as unknown, `--auto` fetches again, and the exit
+  code is kept.
+- The trap save/restore around the download was dropped: in bash 3.2
+  `$(trap -p INT)` does not report the parent's traps, and install.sh sets no
+  other INT/TERM trap, so the traps are simply reset to the default after it.
+- The Ctrl-C handler takes a second process snapshot after the TERM wait and
+  KILLs whatever is left of the installer's descendants, so a curl started
+  after the first snapshot does not survive.

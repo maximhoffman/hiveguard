@@ -143,6 +143,17 @@ N0="$(stub_calls curl)"
 hl update --auto --quiet
 check "--auto, fresh state, file missing: fetched again" "0|$((N0 + 2))|yes" "$RC|$(stub_calls curl)|$([ -f "$D/datadog-npm.json" ] && echo yes)"
 rm -f "$SB/npm-aside.json"
+# a garbled fetched time (leading zero with 8/9, too long): not young, fetched
+for v in 08 0123456789 123456789012345678901234567890; do
+  sed -i.bak "s/^fetched=.*/fetched=$v/" "$D/datadog-npm.state"; rm -f "$D"/*.bak
+  N0="$(stub_calls curl)"
+  hl update --auto --quiet
+  check "--auto, fetched=$v: no error, fetched again" "0|$((N0 + 2))" "$RC|$(stub_calls curl)"
+done
+sed -i.bak "s/^fetched=.*/fetched=08/" "$D/datadog-npm.state"; rm -f "$D"/*.bak
+hl
+check "status with fetched=08: unknown time, no error" '[ "$RC" = 0 ] && has "downloaded at an unknown time (?)"'
+hl update
 for e in npm pypi; do sed -i.bak "s/^fetched=.*/fetched=1/" "$D/datadog-$e.state"; done; rm -f "$D"/*.bak
 CURL_MODE=exit:6 hl update --auto --quiet
 check "--auto --quiet failure: one line, rc 1" "1|hiveguard list: the Datadog dataset could not be fully updated (hiveguard list status)" "$RC|$OUT"

@@ -450,6 +450,9 @@ list_interrupted() {
     [ -n "$live" ] && [ "$n" -lt 30 ] || break
     sleep 0.1; n=$((n + 1))
   done
+  # a new snapshot: a process started after the first one (a curl the list
+  # script was just launching) is not in $pids
+  live="$(_hg_tree_pids $$ | grep -vx "$$" || true)"
   # shellcheck disable=SC2086
   [ -z "$live" ] || kill -KILL $live 2>/dev/null || :
   [ -z "${ltmp:-}" ] || rm -rf "$ltmp"
@@ -478,13 +481,12 @@ else
     list_not_updated "no temporary folder could be made in ${TMPDIR:-/tmp}, so the download was not started"
   else
     lrc=0
-    prev_int="$(trap -p INT)"; prev_term="$(trap -p TERM)"
+    # install.sh sets no INT/TERM trap of its own elsewhere, so the default
+    # is what comes back afterwards
     trap 'list_interrupted 130' INT
     trap 'list_interrupted 143' TERM
     run_bounded "$LIST_TIMEOUT" "$ltmp/out" "$ltmp/err" "$REPO/bin/compromised-list" update --auto || lrc=$?
     trap - INT TERM
-    [ -z "$prev_int" ] || eval "$prev_int"
-    [ -z "$prev_term" ] || eval "$prev_term"
     if [ "$lrc" = 124 ]; then
       reasons="the download took longer than ${LIST_TIMEOUT}s and was stopped"
     else
