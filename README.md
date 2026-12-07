@@ -129,9 +129,11 @@ removes obsolete links from older installs (the standalone `safe-add` / `deps-au
 `osv-daily` / `brew-changelog` commands and the retired `hg` alias — everything is a
 `hiveguard` subcommand now). It then offers to schedule the daily scan at 10:00: it
 asks which folders to scan, suggesting `~/Projects` when that folder exists (Enter =
-yes, `n` = no, or type other folders separated by spaces). A scan that is already
-scheduled is left as it is and not asked about. If you answer `n`, `hiveguard update`
-remembers it and does not ask again (a fresh `./install.sh` asks again). Without a
+yes, `y` = yes, `n` = no, or type other folders separated by spaces). A scan that is
+already scheduled is left as it is and not asked about. If you answer `n`, `hiveguard
+update` remembers it and does not ask again (a fresh `./install.sh` asks again); any
+other outcome (Enter with nothing suggested, a folder that does not exist) is not
+remembered, so the next update asks again. Without a
 terminal nothing is scheduled; the installer prints the command to do it.
 
 ```bash
@@ -325,7 +327,7 @@ hiveguard update
 - **Source install** → moves the clone to the **latest release** (the highest
   `vX.Y.Z` tag, no pre-releases), then re-runs `install.sh` (refreshing the
   symlinks and the list of compromised packages; a daily scan that is already
-  scheduled is left as it is, and if none is, it asks once unless you said no
+  scheduled is left as it is, and if none is, it asks unless you said no
   before). On a branch it fast-forwards to the release
   tag; with a detached HEAD it checks the release out, still detached. It only
   ever moves forward: a clone already ahead of the latest release (it follows

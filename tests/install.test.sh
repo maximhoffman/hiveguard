@@ -953,11 +953,39 @@ has "S8 plist scans ~/a" "<string>$HOME/a</string>" "$SPC"
 has "S8 plist scans ~/b" "<string>$HOME/b</string>" "$SPC"
 has "S8 plist at 09:05" "<key>Hour</key><integer>9</integer><key>Minute</key><integer>5</integer>" "$SPC"
 
-# S9. no suggestion, Enter → skip (remembered)
+# S9. no suggestion, Enter → skip (a skip is not a no: not remembered)
 run_s skip $'\n' 1
 check "S9 exit 0" 0 "$RC"
 [ -e "$(splist)" ] && bad "S9 plist written" || ok "S9 no plist"
-[ -f "$HOME/.hiveguard/schedule-declined" ] && ok "S9 marker written" || bad "S9 no marker"
+[ -e "$HOME/.hiveguard/schedule-declined" ] && bad "S9 marker written" || ok "S9 no marker"
+has "S9 prints the command to turn it on" "$OFFLINE" "$OUT"
+
+# S13. "y" / "YES" with ~/Projects → yes to the suggestion
+for a in y YES; do
+  mkdir -p "$T/s.y$a/Projects"
+  run_s "y$a" "$a"$'\n' 1
+  check "S13 '$a' exit 0" 0 "$RC"
+  [ -f "$(splist)" ] && ok "S13 '$a' scheduled" || bad "S13 '$a' not scheduled"
+  has "S13 '$a' plist scans ~/Projects" "<string>$HOME/Projects</string>" "$(cat "$(splist)" 2>/dev/null)"
+  hasnt "S13 '$a' not taken as a folder" "not a folder" "$OUT"
+done
+
+# S14. "y" with nothing suggested → not a folder name, nothing scheduled or remembered
+run_s ynosug $'y\n' 1
+check "S14 exit 0" 0 "$RC"
+has "S14 asks for folders instead" "type the folders to scan" "$OUT"
+[ -e "$(splist)" ] && bad "S14 plist written" || ok "S14 no plist"
+[ -e "$HOME/.hiveguard/schedule-declined" ] && bad "S14 marker written" || ok "S14 no marker"
+check "S14 launchctl not called" "" "$(lctl)"
+
+# S15. --hour 08 --min 09 are base 10, not invalid octal
+mkdir -p "$T/s.oct/Projects"
+run_s oct $'\n' 1 --hour 08 --min 09
+check "S15 exit 0" 0 "$RC"
+has "S15 asks at 08:09" "$SQ 08:09?" "$OUT"
+has "S15 plist at 08:09" "<key>Hour</key><integer>8</integer><key>Minute</key><integer>9</integer>" "$(cat "$(splist)" 2>/dev/null)"
+has "S15 scheduled" "daily scan scheduled" "$OUT"
+hasnt "S15 no failure line" "could not be scheduled" "$OUT"
 
 # S10. update with nothing scheduled and no earlier no: asks, Enter schedules
 mkdir -p "$T/s.upd2/Projects"

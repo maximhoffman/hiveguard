@@ -426,10 +426,21 @@ sched_ask() {
   reply="${reply%$'\r'}"
   case "$reply" in
     [nN]|[nN][oO]) reply=n ;;
+    [yY]|[yY][eE][sS])
+      # "yes" means the suggestion; with none there is nothing to say yes to
+      if [ -n "$suggest" ]; then reply=""; else
+        warn "type the folders to scan, not \"$reply\" — nothing was scheduled"
+        sched_off_hint; return 0
+      fi ;;
   esac
-  if [ "$reply" = n ] || { [ -z "${reply//[[:space:]]/}" ] && [ -z "$suggest" ]; }; then
+  if [ "$reply" = n ]; then
     mkdir -p "$HOME/.hiveguard" 2>/dev/null && date '+%Y-%m-%d' > "$SCHED_DECLINED" 2>/dev/null || true
     ok "daily scan not scheduled (hiveguard update will not ask again)"
+    sched_off_hint; return 0
+  fi
+  if [ -z "${reply//[[:space:]]/}" ] && [ -z "$suggest" ]; then
+    # a skip is not a "no": nothing is remembered, so the next update asks again
+    ok "daily scan not scheduled"
     sched_off_hint; return 0
   fi
   if [ -z "${reply//[[:space:]]/}" ]; then
@@ -466,6 +477,9 @@ sched_ask() {
 if [ "$WANT_AGENT" -eq 0 ]; then
   say "Skipping launchd agent (--no-agent)"
 else
+  # 08/09 are not valid octal for printf %02d: normalise digit-only values to base 10
+  case "$HOUR" in ''|*[!0-9]*) ;; *) HOUR=$((10#$HOUR)) ;; esac
+  case "$MIN"  in ''|*[!0-9]*) ;; *) MIN=$((10#$MIN)) ;; esac
   SCHED_AT="$(printf '%02d:%02d' "$HOUR" "$MIN" 2>/dev/null)" || SCHED_AT="$HOUR:$MIN"
   say "Daily OSV scan"
   if [ -f "$SCHED_PLIST" ]; then
