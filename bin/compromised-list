@@ -102,7 +102,16 @@ banner() {
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/hiveguard-list.XXXXXX")" || { echo "hiveguard list: no temporary folder" >&2; exit 2; }
 LOCK=""; LOCK_OWNED=""
-_cleanup() { rm -rf "$WORK"; [ -z "$LOCK_OWNED" ] || rm -rf "$LOCK"; LOCK_OWNED=""; }
+# The temp files of the download in progress (in downloaded/, next to the
+# copy they replace): removed when a signal or a time limit ends the update.
+DD_INFLIGHT_RAW=""; DD_INFLIGHT_JSON=""
+_cleanup() {
+  rm -rf "$WORK"
+  [ -z "$DD_INFLIGHT_RAW" ] || rm -f "$DD_INFLIGHT_RAW"
+  [ -z "$DD_INFLIGHT_JSON" ] || rm -f "$DD_INFLIGHT_JSON"
+  DD_INFLIGHT_RAW=""; DD_INFLIGHT_JSON=""
+  [ -z "$LOCK_OWNED" ] || rm -rf "$LOCK"; LOCK_OWNED=""
+}
 trap _cleanup EXIT
 # bash 3.2 runs no EXIT trap when a signal ends it: Ctrl-C, kill and a closed
 # terminal release the lock and the temp folder here.
@@ -1103,6 +1112,7 @@ dd_fetch() {
   st="$dl/datadog-$eco.state"
   raw="$(mktemp "$dl/.datadog-$eco.raw.XXXXXX")" || { err "  ✖ $eco: hiveguard could not write in $(clean "$dl")"; return 1; }
   json="$(mktemp "$dl/.datadog-$eco.json.XXXXXX")" || { rm -f "$raw"; err "  ✖ $eco: hiveguard could not write in $(clean "$dl")"; return 1; }
+  DD_INFLIGHT_RAW="$raw"; DD_INFLIGHT_JSON="$json"
   t="$(now)"
   msg=""
   code="$(curl -q -sS --proto '=https' --proto-redir '=https' --max-redirs 0 \

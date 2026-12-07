@@ -183,7 +183,7 @@ Then open a new terminal (the one you ran the installer in is not guarded yet).
   `hiveguard update` never asks: it writes only with `--wire-shell`.
 - **When the guard ends up not connected** (you said no, no terminal, another shell, an
   unwritable file, a broken line), the installer's last output is a warning block saying
-  installs of npm, pnpm, yarn, bun, pip / pip3 / python -m pip, go and cargo are NOT
+  installs of npm, pnpm, yarn, bun, pip / pip3 / python -m pip, uv / uvx, go and cargo are NOT
   checked, with the lines to add by hand. It stays last even when a later install step
   fails (the exit code is kept). `hiveguard update` repeats it while the guard stays
   unconnected. `hiveguard doctor` reports the same state with ✖ and the same lines;
@@ -194,6 +194,27 @@ Then open a new terminal (the one you ran the installer in is not guarded yet).
 ```bash
 ./install.sh --wire-shell      # connect without asking
 ./install.sh --no-wire-shell   # leave the shell profile alone (the warning still shows)
+```
+
+**The list of compromised packages is downloaded at the end.** Its last step runs the
+same download as `hiveguard list update` (the open Datadog dataset for npm and PyPI,
+with the same checks), so the shell guard and `hiveguard add` have something to check
+against from the first terminal. No question is asked, with or without a terminal: it
+is a public file, and the request carries nothing about you (a fixed HTTPS URL, the
+User-Agent `hiveguard-list-update`, no cookies, `~/.curlrc` ignored). A copy downloaded
+less than 6 hours ago is kept, as the daily scan does, and `compromised_download=0` in
+`~/.hiveguard/config` is respected. The result is one line, e.g.
+`✓ list of compromised packages downloaded: npm 15234 entries, pypi 8120 entries`.
+When the download fails (offline, a timeout, data that is not the dataset, `curl`
+missing) the install still succeeds with its usual exit code, and a red block near the
+end says the list was NOT downloaded, why, and to run `hiveguard list update`; the
+not-connected warning, when it applies, still comes last. curl's own limits apply
+(15 s to connect, 120 s per file) and the whole step is stopped after 300 s, leaving
+no partial file. `hiveguard update` re-runs the installer and so downloads it the same
+way (once; not again within 6 hours).
+
+```bash
+./install.sh --no-list-update  # skip the download (the warning still shows while nothing was ever downloaded)
 ```
 
 A source install pulls the required tools yourself:
@@ -219,7 +240,7 @@ hiveguard update
 
 - **Homebrew install** → runs `brew upgrade hiveguard`.
 - **Source install** → `git pull --ff-only` the clone, then re-runs `install.sh`
-  (refreshing the symlinks and the launchd agent).
+  (refreshing the symlinks, the launchd agent and the list of compromised packages).
 
 You can also run the native update directly — `brew upgrade hiveguard` under brew, or
 `cd /path/to/hiveguard && git pull && ./install.sh` from a clone.

@@ -9,6 +9,14 @@
 #   ./install.sh --no-strict  # leave strict mode off non-interactively (skip the prompt)
 #   ./install.sh --wire-shell     # connect the shell guard to your shell profile, no prompt
 #   ./install.sh --no-wire-shell  # leave your shell profile alone, no prompt
+#   ./install.sh --no-list-update # do not download the list of compromised packages
+#
+# At the end the installer downloads hiveguard's list of compromised packages
+# (the same download as `hiveguard list update`: the Datadog dataset for npm
+# and PyPI, a public file; nothing about you is sent). A copy downloaded less
+# than 6 hours ago is kept, as the daily scan does. No question is asked, also
+# without a terminal. When it cannot be downloaded the install still succeeds,
+# and a warning near the end says so, with the command to run.
 #
 # The shell guard checks package installs typed in the terminal. It works only
 # once your shell profile sources it. On a terminal the installer shows the
@@ -21,7 +29,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")" && pwd)"
 BIN="$HOME/bin"
-HOUR=10; MIN=0; WANT_AGENT=1; WANT_STRICT=""; WANT_WIRE=""
+HOUR=10; MIN=0; WANT_AGENT=1; WANT_STRICT=""; WANT_WIRE=""; WANT_LIST=1
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -32,6 +40,7 @@ while [ $# -gt 0 ]; do
     --no-strict) WANT_STRICT=0 ;;
     --wire-shell)    WANT_WIRE=1 ;;
     --no-wire-shell) WANT_WIRE=0 ;;
+    --no-list-update) WANT_LIST=0 ;;
     -h|--help) grep '^#' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown flag: $1" >&2; exit 2 ;;
   esac; shift
@@ -47,6 +56,12 @@ warn() { printf '  \033[33m! %s\033[0m\n' "$1"; }
 # shellcheck source=bin/shell-wire.sh
 . "$REPO/bin/shell-wire.sh"
 hg_wire_setup
+# The list's folder and state readers (hg_list_dir, hg_list_state,
+# hg_list_age) and the bounded run (run_bounded) for the download step.
+# shellcheck source=bin/add-catalogue.sh
+. "$REPO/bin/add-catalogue.sh"
+# shellcheck source=bin/add-gate.sh
+. "$REPO/bin/add-gate.sh"
 
 # Append the marked block to $HG_WIRE_FILE (created if absent; a symlinked
 # profile is written through the link). Existing bytes are never changed; a
@@ -70,8 +85,8 @@ wire_loud_warning() {
   printf '\n\033[1;31m%s\n' "$bar"
   printf '!!  hiveguard: the shell guard is NOT connected.\n'
   printf '!!  Package installs typed in the terminal (npm, pnpm, yarn, bun,\n'
-  printf '!!  pip / pip3 / python -m pip, go, cargo) are NOT checked against\n'
-  printf '!!  the list of compromised packages.\n'
+  printf '!!  pip / pip3 / python -m pip, uv / uvx, go, cargo) are NOT checked\n'
+  printf '!!  against the list of compromised packages.\n'
   printf '!!  %s\n' "$1"
   printf '!!\n'
   if [ -n "$HG_WIRE_FILE" ]; then
@@ -92,17 +107,36 @@ EOF
   printf '%s\033[0m\n' "$bar"
 }
 
+# The statement printed near the end when the list of compromised packages is
+# not there: LIST_RESULT = the reason lines, LIST_MISSING = the ecosystems
+# without a downloaded copy.
+list_loud_warning() {
+  local bar='========================================================================'
+  local l
+  printf '\n\033[1;31m%s\n' "$bar"
+  printf '==  hiveguard: the list of compromised packages was NOT downloaded'
+  case "$LIST_MISSING" in *,*|"") printf '.\n' ;; *) printf ' (%s).\n' "$LIST_MISSING" ;; esac
+  printf '==  Package installs are NOT checked against the downloaded datasets\n'
+  printf '==  (the Datadog dataset of malicious npm and PyPI packages) until it is.\n'
+  while IFS= read -r l; do [ -n "$l" ] && printf '==  Why: %s\n' "$l"; done <<EOF
+$LIST_RESULT
+EOF
+  printf '==\n==  To download it now:  hiveguard list update\n'
+  printf '%s\033[0m\n' "$bar"
+}
+
 # The closing word, run from the EXIT trap so it stays the last output even
 # when a later step fails under set -e; the exit code is kept. Under
 # `hiveguard update` the "Updated" line is printed here too (on success), so
-# that the warning comes after it.
-WIRE_RESULT=""
+# that the warnings come after it: first the list's, then the guard's (last).
+WIRE_RESULT=""; LIST_RESULT=""; LIST_MISSING=""
 wire_final() {
   local rc=$?
   trap - EXIT
   if [ "$rc" -eq 0 ] && [ "${HIVEGUARD_INSTALL_FROM_UPDATE:-0}" = 1 ]; then
     echo "✅ Updated. A new report appears on the next scan (or run: hiveguard daily)"
   fi
+  [ -z "$LIST_RESULT" ] || list_loud_warning
   case "$WIRE_RESULT" in
     ""|connected) ;;
     wrote)
@@ -208,8 +242,8 @@ case ":$PATH:" in
 esac
 
 # ── 3. shell guard (install-time check) ─────────────────────────────────────
-# hiveguard's own guard: npm, pnpm, yarn, bun, pip / pip3 / python -m pip, go
-# and cargo typed in the terminal are checked against hiveguard's list of
+# hiveguard's own guard: npm, pnpm, yarn, bun, pip / pip3 / python -m pip,
+# uv / uvx, go and cargo typed in the terminal are checked against hiveguard's list of
 # compromised packages. The guard's former file name (bumblebee-guard.sh) is
 # kept as a link in ~/bin: refreshed when there, and created when a profile
 # line sources it but the link is gone (a regular file there is left alone).
@@ -305,7 +339,7 @@ if [ "$HG_WIRE_STATE" = none ]; then
   fi
 fi
 mkdir -p "${HIVEGUARD_COMPROMISED:-$HOME/.hiveguard/compromised}"
-ok "list of compromised packages: ${HIVEGUARD_COMPROMISED:-$HOME/.hiveguard/compromised} (fill it: hiveguard list update)"
+ok "list of compromised packages: ${HIVEGUARD_COMPROMISED:-$HOME/.hiveguard/compromised} (downloaded at the end of the install)"
 
 # ── 3b. strict mode (terminal guard) ────────────────────────────────────────
 # Off by default. A flag decides non-interactively; otherwise ask, but only
@@ -342,6 +376,69 @@ if [ "$WANT_AGENT" -eq 1 ]; then
   echo "     test now:  launchctl kickstart -k gui/$UID_/com.hiveguard.osv-daily"
 else
   say "Skipping launchd agent (--no-agent)"
+fi
+
+# ── 5. hiveguard's list of compromised packages ─────────────────────────────
+# The same download as `hiveguard list update`, through the same code
+# (bin/compromised-list: fixed HTTPS URLs, size cap, shape check, the
+# fewer-than-half rule), with --auto: a copy downloaded less than 6 hours ago
+# is kept, and a switched-off download (compromised_download=0) is respected.
+# Its own limits are curl's (15 s to connect, 120 s per file); the whole call
+# is also bounded (HIVEGUARD_INSTALL_LIST_TIMEOUT seconds, default 300), and a
+# call that is cut off leaves no partial file. A failure never changes the
+# installer's exit code: the statement is printed by wire_final, before the
+# not-connected warning.
+list_counts() {  # <downloaded folder> — sets counts ("npm N entries, pypi M entries") and LIST_MISSING
+  local eco s="" n
+  LIST_MISSING=""
+  for eco in npm pypi; do
+    if [ -f "$1/datadog-$eco.json" ]; then
+      n="$(hg_list_state "$1/datadog-$eco.state" entries)"
+      s="${s:+$s, }$eco ${n:-?} entries"
+    else
+      LIST_MISSING="${LIST_MISSING:+$LIST_MISSING, }$eco"
+    fi
+  done
+  counts="$s"
+}
+list_fetched() { printf '%s|%s' "$(hg_list_state "$1/datadog-npm.state" fetched)" "$(hg_list_state "$1/datadog-pypi.state" fetched)"; }
+
+say "List of compromised packages"
+LDL="$(hg_list_dir)/downloaded"
+if [ "$WANT_LIST" -eq 0 ]; then
+  list_counts "$LDL"
+  if [ -z "$LIST_MISSING" ]; then
+    ok "left as it is (--no-list-update): $counts, downloaded $(hg_list_age "$(hg_list_state "$LDL/datadog-npm.state" fetched)")"
+  else
+    LIST_RESULT="You chose --no-list-update, so nothing was downloaded."
+    warn "not downloaded (--no-list-update)"
+  fi
+else
+  LIST_TIMEOUT="${HIVEGUARD_INSTALL_LIST_TIMEOUT:-300}"   # a test seam; whole seconds
+  case "$LIST_TIMEOUT" in ''|*[!0-9]*|0) LIST_TIMEOUT=300 ;; esac
+  before="$(list_fetched "$LDL")"
+  ltmp="$(mktemp -d "${TMPDIR:-/tmp}/hiveguard-install.XXXXXX")"
+  lrc=0
+  run_bounded "$LIST_TIMEOUT" "$ltmp/out" "$ltmp/err" "$REPO/bin/compromised-list" update --auto || lrc=$?
+  if [ "$lrc" = 124 ]; then
+    reasons="the download took longer than ${LIST_TIMEOUT}s and was stopped"
+  else
+    reasons="$(grep -v -e '^hiveguard list: downloading the Datadog dataset' "$ltmp/err" 2>/dev/null \
+      | sed -e $'s/\033\\[[0-9;]*m//g' -e 's/^[[:space:]]*//' -e '/^✓ /d' -e 's/^✖ //' || true)"
+  fi
+  rm -rf "$ltmp"
+  list_counts "$LDL"
+  if [ -n "$LIST_MISSING" ]; then
+    LIST_RESULT="${reasons:-the download did not complete (exit $lrc)}"
+    warn "list of compromised packages NOT downloaded (the reason is at the end of this output)"
+  elif [ "$lrc" != 0 ] || [ -n "$reasons" ]; then
+    warn "list of compromised packages not updated: $(printf '%s' "$reasons" | tr '\n' ' ')"
+    echo "     the copy downloaded $(hg_list_age "$(hg_list_state "$LDL/datadog-npm.state" fetched)") stays in use ($counts); try again: hiveguard list update"
+  elif [ "$before" = "$(list_fetched "$LDL")" ]; then
+    ok "list of compromised packages already up to date: $counts (downloaded $(hg_list_age "$(hg_list_state "$LDL/datadog-npm.state" fetched)"))"
+  else
+    ok "list of compromised packages downloaded: $counts (the Datadog dataset)"
+  fi
 fi
 
 echo; say "Done. Try:  hiveguard add npm left-pad --check-only   (or: hvg brew)"

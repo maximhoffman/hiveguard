@@ -219,6 +219,7 @@ for sig in TERM INT HUP; do
   check "$sig during an update: it ends (not 0)" '[ "$SRC" != 0 ]'
   check "… the lock is released" "no" "$([ -e "$D/.update.lock" ] && echo yes || echo no)"
   check "… the temp folder is removed" "" "$(ls "$TW")"
+  check "… no partial download left in downloaded/" "" "$(cd "$D" && ls -A | grep '^\.datadog-' || true)"
 done
 sleep 4   # the stubbed curl children finish
 

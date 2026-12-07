@@ -6,6 +6,10 @@
 #   C. connecting the shell guard to the shell profile: the prompt, the flags,
 #      the marked block, already-connected profiles, zsh/ZDOTDIR/bash/other
 #      shells, and `hiveguard update` (from a copy, with a stub git).
+#   E. the list of compromised packages downloaded at the end of the install
+#      (a stub curl; success, already fresh, failures, the skip flag, a
+#      hanging download cut off, the order with the not-connected warning,
+#      and `hiveguard update`).
 #   B. `hiveguard --version` from a source copy with no .git and no VERSION
 #      file prints a plain line and exits 0 (no git error text).
 #
@@ -50,7 +54,8 @@ trap 'rm -rf "$T"' EXIT
 # system utilities only (macOS 15 ships /usr/bin/jq, so /usr/bin itself must
 # NOT be on PATH, or "jq missing" could never be simulated)
 mkdir -p "$T/sys"
-for u in bash sh env dirname mkdir ln mv rm readlink grep sed id cat cp basename head tail awk git; do
+for u in bash sh env dirname mkdir ln mv rm readlink grep sed id cat cp basename head tail awk git \
+         mktemp wc tr date chmod shasum perl cut sort uniq find pgrep sleep ls touch; do
   for d in /bin /usr/bin; do
     if [ -x "$d/$u" ]; then ln -s "$d/$u" "$T/sys/$u"; break; fi
   done
@@ -212,6 +217,7 @@ check "C2 exit 0" 0 "$RC"
   || ok "C2 no ~/.zshrc written"
 has "C2 loud warning" "$LOUD" "$OUT"
 has "C2 says installs are not checked" "are NOT checked" "$OUT"
+has "C2 names every guarded manager" "(npm, pnpm, yarn, bun, pip / pip3 / python -m pip, uv / uvx, go, cargo)" "$(printf '%s\n' "$OUT" | sed 's/^!!  //' | tr '\n' ' ' | sed 's/  */ /g')"
 has "C2 warning gives the guard line" 'source "$HOME/bin/hiveguard-guard.sh"' "$OUT"
 has "C2 warning names the file" "$HOME/.zshrc" "$OUT"
 has "C2 warning is the last thing printed" "$BORDER" "$(last_line)"
@@ -562,6 +568,147 @@ has "D6 doctor: a missing file is reported" "does not exist" "$(guard_sec)"
 run_doc fix /bin/zsh --fix
 [ -e "$HOME/.zshrc" ] && bad "D7 doctor --fix wrote ~/.zshrc" || ok "D7 doctor --fix never writes the profile"
 has "D7 doctor --fix still reports it" "guard not connected" "$(guard_sec)"
+
+# ── E. the list of compromised packages is downloaded at the end ─────────────
+# A stub curl serves fixture manifests (no network), as CURL_MODE says: ok
+# (default), exit:<n>, bad (not the dataset's JSON), hang (sleeps 30 s). The
+# real jq is linked in: the download path converts and counts with it.
+JQ_REAL="$(command -v jq 2>/dev/null || true)"
+if [ -z "$JQ_REAL" ]; then
+  ok "E skipped (no jq on this machine)"
+else
+mkdir -p "$T/stubs.l" "$T/fx"
+for s in brew osv-scanner gh git; do mk_stub "$T/stubs.l" "$s"; done
+ln -s "$JQ_REAL" "$T/stubs.l/jq"
+printf '{"evil-a": null, "evil-b": ["1.0.0"], "evil-c": ["2.0.0"]}\n' > "$T/fx/npm.json"
+printf '{"EVILPY": null, "other": []}\n' > "$T/fx/pypi.json"
+cat > "$T/stubs.l/curl" <<'EOF'
+#!/bin/sh
+out=""; url=""; prev=""
+for a in "$@"; do
+  [ "$prev" = -o ] && out="$a"
+  case "$a" in https://*) url="$a" ;; esac
+  prev="$a"
+done
+echo "$url" >> "$CURL_LOG"
+case "${CURL_MODE:-ok}" in
+  exit:*) echo "curl: (${CURL_MODE#exit:}) simulated" >&2; exit "${CURL_MODE#exit:}" ;;
+  bad) printf 'this is not json' > "$out"; printf 200; exit 0 ;;
+  hang) printf 'partial' > "$out"; sleep 30 ;;
+esac
+case "$url" in
+  */samples/npm/manifest.json) cp "$FXDIR/npm.json" "$out" ;;
+  */samples/pypi/manifest.json) cp "$FXDIR/pypi.json" "$out" ;;
+  *) printf 404; exit 0 ;;
+esac
+printf 200
+EOF
+chmod +x "$T/stubs.l/curl"
+export FXDIR="$T/fx" CURL_LOG="$T/curl.log"
+: > "$CURL_LOG"
+curl_calls() { wc -l < "$CURL_LOG" | tr -d ' '; }
+run_l() {  # name [flags…] → OUT, RC; env: CURL_MODE, LTIMEOUT
+  local name="$1"; shift
+  export HOME="$T/l.$name"; mkdir -p "$HOME"
+  OUT="$(if [ -n "${LTIMEOUT:-}" ]; then export HIVEGUARD_INSTALL_LIST_TIMEOUT="$LTIMEOUT"; fi
+    SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin PATH="$T/stubs.l:$T/sys" \
+    HIVEGUARD_INSTALL_SEARCH_DIRS="$T/empty" CURL_MODE="${CURL_MODE:-ok}" \
+    "$HG/install.sh" --no-agent --no-strict ${1+"$@"} </dev/null 2>&1)"; RC=$?
+}
+LD() { printf '%s' "$HOME/.hiveguard/compromised/downloaded"; }
+LLOUD="the list of compromised packages was NOT downloaded"
+leftovers() { ls -A "$(LD)" 2>/dev/null | grep -e '^\.' -e '\.json$' || true; }
+
+# E1. download succeeds: list present, one result line, no warning
+n0="$(curl_calls)"
+run_l ok --wire-shell
+check "E1 exit 0" 0 "$RC"
+check "E1 two manifests fetched" 2 "$(( $(curl_calls) - n0 ))"
+[ -f "$(LD)/datadog-npm.json" ] && [ -f "$(LD)/datadog-pypi.json" ] \
+  && ok "E1 both datasets on the list" || bad "E1 the datasets are missing"
+has "E1 result line with entries per ecosystem" \
+  "list of compromised packages downloaded: npm 3 entries, pypi 2 entries" "$OUT"
+hasnt "E1 no list warning" "$LLOUD" "$OUT"
+hasnt "E1 the old hint is gone" "(fill it: hiveguard list update)" "$OUT"
+hasnt "E1 no wire warning" "$LOUD" "$OUT"
+
+# E2. already fresh (the same 6-hour rule as the daily scan): no download
+n0="$(curl_calls)"
+run_l ok --wire-shell
+check "E2 exit 0" 0 "$RC"
+check "E2 nothing fetched again" 0 "$(( $(curl_calls) - n0 ))"
+has "E2 says the copy is recent" "list of compromised packages already up to date: npm 3 entries, pypi 2 entries (downloaded today)" "$OUT"
+hasnt "E2 no list warning" "$LLOUD" "$OUT"
+
+# E3. no network: exit code unchanged, loud statement, nothing partial left
+CURL_MODE=exit:7 run_l off --wire-shell
+check "E3 exit 0" 0 "$RC"
+has "E3 loud statement" "$LLOUD" "$OUT"
+has "E3 says installs are not checked against the datasets" "NOT checked against the downloaded datasets" "$OUT"
+has "E3 gives the reason" "could not be reached (offline?)" "$OUT"
+has "E3 gives the command" "hiveguard list update" "$(printf '%s\n' "$OUT" | grep -A20 "$LLOUD")"
+check "E3 nothing partial left" "" "$(leftovers)"
+has "E3 the list warning is the last block" "$LLOUD" "${OUT##*Done.}"
+
+# E3b. data that is not the dataset's manifest: the list's own check rejects it
+CURL_MODE=bad run_l bad --wire-shell
+check "E3b exit 0" 0 "$RC"
+has "E3b loud statement" "$LLOUD" "$OUT"
+has "E3b the shape check's reason" "not the dataset's manifest" "$OUT"
+check "E3b nothing partial left" "" "$(leftovers)"
+
+# E3c. downloading switched off for this run: said, loudly
+HIVEGUARD_COMPROMISED_DOWNLOAD=0 run_l swoff --wire-shell
+has "E3c switched off: loud statement" "$LLOUD" "$OUT"
+has "E3c switched off: names the setting" "downloading is switched off" "$OUT"
+
+# E4. both problems: list statement first, the not-connected warning last
+CURL_MODE=exit:7 run_l both --no-wire-shell
+check "E4 exit 0" 0 "$RC"
+has "E4 list statement" "$LLOUD" "$OUT"
+has "E4 wire warning after the list statement" "$LOUD" "${OUT##*"$LLOUD"}"
+has "E4 wire warning is last" "$BORDER" "$(last_line)"
+
+# E5. the skip flag
+n0="$(curl_calls)"
+run_l skip --wire-shell --no-list-update
+check "E5 exit 0" 0 "$RC"
+check "E5 nothing fetched" 0 "$(( $(curl_calls) - n0 ))"
+has "E5 loud statement" "$LLOUD" "$OUT"
+has "E5 names the flag" "--no-list-update" "$OUT"
+HOUT="$("$HG/install.sh" --help 2>&1)"
+has "E5 --help documents --no-list-update" "--no-list-update" "$HOUT"
+
+# E6. a hanging download is cut off (a 2-second limit through the seam)
+t0=$SECONDS
+CURL_MODE=hang LTIMEOUT=2 run_l hang --wire-shell
+el=$((SECONDS - t0))
+check "E6 exit 0" 0 "$RC"
+[ "$el" -lt 15 ] && ok "E6 cut off (${el}s)" || bad "E6 took ${el}s"
+has "E6 loud statement" "$LLOUD" "$OUT"
+has "E6 says it was stopped" "took longer than 2s" "$OUT"
+check "E6 no lock and nothing partial left" "" "$(leftovers)"
+
+# E7. hiveguard update downloads once (through the installer), then not again
+run_lu() {  # name → OUT, RC
+  export HOME="$T/l.$1"; mkdir -p "$HOME"
+  OUT="$(SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin PATH="$T/stubs.l:$T/sys" \
+    HIVEGUARD_INSTALL_SEARCH_DIRS="$T/empty" CURL_MODE="${CURL_MODE:-ok}" \
+    "$T/upd/bin/hiveguard" update --no-agent --no-strict --wire-shell </dev/null 2>&1)"; RC=$?
+}
+n0="$(curl_calls)"
+run_lu upd
+check "E7 update exit 0" 0 "$RC"
+check "E7 update fetched each manifest once" 2 "$(( $(curl_calls) - n0 ))"
+has "E7 update shows the result" "list of compromised packages downloaded: npm 3 entries" "$OUT"
+n0="$(curl_calls)"
+run_lu upd
+check "E7 a second update right after fetches nothing" 0 "$(( $(curl_calls) - n0 ))"
+CURL_MODE=exit:7 run_lu updfail
+check "E7 a failed download keeps the update's exit code" 0 "$RC"
+has "E7 update failure: loud statement" "$LLOUD" "$OUT"
+has "E7 update failure: after the Updated line" "$LLOUD" "${OUT##*Updated.}"
+fi
 
 # ── B. hiveguard --version without git and without VERSION ───────────────────
 mkdir -p "$T/src"; cp -R "$HG/bin" "$T/src/bin"
