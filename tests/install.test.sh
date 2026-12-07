@@ -503,7 +503,7 @@ run_upd() {  # name input tty [flags…]
   OUT="$(printf '%s' "$input" | SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin PATH="$T/stubs.upd:$T/sys" \
     HIVEGUARD_COMPROMISED_DOWNLOAD=0 HIVEGUARD_INSTALL_SEARCH_DIRS="$T/empty" \
     HIVEGUARD_INSTALL_ASSUME_TTY="$tty" \
-    "$T/upd/bin/hiveguard" update --no-agent --no-strict ${1+"$@"} 2>&1)"; RC=$?
+    "$T/upd/bin/hiveguard" update --main --no-agent --no-strict ${1+"$@"} 2>&1)"; RC=$?
 }
 run_upd upd $'y\n' 1
 check "C16 update exit 0" 0 "$RC"

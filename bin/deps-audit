@@ -36,6 +36,9 @@ command -v osv-scanner >/dev/null || { echo "osv-scanner not found (brew install
 if [ "$REFRESH" -eq 1 ]; then
   here="$(cd "$(dirname "$0")" && pwd)"
   "$here/compromised-list" update --auto </dev/null || true
+  # the latest hiveguard release, for the update reminder (silent, at most
+  # once per 24 h, never fatal; see bin/release-check)
+  "$here/release-check" lookup --auto </dev/null >/dev/null 2>&1 || true
 fi
 
 # --- Layer 1: osv-scanner ---------------------------------------------------

@@ -91,7 +91,7 @@ check "status --json exits 0" 0 "$rc"
 check "output is valid JSON" true "$(jq -e 'type=="object"' <<<"$S" 2>/dev/null || echo false)"
 check "compact (one line)" 1 "$(printf '%s\n' "$S" | wc -l | tr -d ' ')"
 check "top-level keys (schema 1)" \
-  "active active_ids app attention attention_ids hiveguard now_epoch report scan schedule schema shell_guard strict" \
+  "active active_ids app attention attention_ids hiveguard now_epoch report scan schedule schema shell_guard strict update" \
   "$(jq -r 'keys|join(" ")' <<<"$S")"
 # shell_guard (additive): this sandbox HOME has no profile, so not connected;
 # the profile is the file the login shell reads.
@@ -238,7 +238,8 @@ check "plain: ok line" "Last scan: x — ok — 1 project(s) with problems, 1 cr
 check "plain: new findings" "New findings: 4 advisory id(s) in 2 package(s)" "$(sed -n 2p <<<"$P")"
 check "plain: protection ok" "Protection: ok" "$(sed -n 3p <<<"$P")"
 check "plain: strict" "Strict mode: on, 1 paused" "$(sed -n 4p <<<"$P")"
-check "plain: no running line when idle" 4 "$(printf '%s\n' "$P" | wc -l | tr -d ' ')"
+# (the Version/Update line, last, depends on the checkout's tags: not counted)
+check "plain: no running line when idle" 4 "$(printf '%s\n' "$P" | grep -cvE '^(Version|Update): ')"
 printf '%s' "$$" > "$HIVEGUARD_SCAN_PID"
 check "plain: running line" "Scan running: yes (pid $$)" "$("$HV" status | sed -n 5p)"
 rm -f "$HIVEGUARD_SCAN_PID"

@@ -136,6 +136,29 @@ case "$METHOD" in
     remedy "reinstall from a clean clone, or via Homebrew once the formula ships" ;;
 esac
 ok "active entry point should be: $(active_entry)"
+# The update reminder (bin/release-check show; no network). An older version
+# is a note (!): worth knowing, but nothing is broken, so the exit code stays.
+# "Never checked yet" is fine: the daily scan looks the release up.
+u_inst=""; u_latest=""; u_checked=""; u_avail=""; u_stale=""
+while IFS='=' read -r _k _v; do
+  case "$_k" in
+    installed) u_inst="$_v" ;; latest) u_latest="$_v" ;; checked_epoch) u_checked="$_v" ;;
+    available) u_avail="$_v" ;; stale) u_stale="$_v" ;;
+  esac
+done <<EOF
+$("$BINDIR/release-check" show 2>/dev/null || true)
+EOF
+u_when=""; [ -n "$u_checked" ] && u_when="$(date -r "$u_checked" '+%Y-%m-%d' 2>/dev/null || true)"
+if [ "$u_avail" = true ]; then
+  warn "version $u_latest is out, you have $u_inst (release check of ${u_when:-unknown date})"
+  if [ "$METHOD" = brew ]; then remedy "brew upgrade hiveguard"; else remedy "hiveguard update"; fi
+elif [ -z "$u_latest" ]; then
+  ok "latest release: not checked yet (the daily scan and hiveguard scan look it up)"
+elif [ "$u_stale" = true ]; then
+  ok "latest release $u_latest, but that check is from ${u_when:-an unknown date} (older than 30 days; not used)"
+else
+  ok "latest release $u_latest (checked ${u_when:-unknown}): ${u_inst:+you have $u_inst, }up to date"
+fi
 
 # ── 2. PATH shadowing ───────────────────────────────────────────────────────
 sec "PATH resolution"

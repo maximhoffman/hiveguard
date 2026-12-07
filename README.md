@@ -52,7 +52,7 @@ Blind spot for **both**: a true zero-day not yet in any database.
 | `hiveguard strict on\|off\|status\|pause\|resume` | **Strict mode** (off by default): a project the daily scan flagged red refuses to run, build, test or install until you fix it or pause it (one project, one hour by default). Terminal-level guard only — it can't stop an IDE Run button, a double-click, Docker Desktop, or a process already running. |
 | `hiveguard doctor [--fix]` | Diagnose install/migration health (install method, PATH shadowing, obsolete `~/bin` links, the launchd agent, the shell guard, prerequisites). `--fix` applies only safe, reversible repairs. |
 | `hiveguard status [--json]` | Read-only snapshot: last scan outcome, new findings still needing attention, and protection health (scheduled? loaded? strict mode on?). `--json` prints the versioned machine-readable contract (`docs/status-json.md`) the companion menu bar app reads. |
-| `hiveguard update` | Self-update: `brew upgrade` under a brew install, or `git pull` + re-run the installer from a source checkout. |
+| `hiveguard update` | Self-update: `brew upgrade` under a brew install, or move a source checkout to the latest release + re-run the installer (`--main`: the latest `main`). |
 
 ---
 
@@ -218,11 +218,54 @@ hiveguard update
 `hiveguard update` does the right thing for how you installed it:
 
 - **Homebrew install** → runs `brew upgrade hiveguard`.
-- **Source install** → `git pull --ff-only` the clone, then re-runs `install.sh`
-  (refreshing the symlinks and the launchd agent).
+- **Source install** → moves the clone to the **latest release** (the highest
+  `vX.Y.Z` tag, no pre-releases), then re-runs `install.sh` (refreshing the
+  symlinks and the launchd agent). On a branch it fast-forwards to the release
+  tag; with a detached HEAD it checks the release out, still detached. It only
+  ever moves forward: a clone already ahead of the latest release (it follows
+  `main`) stays where it is and says so. Local changes, or commits the release
+  does not contain, stop it before anything moves.
+- **`hiveguard update --main`** → the latest state of the `main` branch instead
+  (`git pull --ff-only`, what `hiveguard update` did before it followed releases). Not available under Homebrew.
 
 You can also run the native update directly — `brew upgrade hiveguard` under brew, or
 `cd /path/to/hiveguard && git pull && ./install.sh` from a clone.
+
+#### The update reminder
+
+hiveguard never updates itself. The daily scan (and `hiveguard scan`) looks up
+the latest release at most once a day and writes it to
+`~/.hiveguard/latest-release`. While your installed version is older, every new
+interactive terminal prints one line:
+
+```
+hiveguard: version 1.12.0 is out, you have 1.11.0 — update: hiveguard update
+```
+
+(under Homebrew it names `brew upgrade hiveguard`). The terminal only reads that
+small file — no network, no extra process. `hiveguard status` and
+`hiveguard doctor` say the same; a release never checked yet is not a problem.
+
+The lookup sends one `git ls-remote --tags` to the clone's `origin` when it is an
+https URL or a local path (otherwise, and under Homebrew, to the public
+`https://github.com/maximhoffman/hiveguard.git`), without credentials and with a
+time limit. It ignores git settings from the folder it runs in and from the
+environment, but still reads your own `~/.gitconfig` (proxies, certificates). A failure is silent and keeps the previous record; a record older than
+30 days is not used. `compromised_download=0` (every download off) also stops it.
+
+The line and `hiveguard update` can name different releases. If your clone's
+`origin` is a fork reached over ssh, the lookup asks the public upstream while
+`update` fetches the fork. If a release is tagged off the main line, `update`
+does not move a clone that is ahead of it. In both cases the line stays;
+`hiveguard update --main` or a manual `git checkout` is the way out. After a
+manual `git pull` the terminal line can lag behind `hiveguard status` for up to
+24 hours. The terminal reads the installed version from a file, which the
+installer, `hiveguard update` and the daily lookup refresh; run `./install.sh`
+to refresh it at once.
+
+To switch the line off, put `update_reminder=0` in `~/.hiveguard/config`; for one
+shell, `export HIVEGUARD_UPDATE_REMINDER=0` before the guard loads (it wins over
+the file; `=1` turns it on for that shell).
 
 What changed between versions lives in [`CHANGELOG.md`](CHANGELOG.md) and on the
 [Releases](https://github.com/maximhoffman/hiveguard/releases) page (Homebrew itself
@@ -1216,7 +1259,7 @@ untouched; nothing is lost in the move.
 
 | Path | What it is |
 |---|---|
-| `config` | Your settings, one `key=value` per line, read as data (never run); the last line with a key wins. Keys include `strict_commands_extra=` (strict mode) and `composer_trusted_plugins=` (Composer plugins `hiveguard add` lets run, see the Composer notes). Override with `HIVEGUARD_CONFIG`. |
+| `config` | Your settings, one `key=value` per line, read as data (never run); the last line with a key wins. Keys include `strict_commands_extra=` (strict mode) and `composer_trusted_plugins=` (Composer plugins `hiveguard add` lets run, see the Composer notes) and `update_reminder=0` (no update line in new terminals, see [Updating](#updating)). Override with `HIVEGUARD_CONFIG`. |
 | `osv-projects.html` | The latest daily report. |
 | `osv-daily.log` | One line per scan (counts + new/resolved). |
 | `osv-acks.json` | Your acknowledgements (advisory-scoped mutes). |
@@ -1233,6 +1276,8 @@ untouched; nothing is lost in the move.
 | `menubar.pid` | Pid of the [companion menu bar app](#companion-menu-bar-app), when running — `daily`'s notification hands off to it while this is alive. Override `HIVEGUARD_APP_PID`. |
 | `menubar.log` | The companion app's own log of its background actions (fixed path, like `strict.log`). |
 | `cache/brew-releases/` | Cached `hiveguard brew` changelogs. |
+| `latest-release` | The latest hiveguard release the last lookup found — one line `X.Y.Z <epoch>` — read by the update reminder, `status` and `doctor`. `latest-release.tried` holds the time of the last attempt (the once-a-day limit). Override `HIVEGUARD_LATEST_RELEASE`. |
+| `installed-version` | The installed release of a source install (`X.Y.Z`), written by the installer, `hiveguard update` and each lookup, so a new terminal needs no `git` to know it. Override `HIVEGUARD_INSTALLED_VERSION`. |
 
 ---
 

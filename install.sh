@@ -166,6 +166,9 @@ fi
 # only hiveguard (plus the short alias hvg) goes on PATH.
 say "Linking hiveguard into $BIN"
 mkdir -p "$BIN" "$HOME/.hiveguard"
+# The installed release, for the shell guard's update reminder (it reads a
+# file instead of running git in every new terminal). No network.
+"$REPO/bin/release-check" record-installed </dev/null >/dev/null 2>&1 || true
 
 target="$BIN/hiveguard"
 if [ -e "$target" ] && [ ! -L "$target" ]; then
