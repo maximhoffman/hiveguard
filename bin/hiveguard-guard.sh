@@ -3,7 +3,8 @@
 # hiveguard-guard.sh — hiveguard's shell guard: package installs checked
 # against hiveguard's list of compromised packages.
 #
-# Wraps npm / pnpm / yarn / bun / pip / pip3 / python -m pip / go (and points
+# Wraps npm / pnpm / yarn / bun / pip / pip3 / python -m pip / uv / uvx / go
+# (and points
 # cargo to cargo-audit).
 # Enable: add this line to the end of ~/.zshrc, then open a new terminal:
 #     source ~/bin/hiveguard-guard.sh
@@ -30,7 +31,18 @@
 #                         checked with the program typed (its own plan);
 #                         versioned names only when on PATH at source time.
 #                         Every other use of python runs as typed, silently.
-#                         Not covered: uv, pipx, `pip download|wheel`.
+#                         Not covered: pipx, `pip download|wheel`.
+#   uv, uvx               only the packages NAMED, before uv runs: `uv add`,
+#                         `uv pip install`, `uv tool install|run|upgrade`,
+#                         `uvx`, `uv run --with`, `uv pip sync`, -r requirements.txt
+#                         files. A listed one stops the command (exit 2);
+#                         otherwise one yellow "partly checked" line: their
+#                         dependencies were NOT checked (for the whole tree:
+#                         `hiveguard add uv …`). git/URL/path requirements,
+#                         pyproject.toml, pylock.toml and .py inputs are named
+#                         as not checked. Commands that name no package
+#                         (uv sync, uv lock, uv run without --with, …) run as
+#                         typed, silently, with no process started first.
 #   go                    `go get`, `go install`, `go mod tidy|download`: the
 #                         modules named on the command before, go.mod after;
 #                         every other go command is untouched.
@@ -472,6 +484,80 @@ _hg_guard_go() {
   return 0
 }
 
+# --- uv, uvx: the packages named (owner decision, 5 Dec 2026) ----------------
+# Only the packages NAMED on the command (and in its -r requirements files)
+# are checked, before uv runs: a listed one stops it; otherwise one yellow
+# "partly checked" line says their dependencies were NOT checked (uv resolves
+# them itself; the guard never asks uv for a plan, as resolving can build
+# source distributions). Commands that name no package (uv sync, uv lock,
+# uv run without --with, …) pass straight through, silently.
+# _hg_guard_uv_wants <uv|uvx> <args…> — 0 when the command may name packages
+# to install, and goes to the check (which answers 4 for "names none"). Only
+# string tests: a pass-through starts no process before uv.
+_hg_guard_uv_wants() {
+  local prog="$1" a sub="" skip=""
+  shift
+  if [ "$prog" = uvx ]; then
+    case "${1-}" in ''|-V|--version|-h|--help) [ $# -le 1 ] && return 1 ;; esac
+    return 0
+  fi
+  # global options, then the subcommand word
+  while [ $# -gt 0 ]; do
+    a="$1"; shift
+    if [ -n "$skip" ]; then skip=""; continue; fi
+    case "$a" in
+      --cache-dir|--color|--config-file|--directory|--project|--allow-insecure-host|--trusted-host) skip=1 ;;
+      --*=*|--quiet|--verbose|--no-cache|--no-cache-dir|--no-config|--no-progress|--no-python-downloads|--offline|--managed-python|--no-managed-python|--system-certs) ;;
+      -h|--help|-V|--version) return 1 ;;
+      -*) case "${a#-}" in *[!qvn]*) return 0 ;; esac ;;   # -q, -qq, -n; another option: the check reads it
+      *) sub="$a"; break ;;
+    esac
+  done
+  case "$sub" in
+    add) return 0 ;;
+    tool|pip)
+      # the second subcommand word, after options (a value option here is
+      # unusual: its value is taken as the word, which only errs towards a
+      # check for install/run/upgrade/sync)
+      for a in "$@"; do
+        case "$a" in
+          -*) ;;
+          *) case "$sub:$a" in tool:install|tool:run|tool:upgrade|pip:install|pip:sync) return 0 ;; esac
+             return 1 ;;
+        esac
+      done ;;
+    run)
+      # --with/-w only among uv's own options: up to the command word or --.
+      # An option not known to take no value may take the next word as its
+      # value, so the word after it is not yet the command (errs towards a check).
+      for a in "$@"; do
+        if [ -n "$skip" ]; then skip=""; continue; fi
+        case "$a" in
+          --) return 1 ;;
+          --with|--with=*|--with-requirements|--with-requirements=*|--with-editable|--with-editable=*) return 0 ;;
+          --*=*) ;;
+          --frozen|--locked|--no-sync|--isolated|--no-project|--active|--all-extras|--all-packages|--no-dev|--dev|--exact|--gui-script|--module|--script|--upgrade|--refresh|--no-cache|--no-cache-dir|--quiet|--verbose|--offline|--no-config|--no-progress|--compile-bytecode|--no-editable|--no-env-file|--no-default-groups|--only-dev|--all-groups|--no-build|--no-index|--no-sources|--reinstall|--no-python-downloads|--managed-python|--no-managed-python|--system-certs) ;;
+          --*) skip=1 ;;
+          -*w*) return 0 ;;
+          -*) case "${a#-}" in *[!msUqvn]*) case "$a" in -*[CfiPp]?*) ;; *) skip=1 ;; esac ;; esac ;;   # -p3.12: value attached
+          *) return 1 ;;
+        esac
+      done ;;
+  esac
+  return 1
+}
+
+_hg_guard_uv() {
+  local prog="$1" rc
+  shift
+  _hg_guard_absent "$prog" && return 127
+  _hg_guard_uv_wants "$prog" "$@" || { command "$prog" "$@"; return $?; }
+  if _hg_guard_in_add; then command "$prog" "$@"; return $?; fi
+  _hg_guard_list check-uv "$prog" "$@"; rc=$?
+  [ "$rc" = 1 ] && return 2
+  command "$prog" "$@"
+}
+
 # --- cargo: the list has no crates; RustSec does ------------------------------
 _hg_guard_cargo() {
   local rc
@@ -526,6 +612,8 @@ function pip   { hiveguard_guard_ensure || { command pip  "$@"; return $?; }; _h
 function pip3  { hiveguard_guard_ensure || { command pip3 "$@"; return $?; }; _hg_guard_pip 1 pip3 "$@"; }
 function go    { hiveguard_guard_ensure || { command go   "$@"; return $?; }; _hg_guard_go "$@"; }
 function cargo { hiveguard_guard_ensure || { command cargo "$@"; return $?; }; _hg_guard_cargo "$@"; }
+function uv    { hiveguard_guard_ensure || { command uv   "$@"; return $?; }; _hg_guard_uv uv "$@"; }
+function uvx   { hiveguard_guard_ensure || { command uvx  "$@"; return $?; }; _hg_guard_uv uvx "$@"; }
 
 # --- python, python3, python3.N, pip3.N (owner decision, 5 Dec 2026) ----------
 # `python3 -m pip install …` is checked like `pip install …`. Every other use
