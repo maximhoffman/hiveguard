@@ -53,6 +53,14 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **The installer downloads the list of compromised packages.** The last step
+  of `install.sh` runs `hiveguard list update`, so the shell guard has a list
+  to check against from the first terminal, not only after the first daily
+  scan. It prints the number of entries per ecosystem. A download that fails,
+  is interrupted or takes longer than five minutes does not fail the install:
+  the installer says the list was not updated, why, and the command to run
+  later. Downloading switched off (`compromised_download=0`) is respected and
+  said. Ctrl-C during the download stops it and its child processes.
 - **The shell guard checks the packages named on `uv` and `uvx` commands.**
   `uv add`, `uv pip install`, `uv pip sync`, `uv tool install / run /
   upgrade`, `uvx` (the command's package or `--from`), `--with` on `uv run`,

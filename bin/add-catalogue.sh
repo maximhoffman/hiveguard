@@ -90,12 +90,20 @@ hg_list_state() {
     END { print v }' "$1" 2>/dev/null
 }
 
+# hg_list_epoch_ok <value> — true when a state time is a plain epoch that is
+# safe in $(( )): digits only, no leading zero (bash would read 08 as a bad
+# octal number and fail), at most 12 digits. Anything else is an unknown time.
+hg_list_epoch_ok() {
+  case "$1" in ''|*[!0-9]*|0?*) return 1 ;; esac
+  [ "${#1}" -le 12 ]
+}
+
 # hg_list_age <epoch> — "today", "1 day ago", "N days ago"; sets
 # HG_LIST_AGE_DAYS (-1 when the time is not a number or lies ahead).
 hg_list_age() {
   local t="$1" now d
   HG_LIST_AGE_DAYS=-1
-  case "$t" in ''|*[!0-9]*) printf 'at an unknown time\n'; return 0 ;; esac
+  hg_list_epoch_ok "$t" || { printf 'at an unknown time\n'; return 0; }
   now="$(date +%s)"
   [ "$t" -le "$now" ] || { printf 'at an unknown time\n'; return 0; }
   d=$(( (now - t) / 86400 ))
