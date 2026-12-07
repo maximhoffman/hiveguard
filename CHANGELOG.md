@@ -6,6 +6,16 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **`uv add` and `uv remove` now check the project's `uv.lock` first, as `uv sync`
+  does, because they install it too.** By default both update the lock and then
+  install the project's environment from it, every locked package included. Before,
+  the shell guard checked only the packages `uv add` named and nothing for
+  `uv remove`, so a listed package already in the lock was installed. Now a listed
+  entry stops them before uv runs (exit 2), with the same lines as `uv sync`. Not
+  checked where uv neither locks nor installs: `--no-sync`, `--frozen`, `--script`,
+  and `UV_NO_SYNC` / `UV_FROZEN` set.
+
 ## [1.12.1] - 2026-12-08
 
 ### Added
