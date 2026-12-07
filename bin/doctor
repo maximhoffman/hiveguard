@@ -271,8 +271,8 @@ else
 fi
 
 # ── 5. shell guard ──────────────────────────────────────────────────────────
-sec "Shell guard (~/.zshrc)"
-ZSHRC="$HOME/.zshrc"
+sec "Shell guard (shell profile)"
+ZSHRC="$HOME/.zshrc"   # strict mode's hook check below reads it
 guard_path() {  # the line to suggest for the active install
   if [ "$METHOD" = brew ]; then
     echo "$(brew --prefix 2>/dev/null || echo /opt/homebrew)/opt/hiveguard/libexec/bin/hiveguard-guard.sh"
@@ -282,28 +282,46 @@ guard_path() {  # the line to suggest for the active install
     echo "$REPO/bin/hiveguard-guard.sh"
   fi
 }
-guard_line="$(grep -n -e 'hiveguard-guard\.sh' -e "$OLD_GUARD" "$ZSHRC" 2>/dev/null | head -n1 || true)"
-if [ -z "$guard_line" ]; then
-  warn "the shell guard is not sourced in ~/.zshrc — installs typed in the terminal are not checked against hiveguard's list"
-  remedy "add:  source \"$(guard_path)\""
-else
-  # extract the sourced path (best-effort) and confirm it still exists
-  sp="$(printf '%s' "$guard_line" | sed -n 's/.*source[[:space:]]*["'\'']\{0,1\}\([^"'\'' ]*-guard\.sh\).*/\1/p' | head -n1 || true)"
-  sp_expanded="${sp/#\$HOME/$HOME}"; sp_expanded="${sp_expanded/#\~/$HOME}"
-  gl_no="${guard_line%%:*}"
-  if [ -n "$sp_expanded" ] && [ ! -e "$sp_expanded" ]; then
-    bad "~/.zshrc (line $gl_no) sources the shell guard from a file that no longer exists"
-    remedy "replace that line with:  source \"$(guard_path)\""
-  elif [ "$METHOD" = brew ] && case "$sp" in "$BIN"/*) true ;; *) false ;; esac; then
-    warn "~/.zshrc (line $gl_no) sources the shell guard from the old ~/bin path under a brew install"
-    remedy "replace that line with:  source \"$(guard_path)\""
-  elif case "$sp" in *"$OLD_GUARD") true ;; *) false ;; esac; then
-    ok "sourced in ~/.zshrc (line $gl_no) under the guard's former file name, which now loads hiveguard-guard.sh"
-    remedy "when convenient, replace that line with:  source \"$(guard_path)\""
-  else
-    ok "sourced in ~/.zshrc${sp:+ ($sp)}"
-  fi
-fi
+# The same rules as the installer (bin/shell-wire.sh): which profile file the
+# login shell reads, which lines count, and that the named file must exist.
+# doctor only reads the profile; it never writes it, --fix included.
+# shellcheck source=bin/shell-wire.sh
+. "$BINDIR/shell-wire.sh"
+hg_wire_setup
+GP="$(guard_path)"
+hg_wire_status "$GP"
+if [ "$METHOD" = brew ]; then wire_lines="source \"$GP\""; else wire_lines="$HG_WIRE_LINES"; fi
+wire_manual() {  # the lines to add by hand
+  local l
+  remedy "add these lines to $HG_WIRE_FILE, then open a new terminal:"
+  while IFS= read -r l; do remedy "    $l"; done <<EOW
+$wire_lines
+EOW
+  [ "$METHOD" = brew ] || remedy "or let the installer add them:  $REPO/install.sh --wire-shell"
+}
+case "$HG_WIRE_STATE" in
+  connected)
+    if [ "$METHOD" = brew ] && case "$HG_WIRE_REAL" in "$BIN"/*) true ;; *) false ;; esac; then
+      warn "$HG_WIRE_IN sources the shell guard from the old ~/bin path under a brew install"
+      remedy "replace that line with:  source \"$GP\""
+    elif case "$HG_WIRE_PATH" in *"$OLD_GUARD") true ;; *) false ;; esac; then
+      ok "connected in $HG_WIRE_IN under the guard's former file name, which now loads hiveguard-guard.sh"
+      remedy "when convenient, replace that line with:  source \"$GP\""
+    else
+      ok "connected in $HG_WIRE_IN ($HG_WIRE_PATH)"
+    fi ;;
+  missing)
+    bad "guard not connected: $HG_WIRE_IN sources $HG_WIRE_PATH, which does not exist — installs typed in the terminal are NOT checked"
+    remedy "replace that line with:  source \"$GP\"" ;;
+  foreign)
+    bad "guard not connected: $HG_WIRE_IN sources $HG_WIRE_PATH, a file hiveguard did not put there — installs typed in the terminal are NOT checked"
+    remedy "replace that line with:  source \"$GP\"" ;;
+  unsupported)
+    warn "guard not connected: your login shell is ${HG_WIRE_SHELL:-unknown}; the guard works only in zsh and bash" ;;
+  *)
+    bad "guard not connected: no line in your shell profile loads it — installs typed in the terminal are NOT checked against hiveguard's list"
+    wire_manual ;;
+esac
 
 # ── 5b. hiveguard's list of compromised packages ────────────────────────────
 sec "hiveguard's list of compromised packages"

@@ -101,6 +101,9 @@ Types: `int` = JSON integer, `number` = JSON number, `epoch` = int Unix seconds.
 | `strict.paused` | array of object | no | Running pauses (`HIVEGUARD_PAUSES`): rows whose until-epoch is still in the future. Expired and malformed rows are omitted (the file is not rewritten). |
 | `strict.paused[].root` | string | no | Paused project root. |
 | `strict.paused[].until_epoch` | epoch | no | When the pause ends. |
+| `shell_guard` | object | no | The shell guard (checks installs typed in the terminal) and the login shell's profile. Same rules as the installer and `doctor` (`bin/shell-wire.sh`). |
+| `shell_guard.connected` | bool | no | A line in the profile files the login shell (`$SHELL`) reads, not commented out, sources `hiveguard-guard.sh` or its former name `bumblebee-guard.sh`, and that file exists. |
+| `shell_guard.profile` | string | yes | When connected, the file with that line; otherwise the file the installer would write (`~/.zshrc`, `~/.bash_profile` …); `null` for a shell other than zsh or bash. |
 | `app` | object | no | The companion menu bar app. |
 | `app.running` | bool | no | The app pid file (`HIVEGUARD_APP_PID`, default `~/.hiveguard/menubar.pid`) names a live process. |
 
@@ -145,3 +148,4 @@ reflected by the next `status` call, no rescan needed.
 |---|---|---|
 | 1 | 2026-10 | initial |
 | 1 | 2026-10 | additive: `active[]`, `active_ids` — report action links (same schema per the compatibility rule) |
+| 1 | 2026-12 | additive: `shell_guard` (`connected`, `profile`) — is the shell guard connected to the shell profile |

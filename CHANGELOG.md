@@ -51,6 +51,21 @@ adhere to [Semantic Versioning](https://semver.org/).
   not checked, and `hiveguard add uv …` remains the full check of the tree.
   `uv sync`, `uv lock` and `uv run` without `--with` pass through unchecked
   and silent; a script with a `uv run --script` shebang is not seen at all.
+- **The installer connects the shell guard itself, and says loudly when it is
+  not connected.** On a terminal it shows the profile file and a marked block
+  of lines and asks `Connect the shell guard now? [Y/n]`; without a terminal
+  it writes only with `--wire-shell` (`--no-wire-shell` never writes). zsh:
+  `.zshrc` (in `ZDOTDIR` when exported); bash on macOS: the login file bash
+  reads; bash on Linux: `.bashrc`; other shells: nothing is written. Existing
+  lines are never changed, and a profile that already loads the guard, under
+  its former name too, is left alone. Whenever the guard ends up not
+  connected, the last thing printed is a red block saying installs are NOT
+  checked, with the lines to add. `hiveguard update` never asks. `hiveguard
+  doctor` reports a guard that is not connected as a problem (it used to look
+  at `~/.zshrc` only and counted a commented-out line), and `status --json`
+  has a new optional key `shell_guard`. The guard used to work only after the
+  user added the lines by hand, which a fresh install on a clean Mac showed
+  is easy to miss.
 - **The shell guard covers `pip3` and `python -m pip`.** `pip3`, `pip3.N` and
   `python` / `python3` / `python3.N … -m pip install` are checked exactly like
   `pip`, with the program that was typed. On a bare Mac there is no `pip`

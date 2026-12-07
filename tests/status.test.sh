@@ -91,8 +91,16 @@ check "status --json exits 0" 0 "$rc"
 check "output is valid JSON" true "$(jq -e 'type=="object"' <<<"$S" 2>/dev/null || echo false)"
 check "compact (one line)" 1 "$(printf '%s\n' "$S" | wc -l | tr -d ' ')"
 check "top-level keys (schema 1)" \
-  "active active_ids app attention attention_ids hiveguard now_epoch report scan schedule schema strict" \
+  "active active_ids app attention attention_ids hiveguard now_epoch report scan schedule schema shell_guard strict" \
   "$(jq -r 'keys|join(" ")' <<<"$S")"
+# shell_guard (additive): this sandbox HOME has no profile, so not connected;
+# the profile is the file the login shell reads.
+check "shell_guard not connected in an empty HOME" "false $HOME/.zshrc" \
+  "$(SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin "$HV" status --json | jq -r '.shell_guard | "\(.connected) \(.profile)"')"
+printf 'source "%s/bin/hiveguard-guard.sh"\n' "$HG" > "$HOME/.zshrc"
+check "shell_guard connected when ~/.zshrc sources an existing guard" "true $HOME/.zshrc" \
+  "$(SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin "$HV" status --json | jq -r '.shell_guard | "\(.connected) \(.profile)"')"
+rm -f "$HOME/.zshrc"
 check "core facts" "1 true git false null true 4 2 lodash true" \
   "$(jq -r '.schema, (.hiveguard.version|length > 0), .hiveguard.method, .scan.running, .scan.pid, .scan.last.ok, .attention_ids, (.attention|length), .attention[0].pkg, .attention[0].crit' <<<"$S" | row)"
 check "version has no (brew) suffix" 0 "$(jq -r '.hiveguard.version' <<<"$S" | grep -c 'brew')"
