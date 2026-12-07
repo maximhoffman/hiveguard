@@ -33,7 +33,8 @@ check() {  # desc expected actual
 }
 command -v jq >/dev/null || { echo "FAIL jq not installed"; exit 1; }
 
-T="$(cd "$(mktemp -d)" && pwd -P)"; trap 'rm -rf "$T"' EXIT
+. "$(dirname "${BASH_SOURCE[0]}")/sandbox.sh" || exit 1
+hg_sandbox hg-test; T="$HG_SANDBOX"; trap 'hg_sandbox_cleanup' EXIT
 export HOME="$T/home"; mkdir -p "$HOME/.hiveguard" "$T/stubs" "$T/proj/app/.git"
 export HIVEGUARD_COMPROMISED_DOWNLOAD=0
 export HIVEGUARD_CONFIG="$HOME/.hiveguard/config"           HIVEGUARD_MARKERS="$HOME/.hiveguard/osv-markers.tsv"

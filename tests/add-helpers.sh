@@ -75,13 +75,16 @@ _add_sq() {  # single-quote a string for sh
   printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
 
+# shellcheck source=sandbox.sh
+. "$HG_REPO/tests/sandbox.sh" || { echo "add-helpers: tests/sandbox.sh not found" >&2; exit 1; }
+
 _add_cleanup() {
-  [ -n "${SB:-}" ] && [ -d "$SB" ] && rm -rf "$SB"
+  hg_sandbox_cleanup
 }
 
 add_sandbox() {
   local t p
-  SB="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/hg-add-test.XXXXXX")" && pwd -P)"
+  hg_sandbox hg-add-test; SB="$HG_SANDBOX"
   trap '_add_cleanup' EXIT
   mkdir -p "$SB/home/.hiveguard" "$SB/stubs" "$SB/sysbin" "$SB/sysbin-nojq" "$SB/work"
   cp -R "$HG_REPO/bin" "$SB/bin"

@@ -35,8 +35,8 @@ has() {  # label haystack needle — the actual text contains the needle
        got:                 [$2]" ;; esac
 }
 
-T="$(cd "$(mktemp -d)" && pwd -P)"
-trap 'rm -rf "$T"' EXIT
+. "$(dirname "${BASH_SOURCE[0]}")/sandbox.sh" || exit 1
+hg_sandbox hg-test; T="$HG_SANDBOX"; trap 'hg_sandbox_cleanup' EXIT
 export HOME="$T/home"; mkdir -p "$HOME"
 unset HIVEGUARD_ADD_MAX_MANIFESTS
 

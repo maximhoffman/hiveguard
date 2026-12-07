@@ -37,9 +37,9 @@ command -v osv-scanner >/dev/null || { echo "FAIL osv-scanner not installed"; ex
 
 # Canonical temp root (see osv-coverage.test.sh), plus its raw /var spelling for
 # the symlinked-target case.
-RAW="$(mktemp -d)"
-T="$(cd "$RAW" && pwd -P)"
-trap 'rm -rf "$T"' EXIT
+. "$(dirname "${BASH_SOURCE[0]}")/sandbox.sh" || exit 1
+hg_sandbox hg-test; RAW="$HG_SANDBOX_RAW"; T="$HG_SANDBOX"
+trap 'hg_sandbox_cleanup' EXIT
 export HOME="$T/home"; mkdir -p "$HOME/.hiveguard"
 # hiveguard never downloads its list of compromised packages in a test.
 export HIVEGUARD_COMPROMISED_DOWNLOAD=0
@@ -80,6 +80,10 @@ check "worktree target under .claude/ is still scanned" "1" \
   "$(marked "$HOME/proj/app/.claude/worktrees/wt")"
 
 # --- 3. a target given through a symlinked path ------------------------------
+if [ "$RAW" = "$T" ]; then
+  # Without a symlink above the temp folder both spellings are the same path.
+  echo "SKIP symlinked target: the temp folder $T is not under a symlink, so this case tests nothing here"
+else
 : > "$HIVEGUARD_MARKERS"
 # A clean repo whose only "finding" sits in a nested .bun cache: it would be
 # marked red (the finding's nearest .git) unless the cache is excluded.
@@ -89,6 +93,7 @@ vuln "$HOME/proj/clean/tools/.bun/cache/pkg"
 check "symlinked target: the project is marked" "1" "$(marked "$HOME/proj/app")"
 check "symlinked target: a repo with only a nested .bun stays clean" "0" \
   "$(marked "$HOME/proj/clean")"
+fi
 
 if [ "$FAILED" -ne 0 ]; then echo "FAILED"; exit 1; fi
 echo "all osv-exclude checks passed"

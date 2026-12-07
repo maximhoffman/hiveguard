@@ -100,7 +100,7 @@ banner() {
   err "${C_B}$*${C_0}"
 }
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/hiveguard-list.XXXXXX")" || { echo "hiveguard list: no temporary folder" >&2; exit 2; }
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/hiveguard-list.XXXXXX")" && [ -n "$WORK" ] && [ -d "$WORK" ] || { echo "hiveguard list: no temporary folder" >&2; exit 2; }
 LOCK=""; LOCK_OWNED=""
 _cleanup() { rm -rf "$WORK"; [ -z "$LOCK_OWNED" ] || rm -rf "$LOCK"; LOCK_OWNED=""; }
 trap _cleanup EXIT

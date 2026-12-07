@@ -333,7 +333,7 @@ public final class CLIRunner: Sendable { public init(environment: [String: Strin
 
 ```bash
 HG=/Users/mh/Projects/Develop/hiveguard                 # in the app repo: HG="${HIVEGUARD_REPO:-$(cd "$(dirname "$0")/../../hiveguard" && pwd)}"
-T="$(cd "$(mktemp -d)" && pwd -P)"; export HOME="$T/home"; mkdir -p "$HOME/.hiveguard" "$T/stubs" "$T/proj/app/.git"
+. "$HG/tests/sandbox.sh" || exit 1; hg_sandbox hg-test; T="$HG_SANDBOX"; export HOME="$T/home"; mkdir -p "$HOME/.hiveguard" "$T/stubs" "$T/proj/app/.git"
 export HIVEGUARD_CONFIG="$HOME/.hiveguard/config"           HIVEGUARD_MARKERS="$HOME/.hiveguard/osv-markers.tsv"
 export HIVEGUARD_PAUSES="$HOME/.hiveguard/strict-pauses.tsv" HIVEGUARD_COVERAGE="$HOME/.hiveguard/osv-coverage.tsv"
 export HIVEGUARD_STRICT_ATTEMPTS="$HOME/.hiveguard/strict-attempts.tsv"
