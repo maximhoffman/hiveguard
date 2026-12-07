@@ -1136,3 +1136,77 @@ connected while every new terminal loaded nothing. Fixed:
   writes the profile, --fix included (it never did).
 - Tests: install.test.sh C6–C21 and D1–D7 (doctor), status.test.sh
   shell_guard; the read-only-file test is skipped when run as root.
+
+### The installer downloads the list of compromised packages (7 Dec 2026)
+
+Found on a clean Mac (6 Dec 2026): right after install.sh the shell guard
+was connected, but the downloaded datasets (~/.hiveguard/compromised/
+downloaded/) were empty, so `pip3 install <a listed package>` was not
+stopped until the user ran `hiveguard list update` by hand; the installer
+only printed the hint "fill it: hiveguard list update".
+
+Owner decision (7 Dec 2026): the installer downloads the list itself at the
+end of the install.
+- The last step runs bin/compromised-list `update --auto`: the same code
+  path as `hiveguard list update` (fixed HTTPS URLs, no redirects, size cap,
+  shape check, the fewer-than-half rule), and the same freshness rule as the
+  daily scan (a copy downloaded less than 6 hours ago is kept). The
+  compromised_download=0 setting is respected. No question is asked, with or
+  without a terminal: public data; the request carries a fixed URL, the
+  User-Agent hiveguard-list-update and Accept: application/json, nothing else.
+- Success is one line with the entries per ecosystem; a recent copy says
+  "already up to date".
+- Failure is soft and loud: the exit code is unchanged, and a red block,
+  printed from the EXIT trap before the not-connected warning (which stays
+  last), says the list was NOT downloaded, why, and to run
+  `hiveguard list update`. A failed update that leaves an earlier copy in use
+  is one warning line instead.
+- Bounded: curl's own limits (15 s connect, 120 s per file), plus the whole
+  call under run_bounded (300 s; HIVEGUARD_INSTALL_LIST_TIMEOUT is the test
+  seam). bin/compromised-list now removes the temp files of a download in
+  progress when a signal ends it, so a cut-off call leaves nothing partial.
+- `--no-list-update` skips the download (the block still shows when nothing
+  was ever downloaded).
+- `hiveguard update` did not touch the list before; it re-runs install.sh,
+  so it now downloads through the installer, once, and not again within
+  6 hours. No second download was added to update itself.
+- The not-connected warning now names uv / uvx among the guarded commands.
+- Tests: install.test.sh E1–E7 (stub curl), compromised-list.test.sh
+  "no partial download left".
+
+#### Fix wave after the Opus review (7 Dec 2026)
+
+- Ctrl-C during the installer's download: a child started with `&` in a
+  script ignores SIGINT, so the download went on for up to 300 s. The
+  installer now traps INT and TERM around the call, stops its own process
+  tree (TERM, then KILL after 3 s), keeps the previous copy, prints the
+  closing warnings through the EXIT trap and exits 130 (143); the previous
+  traps are restored afterwards.
+- A failing `mktemp -d` no longer aborts the installer: the step is skipped
+  with the reason in the not-downloaded block (or the one-line outcome when
+  a copy exists); the exit code is unchanged.
+- Ages are per dataset, from each one's own state: a 3-day-old copy is never
+  called "today". The recent-copy line says "kept … (downloaded less than 6
+  hours ago)" instead of "already up to date".
+- `list update --auto` treats a missing dataset file as not fresh, so a
+  deleted file is fetched again at once.
+- The not-downloaded block names only the missing ecosystem when one is.
+- Tests: install.test.sh E3 (nothing after the block), E3c exit code, E8
+  (failure and cut-off with a previous copy: bytes unchanged, per-dataset
+  age), E9, E10, E11, E12 (no temp folder), E13 (SIGINT); and
+  compromised-list.test.sh "--auto, fresh state, file missing".
+
+#### Residuals from the Sonnet re-review (7 Dec 2026)
+
+- A garbled state time (`fetched=08`: a leading zero, or more than 12
+  digits) made `$(( ))` fail ("value too great for base") and aborted the
+  installer. `hg_list_epoch_ok` now rejects such values everywhere a state
+  time enters arithmetic or `date` (hg_list_age, `list update --auto`,
+  fmt_time): the time shows as unknown, `--auto` fetches again, and the exit
+  code is kept.
+- The trap save/restore around the download was dropped: in bash 3.2
+  `$(trap -p INT)` does not report the parent's traps, and install.sh sets no
+  other INT/TERM trap, so the traps are simply reset to the default after it.
+- The Ctrl-C handler takes a second process snapshot after the TERM wait and
+  KILLs whatever is left of the installer's descendants, so a curl started
+  after the first snapshot does not survive.

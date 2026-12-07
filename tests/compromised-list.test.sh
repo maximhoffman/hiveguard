@@ -137,6 +137,23 @@ for e in npm pypi; do sed -i.bak "s/^fetched=.*/fetched=$(( $(date +%s) - 7 * 36
 hl update --auto --quiet
 check "--auto after 6 hours: downloads, quietly" "0|" "$RC|$OUT"
 check "… both fetched again" "$(date +%Y-%m-%d)" "$(date -r "$(st pypi fetched)" +%Y-%m-%d)"
+# a fresh state but the dataset file deleted: --auto fetches at once
+mv "$D/datadog-npm.json" "$SB/npm-aside.json"
+N0="$(stub_calls curl)"
+hl update --auto --quiet
+check "--auto, fresh state, file missing: fetched again" "0|$((N0 + 2))|yes" "$RC|$(stub_calls curl)|$([ -f "$D/datadog-npm.json" ] && echo yes)"
+rm -f "$SB/npm-aside.json"
+# a garbled fetched time (leading zero with 8/9, too long): not young, fetched
+for v in 08 0123456789 123456789012345678901234567890; do
+  sed -i.bak "s/^fetched=.*/fetched=$v/" "$D/datadog-npm.state"; rm -f "$D"/*.bak
+  N0="$(stub_calls curl)"
+  hl update --auto --quiet
+  check "--auto, fetched=$v: no error, fetched again" "0|$((N0 + 2))" "$RC|$(stub_calls curl)"
+done
+sed -i.bak "s/^fetched=.*/fetched=08/" "$D/datadog-npm.state"; rm -f "$D"/*.bak
+hl
+check "status with fetched=08: unknown time, no error" '[ "$RC" = 0 ] && has "downloaded at an unknown time (?)"'
+hl update
 for e in npm pypi; do sed -i.bak "s/^fetched=.*/fetched=1/" "$D/datadog-$e.state"; done; rm -f "$D"/*.bak
 CURL_MODE=exit:6 hl update --auto --quiet
 check "--auto --quiet failure: one line, rc 1" "1|hiveguard list: the Datadog dataset could not be fully updated (hiveguard list status)" "$RC|$OUT"
@@ -219,6 +236,7 @@ for sig in TERM INT HUP; do
   check "$sig during an update: it ends (not 0)" '[ "$SRC" != 0 ]'
   check "… the lock is released" "no" "$([ -e "$D/.update.lock" ] && echo yes || echo no)"
   check "… the temp folder is removed" "" "$(ls "$TW")"
+  check "… no partial download left in downloaded/" "" "$(cd "$D" && ls -A | grep '^\.datadog-' || true)"
 done
 sleep 4   # the stubbed curl children finish
 

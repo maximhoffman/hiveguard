@@ -102,7 +102,16 @@ banner() {
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/hiveguard-list.XXXXXX")" && [ -n "$WORK" ] && [ -d "$WORK" ] || { echo "hiveguard list: no temporary folder" >&2; exit 2; }
 LOCK=""; LOCK_OWNED=""
-_cleanup() { rm -rf "$WORK"; [ -z "$LOCK_OWNED" ] || rm -rf "$LOCK"; LOCK_OWNED=""; }
+# The temp files of the download in progress (in downloaded/, next to the
+# copy they replace): removed when a signal or a time limit ends the update.
+DD_INFLIGHT_RAW=""; DD_INFLIGHT_JSON=""
+_cleanup() {
+  rm -rf "$WORK"
+  [ -z "$DD_INFLIGHT_RAW" ] || rm -f "$DD_INFLIGHT_RAW"
+  [ -z "$DD_INFLIGHT_JSON" ] || rm -f "$DD_INFLIGHT_JSON"
+  DD_INFLIGHT_RAW=""; DD_INFLIGHT_JSON=""
+  [ -z "$LOCK_OWNED" ] || rm -rf "$LOCK"; LOCK_OWNED=""
+}
 trap _cleanup EXIT
 # bash 3.2 runs no EXIT trap when a signal ends it: Ctrl-C, kill and a closed
 # terminal release the lock and the temp folder here.
@@ -112,7 +121,7 @@ trap '_cleanup; trap - EXIT; exit 129' HUP
 
 now() { date +%s; }
 fmt_time() {  # epoch → "YYYY-MM-DD HH:MM" (BSD or GNU date); "?" when not a time
-  [ -n "$1" ] && [ -z "${1//[0-9]/}" ] || { printf '?'; return 0; }
+  hg_list_epoch_ok "$1" || { printf '?'; return 0; }
   date -r "$1" '+%Y-%m-%d %H:%M' 2>/dev/null || date -d "@$1" '+%Y-%m-%d %H:%M' 2>/dev/null || printf '?'
 }
 sha256() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1; else sha256sum "$1" | cut -d' ' -f1; fi; }
@@ -1103,6 +1112,7 @@ dd_fetch() {
   st="$dl/datadog-$eco.state"
   raw="$(mktemp "$dl/.datadog-$eco.raw.XXXXXX")" || { err "  ✖ $eco: hiveguard could not write in $(clean "$dl")"; return 1; }
   json="$(mktemp "$dl/.datadog-$eco.json.XXXXXX")" || { rm -f "$raw"; err "  ✖ $eco: hiveguard could not write in $(clean "$dl")"; return 1; }
+  DD_INFLIGHT_RAW="$raw"; DD_INFLIGHT_JSON="$json"
   t="$(now)"
   msg=""
   code="$(curl -q -sS --proto '=https' --proto-redir '=https' --max-redirs 0 \
@@ -1183,7 +1193,12 @@ cmd_update() {
     t="$(now)"
     for eco in $DD_ECOS; do
       f="$(hg_list_state "$dl/datadog-$eco.state" fetched)"
-      case "$f" in ''|*[!0-9]*) young=0 ;; *) [ $((t - f)) -lt $((DD_AUTO_HOURS * 3600)) ] || young=0 ;; esac
+      [ -f "$dl/datadog-$eco.json" ] || young=0   # a deleted dataset is fetched again at once
+      if hg_list_epoch_ok "$f"; then   # a garbled time (08, 30 digits) is never young
+        [ $((t - f)) -lt $((DD_AUTO_HOURS * 3600)) ] || young=0
+      else
+        young=0
+      fi
     done
     [ "$young" = 1 ] && return 0
   fi

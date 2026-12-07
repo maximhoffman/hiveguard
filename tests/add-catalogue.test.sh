@@ -170,6 +170,9 @@ export BB_CATALOG="$SB/old"
 hg_cat_extra rubygems
 check "BB_CATALOG set: said once, not read" "note: BB_CATALOG is set but no longer read; hiveguard's list of compromised packages is in $CAT (HIVEGUARD_COMPROMISED moves it)|1" "${HG_CAT_EXTRA[0]:-}|${#HG_CAT_EXTRA[@]}"
 unset BB_CATALOG
+check "garbled times are unknown, never an error" \
+  "at an unknown time|at an unknown time|at an unknown time|-1|today" \
+  "$(hg_list_age 08)|$(hg_list_age 0123456789)|$(hg_list_age 123456789012345678901234567890)|$(hg_list_age 09 >/dev/null; echo "$HG_LIST_AGE_DAYS")|$(hg_list_age "$(date +%s)")"
 check "age words" "today|1 day ago|3 days ago|at an unknown time" "$(hg_list_age "$(date +%s)")|$(hg_list_age $(( $(date +%s) - 86400 - 5 )))|$(hg_list_age $(( $(date +%s) - 3 * 86400 - 5 )))|$(hg_list_age x)"
 CAT="$SB/cat"
 
