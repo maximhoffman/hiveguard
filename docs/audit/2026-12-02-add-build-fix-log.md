@@ -1213,3 +1213,68 @@ someone's project and typing `uv run main.py`.
   7.2 / 6.9 ms plain. The first-run figure includes one `rm` of the cache.
 - Tests: tests/guard-uv-lock.test.sh (bash and zsh, stub uv on a sandboxed
   PATH, `stat` counted).
+
+### Fix wave after review (7 Dec 2026): the uv.lock check never reads clean by mistake
+
+- Test harness: `add_sandbox` stops when `mktemp -d` fails or gives anything
+  but a physical `…/hg-add-test.XXXXXX` folder, and its cleanup removes only
+  such a folder (a reviewer's run had removed a worktree through the old
+  fallback to the current folder).
+- Lock reader (add-compare.sh): `[[package]]` with spaces, a tab, a trailing
+  comment or spaces inside the brackets; indented keys; the inline
+  `package = [ … ]` form (one or more lines). Any other header or top-level
+  key that mentions `package` (`[["package"]]`, `[package]`, `[[packages]]`,
+  `package.name =`, a version written as a number, …) makes the lock
+  unreadable: "not checked … could not be read", never a clean verdict. CRLF
+  lines stay unreadable on purpose. Every entry with a name and a version is
+  now checked by name, git, URL, path, directory and member entries
+  included (`out.vers`); only entries without a version stay "not checkable
+  by name".
+- Which lock: a workspace member's own lock and the root's lock are both
+  read (union); the root's `members` / `exclude` globs decide membership,
+  and when they cannot be read here (`**`, braces, other TOML forms) the
+  root's lock is read too and the verdict is "partly checked". An excluded
+  or non-member nested project without a lock says "no uv.lock yet". A
+  member folder with a pyproject.toml that the lock does not list makes the
+  verdict "partly … uv may re-resolve" (not with `--frozen` / `--locked`);
+  the globs' base folders are in the cache signature, so a new member
+  expires a kept verdict. `[ project ]`, a `project` key and
+  `[dependency-groups]` count as a project.
+- Re-resolving options (`--upgrade`, `-U`, `-P`, `--upgrade-package`,
+  `--resolution`, `--prerelease`, `--exclude-newer`, indexes, `-i`, `-f`,
+  `--find-links`, `--no-sources`, `--no-index`, `--index-strategy`,
+  `--fork-strategy`) and their UV_* variables give "partly checked: … uv may
+  re-resolve", never the green line, and neither read nor write the cache;
+  `--frozen` (and UV_FROZEN) turns this off. UV_UPGRADE, UV_UPGRADE_PACKAGE,
+  UV_NO_SOURCES, UV_CONSTRAINT and UV_OVERRIDE are included without a check
+  against uv's docs: the over-check direction.
+- Physical folder: zsh `${PWD:A}`, bash a component walk that forks one
+  `cd -P` only where a component is a symlink; `--directory` / `--project`
+  resolved the same way (`..` after a symlink goes to the target's parent).
+- Cache: the signature includes the checking code (compromised-list,
+  add-compare.sh, add-catalogue.sh, hiveguard-guard.sh); the lookup is one
+  `grep -F -m 1` instead of a shell loop over the file.
+- Exit 10 for "listed" from check-uv-lock; the guard maps it to exit 2. Any
+  other answer (a crash) is "not checked: the uv.lock check failed …;
+  running unchecked", and uv runs.
+- `stat`: BSD flags first on macOS / BSD, GNU flags first elsewhere, the
+  other form when the first gives nothing (GNU coreutils first on a Mac).
+- Global value options whose value is a subcommand word (`--python python`,
+  `-p python`, `-qp python`, `--python-platform tree`) are skipped as values.
+- Inline metadata: only `.py` / `.pyw`, a closing `# ///` required, at most
+  64 KiB (zsh, one `sysread`) or 2000 lines (bash) read; an empty line
+  inside the block ends it.
+- Times after the wave (tests/guard-uv-lock.bench.sh 5, same list; projects
+  8 folders deep with a real 2,000-line x.py, the repeat reading a cache of
+  200 records), per `uv run`, bash / zsh: 300 packages, first run 245 /
+  140 ms, cached 30 / 18 ms; 3,000 packages, first run 253 / 257 ms, cached
+  30 / 17 ms; `uv sync` 147–262 / 143–250 ms; outside a project, 8 deep,
+  8.4 / 7.3 ms, through a symlink 8.8 / 7.0 ms, against 6.8 / 6.9 ms plain
+  (bash's `cd -P` fork where a symlink is met costs about 0.4 ms). The cached
+  run went from 15 / 12 ms to 30 / 18 ms: the code files in the signature, a
+  member-folder stat, and in bash one `grep` of x.py for a block opener
+  (without it, bash's byte-wise `read` of the 2,000 lines took 88 ms).
+- Tests: tests/guard-uv-lock.test.sh, 434 checks over bash and zsh (header
+  forms, unrecognised forms, entries by name, workspaces, the re-resolving
+  list, symlinks, code identity, a crash, a full cache, GNU stat on macOS,
+  global value options, pyproject forms, inline metadata).

@@ -4,7 +4,10 @@
 # (from the cache), and `uv run` outside a project (the pass-through), each
 # against plain `command uv`. A synthetic list of 50,000 npm and 1,800 PyPI
 # entries (in downloaded/, as the Datadog dataset lies) and synthetic locks
-# of 300 and 3,000 packages. uv is a stub that exits at once; no network.
+# of 300 and 3,000 packages, each 8 folders deep with a real 2,000-line x.py;
+# the repeat reads a cache of 200 records. Outside a project: 8 folders deep,
+# plainly and through a symlink (bash forks one `cd -P` there).
+# uv is a stub that exits at once; no network.
 # Not a test (tests/run.sh does not pick it up).
 #
 # Usage: bash tests/guard-uv-lock.bench.sh [repeats]   (default 10)
@@ -27,6 +30,7 @@ exit 0
 EOF
 [ "$(PATH="$STUBS:$SB/sysbin" type -P uv)" = "$STUBS/uv" ] || { echo "uv is not the stub"; exit 1; }
 TP="$STUBS:$SB/sysbin"
+CACHE="$HOME/.hiveguard/guard-uv-locks.tsv"
 GUARD="$SB/bin/hiveguard-guard.sh"
 
 mkproj() {  # <dir> <packages>
@@ -43,9 +47,21 @@ mkproj() {  # <dir> <packages>
   }' > "$1/uv.lock"
   touch -t 202601010000 "$1/pyproject.toml"; touch -t 202601010001 "$1/uv.lock"
 }
-mkproj "$SB/p300" 300
-mkproj "$SB/p3000" 3000
-mkdir -p "$SB/outside"
+# 8 folders deep, as a real checkout often is; x.py a real 2000-line script
+# without an inline block (the guard reads it before the lock)
+D8="a/b/c/d/e/f/g/h"
+mkproj "$SB/p300/$D8" 300
+mkproj "$SB/p3000/$D8" 3000
+mkdir -p "$SB/outside/$D8" "$SB/real/$D8"
+ln -s "$SB/real" "$SB/linked"
+for d in "$SB/p300/$D8" "$SB/p3000/$D8"; do
+  LC_ALL=C awk 'BEGIN { print "#!/usr/bin/env python3"; print "import sys"; for (i = 0; i < 1999; i++) printf "def f%d(x):  # line %d\n    return x + %d\n", i, i, i }' | head -n 2000 > "$d/x.py"
+done
+# fill_cache — 199 other projects' verdicts, so the lookup reads a full cache
+fill_cache() {
+  mkdir -p "$HOME/.hiveguard"
+  LC_ALL=C awk -v sb="$SB" 'BEGIN { for (i = 0; i < 199; i++) printf "%s/other-%d|0|%s/list\t/x:1:2:3;\tclean\t\t%s/other-%d/uv.lock\n", sb, i, sb, sb, i }' > "$CACHE"
+}
 
 # ms <shell> <dir> <setup> <command> — mean milliseconds per run of <command>
 # over N runs in one shell (after <setup>).
@@ -63,20 +79,22 @@ ms() {
       | awk -v n="$N" '{ printf "%.1f\n", $1 * 1000 / n }'
   fi
 }
-CACHE="$HOME/.hiveguard/guard-uv-locks.tsv"
 printf '%-5s %-28s %10s %10s\n' shell case "guard ms" "plain ms"
 for sh in bash zsh; do
   [ "$sh" = zsh ] && [ -z "$ZSH" ] && continue
   for p in p300 p3000; do
-    first="$(ms "$sh" "$SB/$p" "rm -f '$CACHE'" "rm -f '$CACHE'; uv run x.py")"
-    cached="$(ms "$sh" "$SB/$p" "uv run x.py" "uv run x.py")"
-    plain="$(ms "$sh" "$SB/$p" ":" "command uv run x.py")"
+    first="$(ms "$sh" "$SB/$p/$D8" "rm -f '$CACHE'" "rm -f '$CACHE'; uv run x.py")"
+    fill_cache
+    cached="$(ms "$sh" "$SB/$p/$D8" "uv run x.py" "uv run x.py")"
+    plain="$(ms "$sh" "$SB/$p/$D8" ":" "command uv run x.py")"
     printf '%-5s %-28s %10s %10s\n' "$sh" "$p: first run (full check)" "$first" "$plain"
     printf '%-5s %-28s %10s %10s\n' "$sh" "$p: repeat (from the cache)" "$cached" "$plain"
-    sync1="$(ms "$sh" "$SB/$p" ":" "uv sync 2>/dev/null")"
+    sync1="$(ms "$sh" "$SB/$p/$D8" ":" "uv sync 2>/dev/null")"
     printf '%-5s %-28s %10s %10s\n' "$sh" "$p: uv sync (always full)" "$sync1" "$plain"
   done
-  out="$(ms "$sh" "$SB/outside" ":" "uv run x.py")"
-  plain="$(ms "$sh" "$SB/outside" ":" "command uv run x.py")"
-  printf '%-5s %-28s %10s %10s\n' "$sh" "outside a project" "$out" "$plain"
+  out="$(ms "$sh" "$SB/outside/$D8" ":" "uv run x.py")"
+  plain="$(ms "$sh" "$SB/outside/$D8" ":" "command uv run x.py")"
+  printf '%-5s %-28s %10s %10s\n' "$sh" "outside, 8 deep" "$out" "$plain"
+  out="$(ms "$sh" "$SB/linked/$D8" ":" "uv run x.py")"
+  printf '%-5s %-28s %10s %10s\n' "$sh" "outside, via a symlink" "$out" "$plain"
 done

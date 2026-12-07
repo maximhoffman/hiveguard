@@ -41,6 +41,7 @@ for m in uv uvx; do
   [ "$(PATH="$TP" type -P "$m")" = "$STUBS/$m" ] || { echo "FAIL $m does not resolve to its stub on the test PATH"; exit 1; }
 done
 [ -z "$(PATH="$SB/sysbin" type -P uv)" ] && [ -z "$(PATH="$SB/sysbin" type -P uvx)" ] || { echo "FAIL a real uv in the sandbox's system folder"; exit 1; }
+echo "test PATH: uv=$(PATH="$TP" command -v uv) uvx=$(PATH="$TP" command -v uvx)"
 
 # The guard from a copy of bin/ whose list reader is a wrapper that counts its calls.
 cp -R "$SB/bin" "$SB/binw"
@@ -257,11 +258,11 @@ for sh in bash zsh; do
   mkproj "$P" six@1.16.0 gitpkg@git
   gl $sh "$P" "uv run x.py; uv run x.py; uv run x.py"
   check "$sh: partly checked (git entry), three runs in one shell: checked once, uv runs thrice" "0|1|3" "$RC|$RD|$UV"
-  check "$sh: … the yellow line once, nothing after it" '[ "$(lines "⚠ hiveguard: partly checked")" = 1 ] && [ "$(lines "hiveguard")" = 1 ] && has "not checkable by name, NOT checked: gitpkg (git https://example.com/gitpkg.git?rev=main#abc)"'
+  check "$sh: … the yellow line once, nothing after it" '[ "$(lines "⚠ hiveguard: partly checked")" = 1 ] && [ "$(lines "hiveguard")" = 1 ] && has "checked by name and version only, what they hold was NOT checked: gitpkg (git https://example.com/gitpkg.git?rev=main#abc)"'
   printf '%s\n' "$OUT" > "$SB/out-git-$sh.txt"
   gl $sh "$P" "uv run x.py; uv run x.py"
   check "$sh: … a new shell: from the cache, one dim line, then nothing" "0|0|2|1" "$RC|$RD|$UV|$(lines "hiveguard")"
-  check "$sh: … the dim line" 'has "hiveguard: partly checked (as before): uv.lock in $P (git or URL entries)" && ! has "⚠"'
+  check "$sh: … the dim line" 'has "hiveguard: partly checked (as before): uv.lock in $P (git, URL or file entries)" && ! has "⚠"'
   gl $sh "$P" "uv sync"
   check "$sh: uv sync of the same lock: the full yellow line again" '[ "$RD" = 1 ] && has "⚠ hiveguard: partly checked: uv.lock (1 package)"'
   # an unwritable cache: a full check each time, the line once per shell
@@ -316,6 +317,222 @@ for sh in bash zsh; do
   printf 'not a lock\n' > "$P/uv.lock"
   gl $sh "$P" "uv sync"
   check "$sh: an unreadable uv.lock: runs, says not checked" '[ "$RC" = 0 ] && [ "$UV" = 1 ] && has "not checked: uv.lock in $P could not be read"'
+
+  # --- the reader: other TOML forms of the same lock (review MUST 1) -----------------
+  rm -f "$CACHE"
+  hdr='version = 1\nrevision = 3\n\n[[package]]\nname = "proj"\nversion = "0.1.0"\nsource = { virtual = "." }\n\n'
+  bad='name = "bad-all"\nversion = "0.3.0"\nsource = { registry = "https://pypi.org/simple" }\n'
+  for form in '  [[package]]' '[[package]] # c' '[[package]]  ' '[[ package ]]' '\t[[ package]]\t# x'; do
+    mkproj "$P"; printf "$hdr$form\n$bad" > "$P/uv.lock"; touch -t 202601010001 "$P/uv.lock"
+    gl $sh "$P" "uv sync --frozen"
+    check "$sh: header '$form': the entry is read, stopped" "2|0" "$RC|$UV"
+  done
+  mkproj "$P"; printf "$hdr[[package]]\n  name = \"bad-all\"\n  version = \"0.3.0\"\n  source = { registry = \"https://pypi.org/simple\" }  \n" > "$P/uv.lock"
+  gl $sh "$P" "uv sync --frozen"
+  check "$sh: indented keys in a package entry: read, stopped" "2|0" "$RC|$UV"
+  inl='{ name = "bad-all", version = "0.3.0", source = { registry = "https://pypi.org/simple" } }'
+  printf 'version = 1\nrevision = 3\npackage = [ { name = "proj", version = "0.1.0", source = { virtual = "." } }, %s ]\n' "$inl" > "$P/uv.lock"
+  gl $sh "$P" "uv sync --frozen"
+  check "$sh: an inline package = [ … ] on one line: read, stopped" "2|0" "$RC|$UV"
+  printf 'version = 1\nrevision = 3\npackage = [\n  { name = "six", version = "1.16.0", source = { registry = "https://pypi.org/simple" }, wheels = [{ url = "https://x/y.whl", hash = "sha256:00" }] },\n  %s,  # a comment ] with a bracket\n]\n' "$inl" > "$P/uv.lock"
+  gl $sh "$P" "uv sync --frozen"
+  check "$sh: an inline package = [ … ] over several lines: read, stopped" "2|0" "$RC|$UV"
+  printf 'version = 1\nrevision = 3\npackage = [\n  { name = "six", version = "1.16.0", source = { registry = "https://pypi.org/simple" } },\n]\n' > "$P/uv.lock"
+  gl $sh "$P" "uv sync --frozen"
+  check "$sh: a clean inline lock: the green line counts its package" '[ "$RC" = 0 ] && has "✓ hiveguard: checked uv.lock (1 package)"'
+  for form in '[["package"]]' '[package]' '[[Package]]' '[[packages]]' '[[package."x"]]'; do
+    printf "$hdr$form\n$bad" > "$P/uv.lock"
+    gl $sh "$P" "uv sync --frozen"
+    check "$sh: header '$form': not recognised, said loudly (could not be read), uv runs" \
+      '[ "$RC" = 0 ] && [ "$UV" = 1 ] && has "not checked: uv.lock in $P could not be read" && ! has "✓"'
+  done
+  for top in 'package.name = "bad-all"' 'package = [ "bad-all" ]' '"package" = []' 'package = [ { name = "bad-all", version = 3 } ]'; do
+    printf 'version = 1\nrevision = 3\n%s\n' "$top" > "$P/uv.lock"
+    gl $sh "$P" "uv sync --frozen"
+    check "$sh: top-level '$top': said loudly (could not be read), uv runs" \
+      '[ "$RC" = 0 ] && [ "$UV" = 1 ] && has "could not be read" && ! has "✓"'
+  done
+
+  # --- every lock entry by name and version (review SHOULD 1) --------------------------
+  rm -f "$CACHE"
+  for src in 'path = "vendor/bad_all-0.3.0-py3-none-any.whl"' 'directory = "vendor/bad-all"' \
+             'git = "https://example.com/bad-all.git?rev=v1#abc"' 'url = "https://example.com/bad-all-0.3.0.tar.gz"' \
+             'editable = "packages/bad-all"' 'registry = "../wheels"'; do
+    mkproj "$P"; mkdir -p "$P/vendor/bad-all" "$P/packages/bad-all"
+    printf '[project]\nname = "bad-all"\nversion = "0.3.0"\n' > "$P/vendor/bad-all/pyproject.toml"
+    cp "$P/vendor/bad-all/pyproject.toml" "$P/packages/bad-all/pyproject.toml"
+    touch -t 202601010000 "$P/vendor/bad-all/pyproject.toml" "$P/packages/bad-all/pyproject.toml"
+    printf "${hdr}[[package]]\nname = \"bad-all\"\nversion = \"0.3.0\"\nsource = { %s }\n" "$src" > "$P/uv.lock"; touch -t 202601010001 "$P/uv.lock"
+    gl $sh "$P" "uv run x.py"
+    check "$sh: a { $src } entry named bad-all 0.3.0: checked by name, stopped" "2|0" "$RC|$UV"
+  done
+  mkproj "$P"; printf "${hdr}[[package]]\nname = \"six\"\nversion = \"1.16.0\"\nsource = { path = \"vendor/six-1.16.0-py3-none-any.whl\" }\n" > "$P/uv.lock"; touch -t 202601010001 "$P/uv.lock"
+  gl $sh "$P" "uv sync"
+  check "$sh: a clean wheel file entry: partly checked, by name only" \
+    '[ "$RC" = 0 ] && [ "$UV" = 1 ] && has "checked by name and version only, what they hold was NOT checked: six (path vendor/six-1.16.0-py3-none-any.whl)" && ! has "✓"'
+  mkdir -p "$P/vendor/nov"; printf '[project]\nname = "nov"\n' > "$P/vendor/nov/pyproject.toml"; touch -t 202601010000 "$P/vendor/nov/pyproject.toml"
+  printf "${hdr}[[package]]\nname = \"nov\"\nsource = { directory = \"vendor/nov\" }\n" > "$P/uv.lock"; touch -t 202601010001 "$P/uv.lock"
+  gl $sh "$P" "uv sync"
+  check "$sh: an entry without a version: not checkable by name, said" \
+    '[ "$RC" = 0 ] && has "not checkable by name, NOT checked: nov (directory vendor/nov)" && ! has "✓"'
+
+  # --- workspaces: the lock(s) uv may use (review MUST 2, SHOULD 4, 5) ------------------
+  rm -f "$CACHE"
+  rm -rf "$W"; mkdir -p "$W/packages/m" "$W/packages/x" "$W/tools/t"
+  printf '[project]\nname = "root"\nversion = "0.1.0"\n\n[tool.uv.workspace]\nmembers = [\n  "packages/*",  # all\n]\nexclude = ["packages/x"]\n' > "$W/pyproject.toml"
+  printf '[project]\nname = "m"\nversion = "0.1.0"\n' > "$W/packages/m/pyproject.toml"
+  printf '[project]\nname = "x"\nversion = "0.1.0"\n' > "$W/packages/x/pyproject.toml"
+  printf '[project]\nname = "t"\nversion = "0.1.0"\n' > "$W/tools/t/pyproject.toml"
+  wstime() { touch -t 202601010000 "$W/pyproject.toml" "$W"/packages/*/pyproject.toml "$W/tools/t/pyproject.toml"; touch -t 202601010001 "$W"/uv.lock "$W"/packages/*/uv.lock 2>/dev/null; true; }
+  uvlock "$W/uv.lock" m@member bad-all@0.3.0; uvlock "$W/packages/m/uv.lock" six@1.16.0; wstime
+  gl $sh "$W/packages/m" "uv run x.py"
+  check "$sh: a member with its own stray uv.lock: the root's lock is checked too, stopped" "2|0" "$RC|$UV"
+  check "$sh: … named by its path" 'has "found in $W/uv.lock"'
+  uvlock "$W/uv.lock" m@member six@1.16.0; uvlock "$W/packages/m/uv.lock" bad-all@0.3.0; wstime
+  gl $sh "$W/packages/m" "uv run x.py"
+  check "$sh: … the listed entry only in the member's own lock: stopped as well (both locks)" "2|0" "$RC|$UV"
+  uvlock "$W/packages/m/uv.lock" six@1.16.0; wstime
+  gl $sh "$W/packages/m" "uv sync"
+  check "$sh: both locks clean: one green line naming both" '[ "$RC" = 0 ] && has "✓ hiveguard: checked uv.lock and $W/uv.lock"'
+  rm -f "$W/packages/m/uv.lock"
+  gl $sh "$W/packages/x" "uv run x.py"
+  check "$sh: an excluded project without a lock: no uv.lock yet (not the root's verdict)" \
+    '[ "$RC" = 0 ] && [ "$UV" = 1 ] && has "not checked: there is no uv.lock in $W/packages/x yet"'
+  gl $sh "$W/tools/t" "uv run x.py"
+  check "$sh: a nested project no member glob matches: no uv.lock yet" \
+    '[ "$RC" = 0 ] && has "not checked: there is no uv.lock in $W/tools/t yet"'
+  printf '[project]\nname = "root"\nversion = "0.1.0"\n\n[tool.uv.workspace]\nmembers = ["packages/**"]\n' > "$W/pyproject.toml"; wstime
+  gl $sh "$W/packages/m" "uv run x.py"
+  check "$sh: members the guard cannot expand (**): the root's lock checked, partly" \
+    '[ "$RC" = 0 ] && [ "$UV" = 1 ] && has "partly checked" && has "workspace" && ! has "✓"'
+  uvlock "$W/uv.lock" m@member bad-all@0.3.0; wstime
+  gl $sh "$W/packages/m" "uv run x.py"
+  check "$sh: … and a listed entry there: stopped" "2|0" "$RC|$UV"
+  # a new member that the lock does not list yet
+  printf '[project]\nname = "root"\nversion = "0.1.0"\n\n[tool.uv.workspace]\nmembers = ["packages/*"]\nexclude = ["packages/x"]\n' > "$W/pyproject.toml"
+  uvlock "$W/uv.lock" m@member six@1.16.0; wstime; rm -f "$CACHE"
+  gl $sh "$W" "uv run x.py; uv run x.py"
+  check "$sh: workspace, clean: checked once, then cached, silent" "0|1|2" "$RC|$RD|$UV"
+  check "$sh: … silent" '! has "hiveguard"'
+  mkdir -p "$W/packages/n"; printf '[project]\nname = "n"\nversion = "0.1.0"\n' > "$W/packages/n/pyproject.toml"; wstime
+  gl $sh "$W" "uv run x.py"
+  check "$sh: a new member folder: checked again (not the cached verdict)" "0|1" "$RC|$RD"
+  check "$sh: … the member uv.lock does not list yet is said" 'has "partly checked" && has "$W/packages/n" && has "uv may re-resolve"'
+  gl $sh "$W" "uv run --frozen x.py"
+  check "$sh: … with --frozen: no caveat" '[ "$RC" = 0 ] && ! has "partly"'
+  rm -rf "$W/packages/n"
+
+  # --- options that let uv re-resolve the lock (review MUST 3) ---------------------------
+  mkproj "$P" six@1.16.0
+  for c in "uv sync --upgrade" "uv sync -U" "uv sync -P six" "uv sync -qP six" "uv sync --upgrade-package six" "uv sync --upgrade-package=six" \
+           "uv sync --upgrade-group dev" "uv run --upgrade x.py" "uv run -U x.py" "uv run -P six x.py" "uv run --resolution lowest x.py" \
+           "uv sync --prerelease allow" "uv sync --exclude-newer 2026-01-01" "uv sync --exclude-newer-package six=2026-01-01" \
+           "uv sync --index https://x.example" "uv sync --default-index https://x.example" "uv sync -i https://x.example" \
+           "uv run --index-url=https://x.example x.py" "uv sync --extra-index-url https://x.example" "uv sync -f ./w" \
+           "uv run --find-links ./w x.py" "uv sync --fork-strategy fewest" "uv sync --no-sources" "uv run --no-index x.py" \
+           "uv sync --index-strategy unsafe-best-match" "UV_RESOLUTION=lowest uv sync" "UV_PRERELEASE=allow uv run x.py" \
+           "UV_EXCLUDE_NEWER=2026-01-01 uv sync" "UV_INDEX=https://x.example uv run x.py" "UV_DEFAULT_INDEX=https://x.example uv sync" \
+           "UV_INDEX_URL=https://x.example uv sync" "UV_EXTRA_INDEX_URL=https://x.example uv sync" "UV_FIND_LINKS=./w uv sync" \
+           "UV_INDEX_STRATEGY=unsafe-best-match uv sync" "UV_UPGRADE=1 uv sync" "UV_UPGRADE_PACKAGE=six uv run x.py" "UV_NO_SOURCES=1 uv sync"; do
+    rm -f "$CACHE"
+    gl $sh "$P" "$c"
+    check "$sh: $c: partly checked (uv may re-resolve), uv runs, nothing cached" \
+      '[ "$RC" = 0 ] && [ "$UV" = 1 ] && [ "$RD" = 1 ] && has "partly checked" && has "uv may re-resolve" && ! has "✓" && [ ! -s "$CACHE" ]'
+  done
+  gl $sh "$P" "uv run x.py"
+  gl $sh "$P" "uv run --upgrade x.py"
+  check "$sh: a cached clean verdict is not used for uv run --upgrade" '[ "$RD" = 1 ] && has "uv may re-resolve"'
+  gl $sh "$P" "uv sync --frozen --upgrade"
+  check "$sh: --frozen with --upgrade: the lock is used as is: green" '[ "$RC" = 0 ] && has "✓" && ! has "partly"'
+  mkproj "$P" bad-all@0.3.0
+  gl $sh "$P" "uv sync --upgrade"
+  check "$sh: --upgrade and a listed lock entry: stopped" "2|0" "$RC|$UV"
+
+  # --- the physical folder, as uv sees it (review MUST 4) --------------------------------
+  mkproj "$P" bad-all@0.3.0
+  rm -rf "$SB/lnk" "$SB/B"; ln -s "$P/sub" "$SB/lnk"
+  mkproj "$SB/B" six@1.16.0; ln -s "$P/sub" "$SB/B/la"
+  gl $sh "$SB/lnk" "uv run x.py"
+  check "$sh: the shell in a symlink into a project: its lock is checked, stopped" "2|0" "$RC|$UV"
+  for c in "uv --directory $SB/lnk run x.py" "uv --project $SB/lnk sync" "uv --directory $SB/B/la/.. run x.py" "uv --directory $SB --project lnk sync"; do
+    gl $sh "$OUTSIDE" "$c"
+    check "$sh: $c (a symlink into the listed project): stopped" "2|0" "$RC|$UV"
+  done
+  gl $sh "$SB/B/la" "uv run x.py"
+  check "$sh: a link into project P inside project B: P's lock is checked (uv's choice)" "2|0" "$RC|$UV"
+  gl $sh "$SB/B" "uv run x.py"
+  check "$sh: … B itself: clean" "0|1" "$RC|$UV"
+
+  # --- the checking code is part of the cached verdict (review MUST 5) -------------------
+  rm -f "$CACHE"
+  mkproj "$P" six@1.16.0
+  gl $sh "$P" "uv run x.py; uv run x.py"
+  check "$sh: clean: checked once" "1" "$RD"
+  for f in add-compare.sh add-catalogue.sh compromised-list hiveguard-guard.sh; do
+    printf '\n' >> "$SB/binw/$f"
+    gl $sh "$P" "uv run x.py"
+    check "$sh: $f changed (an upgrade): the cached verdict expires, checked again" "0|1" "$RC|$RD"
+  done
+
+  # --- a crash of the reader never looks like a block (review SHOULD 6) -------------------
+  rm -rf "$SB/binc"; cp -R "$SB/bin" "$SB/binc"
+  printf '#!/bin/sh\necho "boom" >&2\nexit 1\n' > "$SB/binc/compromised-list"; chmod +x "$SB/binc/compromised-list"
+  G0="$GUARD"; GUARD="$SB/binc/hiveguard-guard.sh"
+  gl $sh "$P" "uv sync"
+  check "$sh: the reader fails (exit 1, no verdict): uv runs, said not checked" \
+    '[ "$RC" = 0 ] && [ "$UV" = 1 ] && has "not checked" && has "running unchecked"'
+  GUARD="$G0"
+  mkproj "$P" bad-all@0.3.0
+  (cd "$P" && PATH="$TP" bash "$SB/bin/compromised-list" check-uv-lock sync "$P" 0 "" >/dev/null 2>&1); rc=$?
+  check "$sh: check-uv-lock: a listed entry is its own exit code (10)" "10" "$rc"
+
+  # --- a full cache: one lookup, not a read of every line (review SHOULD 3) ---------------
+  rm -f "$CACHE"; mkproj "$P" six@1.16.0
+  gl $sh "$P" "uv run x.py"
+  { i=0; while [ "$i" -lt 199 ]; do printf '/k%d|0|x\t/k:1:2:3;\tclean\t\t/k%d\n' "$i" "$i"; i=$((i + 1)); done; cat "$CACHE"; } > "$CACHE.n" && mv "$CACHE.n" "$CACHE"
+  gl $sh "$P" "uv run x.py"
+  check "$sh: 200 records, the project's last: cached, no reader, one stat" "0|0|1" "$RC|$RD|$ST"
+
+  # --- GNU stat first on PATH on macOS (review SHOULD 7) ----------------------------------
+  case "${OSTYPE:-$(uname -s)}" in
+    darwin*|Darwin*)
+      mkdir -p "$SB/gnustat"
+      printf '#!/bin/sh\necho x >> "%s/stat.calls"\ncase " $* " in *" -n "*) echo "stat: invalid option" >&2; exit 1 ;; esac\n[ "$1" = -L ] && [ "$2" = --printf ] && shift 3\nexec "%s" -L -n -f "%%N:%%i:%%z:%%Fm;" "$@"\n' "$SB" "$REALSTAT" > "$SB/gnustat/stat"
+      chmod +x "$SB/gnustat/stat"
+      TP0="$TP"; TP="$STUBS:$SB/gnustat:$SB/sysbin"
+      rm -f "$CACHE"; gl $sh "$P" "uv run x.py"; gl $sh "$P" "uv run x.py"
+      check "$sh: a GNU stat first on PATH: the cache still works" "0|0" "$RC|$RD"
+      TP="$TP0" ;;
+  esac
+
+  # --- global options whose value is a subcommand word (review SHOULD 8) -------------------
+  mkproj "$P" bad-all@0.3.0
+  for c in "uv --python python sync" "uv -p python run x.py" "uv --python-platform tree sync" "uv -qp python sync"; do
+    gl $sh "$P" "$c"
+    check "$sh: $c: checked, stopped" "2|0" "$RC|$UV"
+  done
+
+  # --- project tables in other TOML forms (review SHOULD 9) ---------------------------------
+  for pp in '[ project ]\nname = "proj"\n' 'project = { name = "proj", version = "0.1.0" }\n' '[dependency-groups]\ndev = ["six"]\n' '[ "project" ]  # c\nname = "proj"\n'; do
+    mkproj "$P" bad-all@0.3.0; printf "$pp" > "$P/pyproject.toml"; touch -t 202601010000 "$P/pyproject.toml"
+    gl $sh "$P" "uv run x.py"
+    check "$sh: pyproject.toml '$pp': a project, stopped" "2|0" "$RC|$UV"
+  done
+
+  # --- inline script metadata: only a real PEP 723 block in a .py file (review SHOULD 2) ----
+  mkproj "$P" bad-all@0.3.0
+  printf '#!/bin/sh\n# /// script\n# dependencies = []\n# ///\necho hi\n' > "$P/tool"; chmod +x "$P/tool"
+  printf '"""\n# /// script\n"""\nprint(1)\n' > "$P/open.py"
+  printf '# /// script\n\n# dependencies = []\n# ///\n' > "$P/gap.py"
+  printf '# /// script\n# dependencies = []\n# ///\n' > "$P/win.pyw"
+  for c in "uv run ./tool" "uv run tool" "uv run open.py" "uv run gap.py"; do
+    gl $sh "$P" "$c"
+    check "$sh: $c (no PEP 723 block uv would use): the lock is checked, stopped" "2|0" "$RC|$UV"
+  done
+  for c in "uv run win.pyw"; do
+    gl $sh "$P" "$c"
+    check "$sh: $c (a PEP 723 block): no lock check" "0|0" "$RC|$RD"
+  done
 done
 
 # --- inside hiveguard add: stand aside ----------------------------------------------------
