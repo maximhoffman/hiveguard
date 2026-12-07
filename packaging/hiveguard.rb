@@ -20,7 +20,7 @@ class Hiveguard < Formula
     # Ship the whole toolkit into libexec, preserving the bin/ layout the
     # dispatcher expects (it resolves siblings by path and its repo root as
     # the parent of its own directory).
-    libexec.install "bin", "launchd", "README.md", "LICENSE"
+    libexec.install "bin", "share", "launchd", "README.md", "LICENSE"
 
     # Install-method marker + version, read by `hiveguard version`, doctor, and
     # the brew-aware `hiveguard update`.

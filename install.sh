@@ -9,6 +9,8 @@
 #   ./install.sh --no-strict  # leave strict mode off non-interactively (skip the prompt)
 #   ./install.sh --wire-shell     # connect the shell guard to your shell profile, no prompt
 #   ./install.sh --no-wire-shell  # leave your shell profile alone, no prompt
+#   ./install.sh --agent-rules     # add hiveguard's rules to the AI coding agents found, no prompt
+#   ./install.sh --no-agent-rules  # leave the AI coding agents' files alone, no prompt
 #   ./install.sh --no-list-update # do not download the list of compromised packages
 #
 # At the end the installer downloads hiveguard's list of compromised packages
@@ -29,7 +31,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")" && pwd)"
 BIN="$HOME/bin"
-HOUR=10; MIN=0; WANT_AGENT=1; WANT_STRICT=""; WANT_WIRE=""; WANT_LIST=1
+HOUR=10; MIN=0; WANT_AGENT=1; WANT_STRICT=""; WANT_WIRE=""; WANT_AGENT_RULES=""; WANT_LIST=1
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -40,6 +42,8 @@ while [ $# -gt 0 ]; do
     --no-strict) WANT_STRICT=0 ;;
     --wire-shell)    WANT_WIRE=1 ;;
     --no-wire-shell) WANT_WIRE=0 ;;
+    --agent-rules)    WANT_AGENT_RULES=1 ;;
+    --no-agent-rules) WANT_AGENT_RULES=0 ;;
     --no-list-update) WANT_LIST=0 ;;
     -h|--help) grep '^#' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown flag: $1" >&2; exit 2 ;;
@@ -348,6 +352,11 @@ if [ "$HG_WIRE_STATE" = none ]; then
 fi
 mkdir -p "${HIVEGUARD_COMPROMISED:-$HOME/.hiveguard/compromised}"
 ok "list of compromised packages: ${HIVEGUARD_COMPROMISED:-$HOME/.hiveguard/compromised} (downloaded at the end of the install)"
+
+# ── 3a. AI coding agents: hiveguard's rules (logic in bin/agent-rules.sh) ───
+# shellcheck source=bin/agent-rules.sh
+. "$REPO/bin/agent-rules.sh"
+hg_agents_install "$WANT_AGENT_RULES" || true
 
 # ── 3b. strict mode (terminal guard) ────────────────────────────────────────
 # Off by default. A flag decides non-interactively; otherwise ask, but only

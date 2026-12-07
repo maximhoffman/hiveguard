@@ -44,7 +44,8 @@ hasnt() {  # label needle haystack
 # The installer reads these; a caller's values must never leak in (one could
 # make it create a real folder, or find the real Homebrew tools).
 unset HIVEGUARD_COMPROMISED HIVEGUARD_TOOL_PATH HIVEGUARD_INSTALL_SEARCH_DIRS \
-  HIVEGUARD_INSTALL_ASSUME_TTY HIVEGUARD_INSTALL_FROM_UPDATE ZDOTDIR
+  HIVEGUARD_INSTALL_ASSUME_TTY HIVEGUARD_INSTALL_FROM_UPDATE ZDOTDIR \
+  CLAUDE_CONFIG_DIR CODEX_HOME GEMINI_CLI_HOME COPILOT_HOME XDG_CONFIG_HOME
 # The shell step picks the profile by the login shell; the A tests use zsh.
 export SHELL=/bin/zsh
 
