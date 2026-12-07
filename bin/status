@@ -344,7 +344,9 @@ jq -r '
       end ),
     ( if $m == null then empty
       else "Last manual check (hiveguard scan): \(($m.target // "?") | clean) — \(($m.stamp // "?") | clean) — "
-           + ( if $m.ok == true then
+           + ( if $m.ok == true and $m.counts == null then
+                 (if $m.rc == 1 then "problems found" else "no known issues" end)
+               elif $m.ok == true then
                  ( ($m.counts.with_findings // 0) as $n
                    | if $n > 0 then "\($n | clean) folder(s) with problems" else "no known issues" end )
                else "FAILED (rc=\(($m.rc // "?") | clean))" end )

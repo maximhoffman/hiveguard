@@ -354,6 +354,9 @@ check "manual_scan: counts missing a key → counts null, rest present" "global 
   "$(st | jq -r '.manual_scan | .scope, .ok, .rc, .counts, (keys|length)' | row)"
 check "plain: counts missing a key → line still shown" "Last manual check (hiveguard scan): global installs — s — no known issues" \
   "$("$HV" status | grep '^Last manual check')"
+jq 'del(.counts.no_sources) | .rc=1' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
+check "plain: counts unknown but rc=1 → problems found, never 'no known issues'" "Last manual check (hiveguard scan): global installs — s — problems found" \
+  "$("$HV" status | grep '^Last manual check')"
 jq '.counts="x"' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
 check "manual_scan: counts not an object → counts null" "true null" "$(st | jq -r '.manual_scan | .ok, .counts' | row)"
 jq '.ok=false | .rc=2' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
