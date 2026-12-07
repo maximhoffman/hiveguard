@@ -693,3 +693,93 @@ _hg_guard_def_py python
 _hg_guard_def_py python3
 _hg_guard_def_found
 unset -f _hg_guard_def_py _hg_guard_def_found
+
+# --- update reminder (owner decision, 7 Dec 2026) ----------------------------
+# hiveguard never updates itself. The daily scan writes the latest release it
+# found to ~/.hiveguard/latest-release ("X.Y.Z <epoch>", bin/release-check);
+# here a new interactive terminal only reads that file and prints ONE line
+# while the installed version is older. No network and no process: `read`,
+# `case` and shell arithmetic on digits already checked. Nothing in the files
+# is ever evaluated or printed as found: only a valid X.Y.Z is shown.
+# Nothing is printed when: the shell is not interactive or stderr is not a
+# terminal; the line was already shown in this shell (the guard sourced
+# twice); update_reminder=0|off|no|false in ~/.hiveguard/config, or
+# HIVEGUARD_UPDATE_REMINDER=0 (one shell; when set, it wins over the file);
+# a file is missing or malformed; the record is older than 30 days or from
+# the future (zsh and bash 4.2+: the shell's own clock; bash 3.2 has none
+# without a process, so there the lookup removes a record that old).
+# The installed version: VERSION next to bin/ (Homebrew), else
+# ~/.hiveguard/installed-version (written by the installer, `hiveguard
+# update` and each lookup).
+_hg_guard_rel() {  # <X.Y.Z> → 0 and HG_GUARD_R1..3 when a plain release number
+  local r1 r2 r3 p
+  case "$1" in ''|*[!0-9.]*) return 1 ;; esac
+  r1="${1%%.*}"; p="${1#*.}"
+  [ "$p" != "$1" ] || return 1
+  r2="${p%%.*}"; r3="${p#*.}"
+  [ "$r3" != "$p" ] || return 1
+  for p in "$r1" "$r2" "$r3"; do
+    case "$p" in ''|*.*|0?*|???????*) return 1 ;; esac
+  done
+  HG_GUARD_R1="$r1"; HG_GUARD_R2="$r2"; HG_GUARD_R3="$r3"
+}
+_hg_guard_update_note() {
+  local st="${HOME:-}/.hiveguard" rec inst cfg l off="" v="" t="" x="" iv="" brew="" now="" a1 a2 a3
+  case $- in *i*) ;; *) return 0 ;; esac
+  [ -t 2 ] || return 0
+  [ -z "${HG_GUARD_UPDATE_SHOWN:-}" ] || return 0
+  off="${HIVEGUARD_UPDATE_REMINDER:-}"
+  if [ -z "$off" ]; then
+    cfg="${HIVEGUARD_CONFIG:-$st/config}"
+    if [ -f "$cfg" ] && [ -r "$cfg" ]; then
+      while IFS= read -r l || [ -n "$l" ]; do
+        case "$l" in update_reminder=*) off="${l#update_reminder=}" ;; esac
+      done < "$cfg"
+    fi
+  fi
+  off="${off%"${off##*[! 	]}"}"; off="${off%$'\r'}"
+  case "$off" in 0|off|OFF|Off|no|NO|No|false|FALSE|False) return 0 ;; esac
+  rec="${HIVEGUARD_LATEST_RELEASE:-$st/latest-release}"
+  [ -f "$rec" ] && [ -r "$rec" ] || return 0
+  read -r v t x < "$rec" || [ -n "$v" ] || return 0
+  _hg_guard_rel "$v" || return 0
+  a1="$HG_GUARD_R1"; a2="$HG_GUARD_R2"; a3="$HG_GUARD_R3"
+  case "$t" in ''|*[!0-9]*|0*|?????????????*) return 0 ;; esac
+  if [ -f "${HG_GUARD_DIR%/*}/VERSION" ] && [ -r "${HG_GUARD_DIR%/*}/VERSION" ]; then
+    while IFS= read -r l || [ -n "$l" ]; do
+      case "$l" in version=*) iv="${l#version=}"; iv="${iv#v}" ;; method=brew) brew=1 ;; esac
+    done < "${HG_GUARD_DIR%/*}/VERSION"
+  fi
+  if [ -z "$brew" ]; then
+    iv=""
+    inst="${HIVEGUARD_INSTALLED_VERSION:-$st/installed-version}"
+    [ -f "$inst" ] && [ -r "$inst" ] || return 0
+    read -r iv x < "$inst" || [ -n "$iv" ] || return 0
+  fi
+  _hg_guard_rel "$iv" || return 0
+  if [ "$a1" -lt "$HG_GUARD_R1" ]; then return 0
+  elif [ "$a1" -eq "$HG_GUARD_R1" ]; then
+    if [ "$a2" -lt "$HG_GUARD_R2" ]; then return 0
+    elif [ "$a2" -eq "$HG_GUARD_R2" ] && [ "$a3" -le "$HG_GUARD_R3" ]; then return 0
+    fi
+  fi
+  # the clock: zsh's datetime module, bash 5's EPOCHSECONDS, bash 4.2's printf
+  if [ -n "${ZSH_VERSION:-}" ]; then
+    zmodload -F zsh/datetime p:EPOCHSECONDS 2>/dev/null
+    now="${EPOCHSECONDS:-}"
+  elif [ -n "${EPOCHSECONDS:-}" ]; then
+    now="$EPOCHSECONDS"
+  else
+    printf -v now '%(%s)T' -1 2>/dev/null || now=""
+  fi
+  case "$now" in
+    ''|*[!0-9]*) ;;
+    *) [ $((now - t)) -le 2592000 ] && [ $((t - now)) -le 86400 ] || return 0 ;;
+  esac
+  HG_GUARD_UPDATE_SHOWN=1
+  if [ -n "$brew" ]; then l="brew upgrade hiveguard"; else l="hiveguard update"; fi
+  _hg_guard_say 33 "hiveguard: version $a1.$a2.$a3 is out, you have $HG_GUARD_R1.$HG_GUARD_R2.$HG_GUARD_R3 — update: $l"
+}
+_hg_guard_update_note
+unset -f _hg_guard_update_note _hg_guard_rel
+unset HG_GUARD_R1 HG_GUARD_R2 HG_GUARD_R3

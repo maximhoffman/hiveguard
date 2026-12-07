@@ -1,0 +1,293 @@
+#!/usr/bin/env bash
+# tests/update-reminder.test.sh — the update reminder (owner decision, 7 Dec
+# 2026): the release lookup (bin/release-check), the one line the shell guard
+# prints in a new interactive terminal (bash and zsh), status/doctor, and
+# `hiveguard update` moving a clone to the latest release (or --main).
+#
+# No network: the "latest release" always comes from a local fixture
+# repository (HIVEGUARD_RELEASE_REMOTE) or a stub git. HOME is a throwaway
+# folder; git runs with no global or system config. The update tests run on
+# throwaway clones of a fixture repository; the installer runs with
+# --no-agent --no-strict and stubs for brew/jq/osv-scanner/gh.
+#
+# Usage: bash tests/update-reminder.test.sh
+set -uo pipefail
+. "$(dirname "$0")/add-helpers.sh"
+add_sandbox
+ZSH="$(type -P zsh 2>/dev/null || true)"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+unset HIVEGUARD_UPDATE_REMINDER HIVEGUARD_LATEST_RELEASE HIVEGUARD_INSTALLED_VERSION HIVEGUARD_RELEASE_REMOTE HIVEGUARD_RELEASE_TIMEOUT
+
+GUARD="$SB/bin/hiveguard-guard.sh"
+ST="$HOME/.hiveguard"
+REC="$ST/latest-release"; INST="$ST/installed-version"
+NOW="$(date +%s)"
+ESC=$'\033'
+
+# ── G. the reminder in the guard ─────────────────────────────────────────────
+# script(1) echoes the end of its /dev/null input as "^D" + two backspaces
+tty_clean() { sed -e 's/^\^D//' -e $'s/\033\\[[0-9;]*m//g' | tr -d '\r\010'; }
+# rem <shell> [interactive=1] [tty=1] [extra shell code] → REM (output, \r removed)
+rem() {
+  local sh="$1" inter="${2:-1}" tty="${3:-1}" code=". '$GUARD'${4:+; $4}" i="" cmd
+  [ "$inter" = 1 ] && i=-i
+  case "$sh" in
+    bash) cmd=(/bin/bash --noprofile --norc $i -c "$code") ;;
+    zsh)  cmd=("$ZSH" -f $i -c "$code") ;;
+  esac
+  if [ "$tty" = 1 ]; then
+    REM="$(script -q /dev/null "${cmd[@]}" </dev/null 2>&1 | tty_clean)"
+  else
+    REM="$("${cmd[@]}" </dev/null 2>&1 | grep -v 'no job control in this shell')"
+  fi
+}
+LINE="hiveguard: version 1.12.0 is out, you have 1.11.0 — update: hiveguard update"
+SHELLS="bash"; [ -n "$ZSH" ] && SHELLS="bash zsh"
+for S in $SHELLS; do
+  printf '1.11.0\n' > "$INST"
+  printf '1.12.0 %s\n' "$NOW" > "$REC"
+  rem "$S"; check "G1 $S: newer release → the line" "$LINE" "$REM"
+  rem "$S" 1 1 ". '$GUARD'"; check "G2 $S: sourced twice → once" "$LINE" "$REM"
+  rem "$S" 1 1 ". '$SB/bin/bumblebee-guard.sh'"; check "G2 $S: former name after the guard → once" "$LINE" "$REM"
+  rem "$S" 0 1; check "G3 $S: not interactive → nothing" "" "$REM"
+  rem "$S" 1 0; check "G3 $S: no terminal → nothing" "" "$REM"
+  printf 'update_reminder=0\n' > "$HIVEGUARD_CONFIG"
+  rem "$S"; check "G4 $S: setting off → nothing" "" "$REM"
+  printf 'update_reminder=off\r\n' > "$HIVEGUARD_CONFIG"
+  rem "$S"; check "G4 $S: setting off (CRLF) → nothing" "" "$REM"
+  : > "$HIVEGUARD_CONFIG"
+  HIVEGUARD_UPDATE_REMINDER=0 rem "$S"; check "G4 $S: env off → nothing" "" "$REM"
+  printf '1.12.0 %s\n' "$NOW" > "$INST"
+  rem "$S"; check "G5 $S: equal → nothing" "" "$REM"
+  printf '1.13.0\n' > "$INST"
+  rem "$S"; check "G5 $S: older record → nothing" "" "$REM"
+  printf '1.9.0\n' > "$INST"; printf '1.10.0 %s\n' "$NOW" > "$REC"
+  rem "$S"; check "G6 $S: 1.9.0 < 1.10.0" "hiveguard: version 1.10.0 is out, you have 1.9.0 — update: hiveguard update" "$REM"
+  printf '1.10.0\n' > "$INST"; printf '1.9.0 %s\n' "$NOW" > "$REC"
+  rem "$S"; check "G6 $S: 1.10.0 > 1.9.0 → nothing" "" "$REM"
+  printf '1.11.0\n' > "$INST"
+  rm -f "$REC"
+  rem "$S"; check "G7 $S: no record → nothing" "" "$REM"
+  rm -f "$SB/pwned"
+  for bad in "abc $NOW" "" "1.12 $NOW" "1.12.0" "1.12.0 abc" "9999999.0.0 $NOW" "1.12.0-rc1 $NOW" \
+             "01.12.0 $NOW" "1.12.0.1 $NOW" "\$(touch $SB/pwned) $NOW" "\`touch $SB/pwned\` $NOW" \
+             "${ESC}[31m1.12.0 $NOW" "1.12.0${ESC}]0;x $NOW" "a[\$(touch $SB/pwned)] $NOW" \
+             "1.12.0 a[\$(touch $SB/pwned)]" "1.12.0 99999999999999999999"; do
+    printf '%s\n' "$bad" > "$REC"
+    rem "$S"; check "G8 $S: malformed record [$(printf '%s' "$bad" | tr -d '\033')] → nothing" "" "$REM"
+  done
+  printf '1.12.0 %s\n' "$NOW" > "$REC"
+  for bad in "1.11" "a[\$(touch $SB/pwned)]" "${ESC}[31m1.0.0" ""; do
+    printf '%s\n' "$bad" > "$INST"
+    rem "$S"; check "G8 $S: malformed installed version → nothing" "" "$REM"
+  done
+  check "G8 $S: the files are never evaluated" 1 "$([ -e "$SB/pwned" ] && echo 0 || echo 1)"
+  rm -f "$INST"
+  rem "$S"; check "G8 $S: no installed version → nothing" "" "$REM"
+  mkdir -p "$INST"; rem "$S"; check "G8 $S: installed version is a folder → nothing" "" "$REM"; rmdir "$INST"
+  printf '1.11.0\n' > "$INST"
+  # stale: 31 days old. bash 3.2 has no clock without a process: it relies on
+  # the lookup removing a record that old (L6); zsh and newer bash check it.
+  printf '1.12.0 %s\n' "$((NOW - 31 * 86400))" > "$REC"
+  rem "$S"
+  if [ "$S" = zsh ]; then check "G9 zsh: record older than 30 days → nothing" "" "$REM"
+  else check "G9 bash 3.2: no builtin clock, the line stays (the lookup expires it)" "$LINE" "$REM"; fi
+  printf '1.12.0 %s\n' "$((NOW + 5 * 86400))" > "$REC"
+  rem "$S"
+  if [ "$S" = zsh ]; then check "G9 zsh: record from the future → nothing" "" "$REM"; fi
+  printf '1.12.0 %s\n' "$((NOW - 29 * 86400))" > "$REC"
+  rem "$S"; check "G9 $S: 29 days old → the line" "$LINE" "$REM"
+  # Homebrew: VERSION next to bin/, the brew command in the line
+  printf 'version=1.11.0\nmethod=brew\n' > "$SB/VERSION"; printf '1.0.0\n' > "$INST"
+  printf '1.12.0 %s\n' "$NOW" > "$REC"
+  rem "$S"; check "G10 $S: brew install → brew command" "hiveguard: version 1.12.0 is out, you have 1.11.0 — update: brew upgrade hiveguard" "$REM"
+  rm -f "$SB/VERSION"; printf '1.11.0\n' > "$INST"
+done
+[ -n "$ZSH" ] || check "G zsh present (zsh tests skipped)" 1 0
+
+# zero processes at load time: a shell with PATH emptied still prints the line
+printf '1.12.0 %s\n' "$NOW" > "$REC"
+REM="$(script -q /dev/null /bin/bash --noprofile --norc -i -c "PATH=/nonexistent; . '$GUARD'" </dev/null 2>&1 | tty_clean)"
+check "G11 bash: no program needed (PATH empty)" "$LINE" "$REM"
+if [ -n "$ZSH" ]; then
+  REM="$(script -q /dev/null "$ZSH" -f -i -c "PATH=/nonexistent; . '$GUARD'" </dev/null 2>&1 | tty_clean)"
+  check "G11 zsh: no program needed (PATH empty)" "$LINE" "$REM"
+fi
+
+# ── L. the lookup (bin/release-check) ───────────────────────────────────────
+FX="$SB/fx"; mkdir -p "$FX"
+git init -q -b main "$FX/rel"
+( cd "$FX/rel" && git commit -q --allow-empty -m one \
+  && for t in v1.9.0 v1.10.0 v1.11.0 v1.12.0-rc1 v2.0 junk release-3.0.0 v01.2.3 v1.11.0.1 v9999999.0.0; do git tag "$t"; done \
+  && git tag -a -m annotated v1.10.1 )
+RC_="$SB/bin/release-check"
+lk() { OUT="$(HIVEGUARD_RELEASE_REMOTE="$FX/rel" PATH="$HG_TEST_PATH:$(dirname "$(type -P git)")" "$RC_" lookup "$@" 2>&1)"; RC=$?; }
+rm -f "$REC" "$REC.tried"
+lk
+check "L1 lookup: highest X.Y.Z, junk and pre-release ignored" "1.11.0" "$(cut -d' ' -f1 "$REC")"
+check "L1 lookup: the record holds the check time" 1 "$(t="$(cut -d' ' -f2 "$REC")"; [ $((t - NOW)) -ge 0 ] && [ $((t - NOW)) -lt 120 ] && echo 1)"
+check "L1 lookup: one line, nothing else" 1 "$(wc -l < "$REC" | tr -d ' ')"
+check "L1 lookup: quiet" "" "$OUT"
+( cd "$FX/rel" && git tag v1.13.0 )
+lk --auto
+check "L2 --auto within 24 h: not asked again" "1.11.0" "$(cut -d' ' -f1 "$REC")"
+printf '%s\n' "$((NOW - 90000))" > "$REC.tried"
+lk --auto
+check "L2 --auto after 24 h: asked again" "1.13.0" "$(cut -d' ' -f1 "$REC")"
+OLD="$(cat "$REC")"
+OUT="$(HIVEGUARD_RELEASE_REMOTE="$FX/none" PATH="$HG_TEST_PATH:$(dirname "$(type -P git)")" "$RC_" lookup 2>&1)"
+check "L3 failure keeps the previous record" "$OLD" "$(cat "$REC")"
+check "L3 failure is silent" "" "$OUT"
+# a hanging remote: a git that never answers, cut off after the timeout
+mkdir -p "$SB/hang"; printf '#!/bin/sh\nexec sleep 30\n' > "$SB/hang/git"; chmod +x "$SB/hang/git"
+t0="$(date +%s)"
+OUT="$(HIVEGUARD_RELEASE_REMOTE="$FX/rel" HIVEGUARD_RELEASE_TIMEOUT=1 PATH="$SB/hang:$HG_TEST_PATH" "$RC_" lookup 2>&1)"
+t1="$(date +%s)"
+check "L4 a hanging remote is cut off (≤ 5 s)" 1 "$([ $((t1 - t0)) -le 5 ] && echo 1)"
+check "L4 … and the record is kept" "$OLD" "$(cat "$REC")"
+pkill -f 'sleep 30' 2>/dev/null || true
+# switched off with every download
+printf '%s\n' "$((NOW - 90000))" > "$REC.tried"; rm -f "$REC"
+HIVEGUARD_COMPROMISED_DOWNLOAD=0 lk --auto
+check "L5 compromised_download off: no lookup" 1 "$([ -e "$REC" ] || echo 1)"
+# a failed lookup drops a record older than 30 days
+printf '1.12.0 %s\n' "$((NOW - 31 * 86400))" > "$REC"
+OUT="$(HIVEGUARD_RELEASE_REMOTE="$FX/none" PATH="$HG_TEST_PATH:$(dirname "$(type -P git)")" "$RC_" lookup 2>&1)"
+check "L6 failed lookup removes a record older than 30 days" 1 "$([ -e "$REC" ] || echo 1)"
+# a source copy (no .git, no VERSION) and no seam: nothing is looked up
+rm -f "$REC" "$REC.tried"
+OUT="$(PATH="$SB/hang:$HG_TEST_PATH" "$RC_" lookup --auto 2>&1)"; RC=$?
+check "L7 source copy: nothing looked up, rc 0" "0|" "$RC|$(cat "$REC" 2>/dev/null)"
+check "L8 pick: ordering" "1.10.0" "$(printf 'v1.9.0\nv1.10.0\nv1.2.0\n' | "$RC_" pick)"
+
+# osv-daily: the lookup runs before the scan, never in --probe
+stub_tool osv-scanner 0
+printf '{"results":[]}\n' > "$SB/empty.json"
+stub_script osv-scanner <<EOF
+cat '$SB/empty.json'; exit 0
+EOF
+for f in launchctl terminal-notifier osascript open; do stub_tool "$f" 0; done
+mkdir -p "$SB/proj"
+rm -f "$REC" "$REC.tried"
+OUT="$(cd "$SB/work" && HIVEGUARD_COMPROMISED_DOWNLOAD=0 PATH="$HG_TEST_PATH" "$SB/bin/osv-daily" --probe "$SB/proj" </dev/null 2>&1)"
+check "L9 osv-daily --probe: no lookup" 1 "$([ -e "$REC.tried" ] || echo 1)"
+mkdir -p "$SB/sysgit"; ln -sf "$(type -P git)" "$SB/sysgit/git"
+OUT="$(cd "$SB/work" && HIVEGUARD_RELEASE_REMOTE="$FX/rel" HIVEGUARD_COMPROMISED_DOWNLOAD=1 \
+  HIVEGUARD_SCHED_PLIST="$SB/none.plist" PATH="$HG_TEST_PATH:$SB/sysgit" "$SB/bin/osv-daily" --rescan "$SB/proj" </dev/null 2>&1)"
+check "L9 osv-daily: the lookup runs before the scan" "1.13.0" "$(cut -d' ' -f1 "$REC" 2>/dev/null)"
+rm -f "$REC" "$REC.tried"
+OUT="$(cd "$SB/work" && HIVEGUARD_RELEASE_REMOTE="$FX/rel" HIVEGUARD_COMPROMISED_DOWNLOAD=1 \
+  PATH="$HG_TEST_PATH:$SB/sysgit" "$SB/bin/hiveguard" scan "$SB/proj" </dev/null 2>&1)"
+check "L10 hiveguard scan: the lookup runs too" "1.13.0" "$(cut -d' ' -f1 "$REC" 2>/dev/null)"
+rm -f "$REC" "$REC.tried"
+OUT="$(cd "$SB/work" && HIVEGUARD_RELEASE_REMOTE="$FX/rel" PATH="$HG_TEST_PATH:$SB/sysgit" "$SB/bin/hiveguard" scan --no-refresh "$SB/proj" </dev/null 2>&1)"
+check "L10 hiveguard scan --no-refresh: no lookup" 1 "$([ -e "$REC" ] || echo 1)"
+
+# ── S. status and doctor ────────────────────────────────────────────────────
+printf '1.11.0\n' > "$INST"; printf '1.12.0 %s\n' "$NOW" > "$REC"
+export HIVEGUARD_SCHED_PLIST="$SB/none.plist"
+stjson() { PATH="$HG_TEST_PATH" "$SB/bin/hiveguard" status --json 2>/dev/null; }
+J="$(stjson)"
+check "S1 json: update.installed (source copy: from the installed-version file)" "1.11.0" "$(jq -r '.update.installed' <<<"$J")"
+check "S1 json: update.latest" "1.12.0" "$(jq -r '.update.latest' <<<"$J")"
+check "S1 json: update.checked_epoch" "$NOW" "$(jq -r '.update.checked_epoch' <<<"$J")"
+check "S1 json: update.available" "true" "$(jq -r '.update.available' <<<"$J")"
+check "S1 json: schema unchanged" "1" "$(jq -r '.schema' <<<"$J")"
+H="$(PATH="$HG_TEST_PATH" "$SB/bin/hiveguard" status 2>/dev/null)"
+check "S2 human line" 1 "$(grep -cxF "Update: version 1.12.0 is out, you have 1.11.0 — update: hiveguard update" <<<"$H")"
+rm -f "$REC"
+J="$(stjson)"
+check "S3 never checked: latest null, available false" "null|null|false" "$(jq -r '[.update.latest, .update.checked_epoch, .update.available] | map(tostring) | join("|")' <<<"$J")"
+H="$(PATH="$HG_TEST_PATH" "$SB/bin/hiveguard" status 2>/dev/null)"
+check "S3 human: not checked yet" 1 "$(grep -cxF "Version: 1.11.0 (latest release not checked yet)" <<<"$H")"
+printf '1.11.0 %s\n' "$NOW" > "$REC"
+H="$(PATH="$HG_TEST_PATH" "$SB/bin/hiveguard" status 2>/dev/null)"
+check "S4 human: up to date" 1 "$(grep -c "^Version: 1.11.0 (latest release 1.11.0, checked " <<<"$H")"
+check "S4 json: available false" "false" "$(stjson | jq -r '.update.available')"
+printf '1.12.0 %s\n' "$((NOW - 40 * 86400))" > "$REC"
+check "S5 json: a record older than 30 days → not available" "false" "$(stjson | jq -r '.update.available')"
+
+# doctor: a note (!), not a problem: the exit code stays 0 for this line
+mkdir -p "$SB/docstubs"; for s in brew jq osv-scanner gh; do printf '#!/bin/sh\nexit 0\n' > "$SB/docstubs/$s"; chmod +x "$SB/docstubs/$s"; done
+ln -sf "$(type -P jq)" "$SB/docstubs/jq"
+printf '#!/bin/sh\nexit 1\n' > "$SB/docstubs/launchctl"; chmod +x "$SB/docstubs/launchctl"
+doc() { DOC="$(SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin HIVEGUARD_TEST_LABEL=com.hiveguard.test.reminder HIVEGUARD_COMPROMISED_DOWNLOAD=0 \
+  PATH="$SB/docstubs:/usr/bin:/bin:/usr/sbin:/sbin" "$SB/bin/hiveguard" doctor 2>&1 | sed $'s/\033\\[[0-9;]*m//g')"; }
+printf '1.12.0 %s\n' "$NOW" > "$REC"
+doc
+check "D1 doctor: a note with the command" 1 "$(grep -cF "! version 1.12.0 is out, you have 1.11.0" <<<"$DOC")"
+check "D1 doctor: remedy" 1 "$(grep -cF "→ hiveguard update" <<<"$DOC")"
+docrc() { SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin HIVEGUARD_TEST_LABEL=com.hiveguard.test.reminder HIVEGUARD_COMPROMISED_DOWNLOAD=0 \
+  PATH="$SB/docstubs:/usr/bin:/bin:/usr/sbin:/sbin" "$SB/bin/hiveguard" doctor >/dev/null 2>&1; echo $?; }
+R_NEW="$(docrc)"; printf '1.11.0 %s\n' "$NOW" > "$REC"; R_SAME="$(docrc)"; printf '1.12.0 %s\n' "$NOW" > "$REC"
+check "D1 doctor: the note does not change the exit code" "$R_SAME" "$R_NEW"
+rm -f "$REC"; doc
+check "D2 doctor: never checked is fine" 1 "$(grep -cF "✓ latest release: not checked yet" <<<"$DOC")"
+check "D2 doctor: no update note" 0 "$(grep -cF "is out, you have" <<<"$DOC")"
+printf '1.11.0 %s\n' "$NOW" > "$REC"; doc
+check "D3 doctor: up to date" 1 "$(grep -cF "✓ latest release 1.11.0" <<<"$DOC")"
+
+# ── U. hiveguard update ─────────────────────────────────────────────────────
+# A fixture "upstream": the shipped bin/ and install.sh, three commits:
+# v1.10.0, v1.11.0 (latest release), then one more on main. Junk tags on top.
+UP="$SB/up"; git init -q -b main "$UP"
+cp -R "$HG_REPO/bin" "$UP/bin"; cp "$HG_REPO/install.sh" "$UP/"
+( cd "$UP" && git add -A && git commit -q -m r1 && git tag v1.10.0 \
+  && echo a > note && git add note && git commit -q -m r2 && git tag v1.11.0 \
+  && echo b >> note && git commit -q -am main3 && git tag v1.12.0-rc1 && git tag v2.0 )
+git clone -q --bare "$UP" "$SB/origin.git"
+mkdir -p "$SB/ustubs"; for s in brew jq osv-scanner gh; do printf '#!/bin/sh\nexit 0\n' > "$SB/ustubs/$s"; chmod +x "$SB/ustubs/$s"; done
+mkdir -p "$SB/usys"; for u in bash sh env dirname mkdir ln mv rm readlink grep sed id cat cp basename head tail awk git mktemp date sort tr; do
+  for d in /bin /usr/bin; do [ -x "$d/$u" ] && { ln -sf "$d/$u" "$SB/usys/$u"; break; }; done
+done
+mkdir -p "$SB/uempty"
+mkclone() {  # name ref → $C (a clone of origin on main, moved to ref)
+  C="$SB/c.$1"; rm -rf "$C"; git clone -q "$SB/origin.git" "$C"; git -C "$C" reset -q --hard "$2"
+}
+upd() {  # clone [args…] → OUT, RC; fresh HOME for each
+  local c="$1"; shift
+  export HOME="$SB/uh.${c##*/}"; rm -rf "$HOME"; mkdir -p "$HOME/.hiveguard"
+  OUT="$(SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin PATH="$SB/ustubs:$SB/usys" HIVEGUARD_COMPROMISED_DOWNLOAD=0 \
+    HIVEGUARD_INSTALL_SEARCH_DIRS="$SB/uempty" HIVEGUARD_CONFIG="$HOME/.hiveguard/config" \
+    "$c/bin/hiveguard" update --no-agent --no-strict --no-wire-shell "$@" </dev/null 2>&1)"; RC=$?
+}
+sha() { git -C "$1" rev-parse "$2^{commit}"; }
+mkclone rel v1.10.0
+upd "$C"
+check "U1 update: exit 0" 0 "$RC"
+check "U1 update: moved to the latest release v1.11.0" "$(sha "$C" v1.11.0)" "$(sha "$C" HEAD)"
+check "U1 update: still on branch main (fast-forward)" "main" "$(git -C "$C" symbolic-ref --short -q HEAD)"
+check "U1 update: says which release" 1 "$(grep -c "release 1.11.0" <<<"$OUT")"
+check "U1 update: installed version recorded" "1.11.0" "$(cat "$HOME/.hiveguard/installed-version" 2>/dev/null)"
+printf '1.11.0 %s\n' "$NOW" > "$HOME/.hiveguard/latest-release"
+REM="$(script -q /dev/null /bin/bash --noprofile --norc -i -c ". '$C/bin/hiveguard-guard.sh'" </dev/null 2>&1 | tty_clean)"
+check "U1 after the update the reminder says nothing" "" "$REM"
+mkclone ahead main
+upd "$C"
+check "U2 clone ahead of the release: exit 0" 0 "$RC"
+check "U2 clone ahead of the release: never moved back" "$(sha "$C" main)" "$(sha "$C" HEAD)"
+check "U2 says it stays, with the flag" 1 "$(grep -c "ahead of release 1.11.0" <<<"$OUT")"
+check "U2 hint: hiveguard update --main" 1 "$(grep -c "hiveguard update --main" <<<"$OUT")"
+mkclone main v1.10.0
+upd "$C" --main
+check "U3 update --main: latest main" "$(sha "$C" origin/main)" "$(sha "$C" HEAD)"
+check "U3 update --main: exit 0" 0 "$RC"
+mkclone dirty v1.10.0
+echo local >> "$C/install.sh"
+upd "$C"
+check "U4 dirty clone: refused" 1 "$RC"
+check "U4 dirty clone: not moved" "$(sha "$C" v1.10.0)" "$(sha "$C" HEAD)"
+check "U4 dirty clone: the message" 1 "$(grep -c "resolve it manually in $C" <<<"$OUT")"
+mkclone det v1.10.0; git -C "$C" checkout -q --detach v1.10.0
+upd "$C"
+check "U5 detached HEAD: moved to the release, still detached" "$(sha "$C" v1.11.0)|" "$(sha "$C" HEAD)|$(git -C "$C" symbolic-ref -q HEAD)"
+mkclone same v1.11.0
+upd "$C"
+check "U6 already at the release: exit 0, says so" "0|1" "$RC|$(grep -c "already at release 1.11.0" <<<"$OUT")"
+mkclone help v1.10.0
+OUT="$(PATH="$SB/usys" "$C/bin/hiveguard" update --help 2>&1)"; RC=$?
+check "U7 update --help: exit 0, nothing moved" "0|$(sha "$C" v1.10.0)" "$RC|$(sha "$C" HEAD)"
+check "U7 update --help names --main" 1 "$(grep -c -- "--main" <<<"$OUT")"
+
+add_done
