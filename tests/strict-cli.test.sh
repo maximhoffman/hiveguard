@@ -30,8 +30,8 @@ check_contains() {  # label needle haystack
 # --- isolated scaffold -------------------------------------------------------
 # mktemp -d hands back /var/folders/… which is a symlink to /private/var/…;
 # strict-mode canonicalises every root, so canonicalise the temp root once.
-T="$(cd "$(mktemp -d)" && pwd -P)"
-trap 'rm -rf "$T"' EXIT
+. "$(dirname "${BASH_SOURCE[0]}")/sandbox.sh" || exit 1
+hg_sandbox hg-test; T="$HG_SANDBOX"; trap 'hg_sandbox_cleanup' EXIT
 export HOME="$T/home"; mkdir -p "$HOME/.hiveguard"
 # hiveguard never downloads its list of compromised packages in a test.
 export HIVEGUARD_COMPROMISED_DOWNLOAD=0

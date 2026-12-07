@@ -75,27 +75,16 @@ _add_sq() {  # single-quote a string for sh
   printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
 
-# The sandbox is removed only when its path still has the exact shape
-# mktemp gave it: a failed mktemp once left SB as the current directory and
-# this trap removed a whole checkout.
-_add_sb_ok() {
-  case "${1:-}" in
-    /*/hg-add-test.??????) [ -d "$1" ] && [ ! -L "$1" ] ;;
-    *) return 1 ;;
-  esac
-}
+# shellcheck source=sandbox.sh
+. "$HG_REPO/tests/sandbox.sh" || { echo "add-helpers: tests/sandbox.sh not found" >&2; exit 1; }
 
 _add_cleanup() {
-  if _add_sb_ok "${SB:-}"; then rm -rf "$SB"; fi
+  hg_sandbox_cleanup
 }
 
 add_sandbox() {
   local t p
-  SB=""
-  t="$(mktemp -d "${TMPDIR:-/tmp}/hg-add-test.XXXXXX")" || { echo "FAIL add_sandbox: mktemp failed (TMPDIR=${TMPDIR:-unset})" >&2; exit 1; }
-  [ -n "$t" ] && [ -d "$t" ] || { echo "FAIL add_sandbox: mktemp gave no folder" >&2; exit 1; }
-  SB="$(cd "$t" && pwd -P)" || { SB=""; echo "FAIL add_sandbox: cannot enter $t" >&2; exit 1; }
-  _add_sb_ok "$SB" || { echo "FAIL add_sandbox: unexpected sandbox path '$SB'" >&2; SB=""; exit 1; }
+  hg_sandbox hg-add-test; SB="$HG_SANDBOX"
   trap '_add_cleanup' EXIT
   mkdir -p "$SB/home/.hiveguard" "$SB/stubs" "$SB/sysbin" "$SB/sysbin-nojq" "$SB/work"
   cp -R "$HG_REPO/bin" "$SB/bin"

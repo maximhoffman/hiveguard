@@ -1137,6 +1137,173 @@ connected while every new terminal loaded nothing. Fixed:
 - Tests: install.test.sh C6–C21 and D1–D7 (doctor), status.test.sh
   shell_guard; the read-only-file test is skipped when run as root.
 
+### The installer downloads the list of compromised packages (7 Dec 2026)
+
+Found on a clean Mac (6 Dec 2026): right after install.sh the shell guard
+was connected, but the downloaded datasets (~/.hiveguard/compromised/
+downloaded/) were empty, so `pip3 install <a listed package>` was not
+stopped until the user ran `hiveguard list update` by hand; the installer
+only printed the hint "fill it: hiveguard list update".
+
+Owner decision (7 Dec 2026): the installer downloads the list itself at the
+end of the install.
+- The last step runs bin/compromised-list `update --auto`: the same code
+  path as `hiveguard list update` (fixed HTTPS URLs, no redirects, size cap,
+  shape check, the fewer-than-half rule), and the same freshness rule as the
+  daily scan (a copy downloaded less than 6 hours ago is kept). The
+  compromised_download=0 setting is respected. No question is asked, with or
+  without a terminal: public data; the request carries a fixed URL, the
+  User-Agent hiveguard-list-update and Accept: application/json, nothing else.
+- Success is one line with the entries per ecosystem; a recent copy says
+  "already up to date".
+- Failure is soft and loud: the exit code is unchanged, and a red block,
+  printed from the EXIT trap before the not-connected warning (which stays
+  last), says the list was NOT downloaded, why, and to run
+  `hiveguard list update`. A failed update that leaves an earlier copy in use
+  is one warning line instead.
+- Bounded: curl's own limits (15 s connect, 120 s per file), plus the whole
+  call under run_bounded (300 s; HIVEGUARD_INSTALL_LIST_TIMEOUT is the test
+  seam). bin/compromised-list now removes the temp files of a download in
+  progress when a signal ends it, so a cut-off call leaves nothing partial.
+- `--no-list-update` skips the download (the block still shows when nothing
+  was ever downloaded).
+- `hiveguard update` did not touch the list before; it re-runs install.sh,
+  so it now downloads through the installer, once, and not again within
+  6 hours. No second download was added to update itself.
+- The not-connected warning now names uv / uvx among the guarded commands.
+- Tests: install.test.sh E1–E7 (stub curl), compromised-list.test.sh
+  "no partial download left".
+
+#### Fix wave after the Opus review (7 Dec 2026)
+
+- Ctrl-C during the installer's download: a child started with `&` in a
+  script ignores SIGINT, so the download went on for up to 300 s. The
+  installer now traps INT and TERM around the call, stops its own process
+  tree (TERM, then KILL after 3 s), keeps the previous copy, prints the
+  closing warnings through the EXIT trap and exits 130 (143); the previous
+  traps are restored afterwards.
+- A failing `mktemp -d` no longer aborts the installer: the step is skipped
+  with the reason in the not-downloaded block (or the one-line outcome when
+  a copy exists); the exit code is unchanged.
+- Ages are per dataset, from each one's own state: a 3-day-old copy is never
+  called "today". The recent-copy line says "kept … (downloaded less than 6
+  hours ago)" instead of "already up to date".
+- `list update --auto` treats a missing dataset file as not fresh, so a
+  deleted file is fetched again at once.
+- The not-downloaded block names only the missing ecosystem when one is.
+- Tests: install.test.sh E3 (nothing after the block), E3c exit code, E8
+  (failure and cut-off with a previous copy: bytes unchanged, per-dataset
+  age), E9, E10, E11, E12 (no temp folder), E13 (SIGINT); and
+  compromised-list.test.sh "--auto, fresh state, file missing".
+
+#### Residuals from the Sonnet re-review (7 Dec 2026)
+
+- A garbled state time (`fetched=08`: a leading zero, or more than 12
+  digits) made `$(( ))` fail ("value too great for base") and aborted the
+  installer. `hg_list_epoch_ok` now rejects such values everywhere a state
+  time enters arithmetic or `date` (hg_list_age, `list update --auto`,
+  fmt_time): the time shows as unknown, `--auto` fetches again, and the exit
+  code is kept.
+- The trap save/restore around the download was dropped: in bash 3.2
+  `$(trap -p INT)` does not report the parent's traps, and install.sh sets no
+  other INT/TERM trap, so the traps are simply reset to the default after it.
+- The Ctrl-C handler takes a second process snapshot after the TERM wait and
+  KILLs whatever is left of the installer's descendants, so a curl started
+  after the first snapshot does not survive.
+
+### Rules for AI coding agents (7 Dec 2026)
+
+Owner decisions, 7 Dec 2026:
+1. The installer finds the AI coding agents present (an agent counts only when
+   its own folder exists) and offers, per agent, to add hiveguard's rules to
+   that agent's global instructions. It mirrors the shell-guard wiring:
+   prompts, answers (empty/y/yes = yes, n/no = no, other text asked once more
+   then no, end of input = no), the seams HIVEGUARD_INSTALL_ASSUME_TTY=1 and
+   HIVEGUARD_INSTALL_FROM_UPDATE=1, and the tone. Flags `--agent-rules` /
+   `--no-agent-rules`; without a terminal it writes only with the flag.
+2. A separate command, `hiveguard agents [status|add [--yes]|text|remove]`,
+   because Homebrew installs never run install.sh. doctor mentions agents
+   found without the rules as a note, never a warning or a failure.
+3. Before each question a reassurance sentence is printed (tested): "None of
+   your existing rules are deleted or changed: hiveguard's rules are added at
+   the end, between two marker lines, and you can remove them by deleting that
+   block (or with: hiveguard agents remove)."
+4. Honesty: the text says the rules are a request to the agent, not an
+   enforcement; the shell guard is the protection.
+
+Implementation choices:
+- The text is one file, share/agent-rules.md (9 lines), with the guard and
+  hiveguard paths filled in at write time (Homebrew opt path, else the ~/bin
+  link written as `$HOME/bin/...`, else the checkout). The Homebrew formula
+  now ships `share`.
+- Block markers carry a version (`<!-- >>> hiveguard agent rules v1 >>> -->`;
+  `#` lines for Goose's plain-text file). An update never asks and never adds
+  a block; it only refreshes an outdated block between its markers.
+- Appending keeps the file byte for byte, adds a line break when the file had
+  none (and says so in the marker, so remove takes it back), uses CRLF in a
+  CRLF file, writes through a symlink, keeps an existing file's mode and
+  creates a new one with umask 022. A half block (start line, no end line) is
+  never touched. An unwritable file is reported and the run goes on; the
+  installer's exit code is unchanged, the command exits 1.
+- Claude Code: a block in CLAUDE.md (not a file in rules/), per "added at the
+  end". OpenCode: no AGENTS.md is created, because it would switch off
+  OpenCode's fallback to ~/.claude/CLAUDE.md; it is written only if it exists.
+  Cursor, Windsurf, Aider, Continue: paste-only, nothing is written.
+- Verified in a sandbox that `source "<guard>" && npm install <listed pkg>`
+  blocks under non-interactive `bash -c` and `zsh -c` (also when sourced
+  twice), lets a clean package through, and that a missing guard file stops
+  the install.
+- Tests: tests/agent-rules.test.sh (227 checks).
+
+Fix wave after the Opus review (7 Dec 2026), text and markers now v2:
+- Version rule: only a block with a LOWER version is refreshed (every mode).
+  A newer one is never touched. Same version, different text = edited (or
+  written by another install with other paths): left alone with one line;
+  rewritten only by `hiveguard agents add` on a terminal after its own
+  question, default no. `--yes` does not rewrite it either (a deliberate
+  choice: a hand edit is only overwritten after a question that says so).
+  Homebrew + clone on one machine no longer flip the block (tested).
+- Markers count only at the start of a line and outside fenced code (``` or
+  ~~~, indented too); the single real block is the one. Two blocks, a half
+  block or a file ending in an open fence: nothing touched, said so.
+- Atomic rewrites: copy in the resolved target's folder, its mode, size
+  checked, `mv` over the resolved target (a link stays a link); on failure
+  the file is byte-identical and the copy's path is printed. An append is one
+  `cat` of a prepared copy; a short append names the exact line range.
+- Targets: regular files the user owns, under $HOME; outside $HOME only after
+  an explicit terminal question (default no), never with --yes or in the
+  installer; a dangling link is refused; remove refuses outside $HOME.
+- Paths go into the text through ENVIRON; a hiveguard folder with `"`, `$`,
+  backtick, backslash or newline gives paste-only with a clear line.
+- remove looks in both Codex files and both Cline folders. OpenCode without
+  ~/.claude: advise creating ~/.config/opencode/AGENTS.md. Own-file agents
+  get their own reassurance sentence.
+- Text: last line replaced per the review; a line names what the guard does
+  not see (npx, npm exec, pnpm dlx, yarn dlx, bunx / bun x, pipx, installs
+  run by npm scripts or Makefiles: the guard's functions are not exported)
+  and asks for `hiveguard add --check-only <manager> <package>` (the flag
+  must come before the package, else it goes to the manager). Correction
+  found while checking: cargo is not compared with the list, it gets
+  `cargo audit` when cargo-audit is installed; the text now says so.
+- Test temp folder: mktemp checked, must resolve under a temp area, trap set
+  only after that (MUST-FIX 5). Tests: 319 checks.
+
+Second fix wave after the Sonnet re-review (7 Dec 2026), text and markers v3:
+- The user's bytes around the block are cut with head -n / tail -n +N /
+  head -c under LC_ALL=C (awk could alter NUL bytes or invalid UTF-8); the
+  expected size is the original size minus the block's bytes plus the new
+  block's, worked out separately from the copy. Tested with invalid UTF-8,
+  a NUL byte, CR-only line ends, with and without a final newline.
+- HIVEGUARD_AGENTS_TEST_FAULT acts only when HOME resolves into a temp area.
+- A start line's version is 1 to 6 digits; a longer number is user text.
+- A block gone between the state check and the write: "the file changed
+  meanwhile; nothing was written".
+- Text line 2 says exactly what happens for cargo: `cargo audit` on the
+  project's lock file after add/install/update/build, when cargo-audit is
+  installed; not a check of the crate before it is installed.
+- README: replacing the file keeps content, permissions and a symlink, not
+  ACLs, extended attributes or hard links. Tests: 344 checks.
+
 ### Shell guard: uv sync and uv run check the project's uv.lock, 2026-12-07
 
 Owner decision (7 Dec 2026): before `uv sync` and before `uv run`, the guard

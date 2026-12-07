@@ -12,6 +12,7 @@
 #   hiveguard mark  status|on|off|clear|hook   # Finder tags on flagged folders
 #   hiveguard strict on|off|status|pause|resume   # refuse to run/build a red-flagged project (terminal-level)
 #   hiveguard list  [status|update]      # hiveguard's list of compromised packages: what is on it, download it now
+#   hiveguard agents [status|add|text|remove]   # hiveguard's rules for AI coding agents (Claude Code, Codex, …)
 #
 # Management:
 #   hiveguard schedule on|off|status   # schedule the daily scan (time + folders)
@@ -64,6 +65,7 @@ case "$cmd" in
   mark)  exec "$BIN/folder-mark" "$@" ;;
   strict) exec "$BIN/strict-mode" "$@" ;;
   list)   exec "$BIN/compromised-list" "$@" ;;
+  agents) exec "$BIN/agents" "$@" ;;
   schedule) exec "$BIN/daily-schedule" "$@" ;;
   doctor)   exec "$BIN/doctor" "$@" ;;
   status)   exec "$BIN/status" "$@" ;;

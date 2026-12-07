@@ -7,6 +7,17 @@ adhere to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **hiveguard's rules for AI coding agents.** An agent runs installs in its own
+  shell, which often does not load your profile, so the shell guard may be
+  missing there. The installer now finds the agents on the machine (Claude
+  Code, Codex, Gemini CLI and others), shows the short text and asks for each
+  one whether to add it to that agent's global instructions. None of your
+  existing rules are deleted or changed: the text goes to the end of the file,
+  between two marker lines, and removing that block restores the file byte for
+  byte. `hiveguard agents status | add | text | remove` does the same later;
+  `--agent-rules` / `--no-agent-rules` answer for a run without a terminal
+  (which otherwise writes nothing); `hiveguard doctor` notes an agent without
+  the rules. The rules are a request to the agent, not an enforcement.
 - **Composer: trusted plugins.** List the plugins you trust in your own settings,
   `composer_trusted_plugins=vendor/name …` in `~/.hiveguard/config` (or
   `HIVEGUARD_CONFIG`); never a file of the project. A trusted plugin the project allows
@@ -42,6 +53,14 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **The installer downloads the list of compromised packages.** The last step
+  of `install.sh` runs `hiveguard list update`, so the shell guard has a list
+  to check against from the first terminal, not only after the first daily
+  scan. It prints the number of entries per ecosystem. A download that fails,
+  is interrupted or takes longer than five minutes does not fail the install:
+  the installer says the list was not updated, why, and the command to run
+  later. Downloading switched off (`compromised_download=0`) is respected and
+  said. Ctrl-C during the download stops it and its child processes.
 - **The shell guard checks the packages named on `uv` and `uvx` commands.**
   `uv add`, `uv pip install`, `uv pip sync`, `uv tool install / run /
   upgrade`, `uvx` (the command's package or `--from`), `--with` on `uv run`,
@@ -49,8 +68,22 @@ adhere to [Semantic Versioning](https://semver.org/).
   downloads anything; a listed package stops the command, exit 2. It is a
   check of the names only: the line says "partly checked", dependencies are
   not checked, and `hiveguard add uv …` remains the full check of the tree.
-  `uv sync`, `uv lock` and `uv run` without `--with` pass through unchecked
-  and silent; a script with a `uv run --script` shebang is not seen at all.
+  `uv lock` passes through unchecked and silent; a script with a
+  `uv run --script` shebang is not seen at all.
+- **The shell guard checks the project's `uv.lock` before `uv sync` and
+  `uv run`.** A listed package in the lock stops the command before uv
+  installs anything, exit 2, and names the lock it was found in. The lock is
+  checked as it is on disk: with `--frozen` or `--locked` (or `UV_FROZEN` /
+  `UV_LOCKED`) uv installs exactly that lock, so a clean result is a green
+  line. Without them uv may update the lock first and what it adds is not
+  checked, so a clean result is one dim line that says so and names the
+  strict command (`uv run`: once per terminal). In a workspace the root's lock
+  is the one read, as uv does; a member's own leftover `uv.lock` is checked
+  too. No `uv.lock` yet, a lock that cannot be read completely, or a
+  workspace that cannot be worked out: "not checked" or "partly checked",
+  never green. Repeat runs on an unchanged lock cost about 20 ms. `uv add` and
+  `uv remove` re-lock and are not covered by this check; where uv installs
+  nothing from the lock (`--no-sync`, `--no-project`) the guard stays silent.
 - **The installer connects the shell guard itself, and says loudly when it is
   not connected.** On a terminal it shows the profile file and a marked block
   of lines and asks `Connect the shell guard now? [Y/n]`; without a terminal
@@ -157,6 +190,14 @@ adhere to [Semantic Versioning](https://semver.org/).
   errors and print "done" even when nothing had been checked. It now prints
   the failure and exits 1. A scanner exit of 1 (vulnerabilities found) or 128
   (no package sources) is still an answer.
+- **The test suites can no longer delete the folder they are run from.** When
+  the temp folder could not be made (for example `TMPDIR` pointing at a missing
+  folder), a suite used the current folder as its sandbox and removed it at
+  exit. Every suite now makes and removes its sandbox through one helper,
+  `tests/sandbox.sh`: it stops before creating anything when in doubt, and
+  removes only the folder it made, after checking it again.
+  `tests/sandbox-safety.test.sh` proves it in bash and zsh. `hiveguard list
+  update` also refuses a temp folder name that comes back empty.
 
 ### Removed
 

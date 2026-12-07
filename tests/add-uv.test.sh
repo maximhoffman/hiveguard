@@ -204,7 +204,7 @@ fn_uv() {
     cd "$dir" || exit 1
     PATH="$HG_TEST_PATH"
     HG_CWD="$(pwd -P)"
-    TMP="$(mktemp -d "$SB/tmp/fntmp.XXXXXX")" && TMP="$(cd "$TMP" && pwd -P)" || exit 1
+    TMP="$(mktemp -d "$SB/tmp/fntmp.XXXXXX")" && [ -n "$TMP" ] && TMP="$(cd -- "$TMP" && pwd -P)" && [ -n "$TMP" ] || exit 1
     HG_TIMEOUT=30
     USER_ARGS=("$@")
     unset TREE_LOCKS TREE_MIN TREE_BASE TREE_BASE_SUM TREE_NAMES TREE_SKIP TREE_FOLD TREE_WHERE \
