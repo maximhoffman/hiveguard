@@ -540,6 +540,21 @@ if [ -n "$scan_py" ]; then
   fi
 fi
 
+# ── 9. AI coding agents: hiveguard's rules (bin/agent-rules.sh) ─────────────
+# Only agents found; a missing rule is a note, never a warning or a failure.
+# shellcheck source=bin/agent-rules.sh
+. "$BINDIR/agent-rules.sh"
+AG_LINES="$(hg_agents_doctor_lines)"
+if [ -n "$AG_LINES" ] && [ "$QUIET" -ne 1 ]; then
+  sec "AI coding agents (hiveguard's rules)"
+  while IFS="$HG_AGENTS_TAB" read -r ag_l ag_m; do
+    if [ "$ag_l" = ok ]; then ok "$ag_m"; else printf '  %s·%s note: %s\n' "$C_D" "$C_0" "$ag_m"; fi
+  done <<EOF
+$AG_LINES
+EOF
+  case "$AG_LINES" in *"has no hiveguard rules"*|*outdated*) remedy "optional: hiveguard agents add" ;; esac
+fi
+
 # ── summary ─────────────────────────────────────────────────────────────────
 if [ "$QUIET" -eq 1 ]; then
   if [ "$FAIL" -ne 0 ]; then

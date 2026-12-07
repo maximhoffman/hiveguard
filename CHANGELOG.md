@@ -7,6 +7,17 @@ adhere to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **hiveguard's rules for AI coding agents.** An agent runs installs in its own
+  shell, which often does not load your profile, so the shell guard may be
+  missing there. The installer now finds the agents on the machine (Claude
+  Code, Codex, Gemini CLI and others), shows the short text and asks for each
+  one whether to add it to that agent's global instructions. None of your
+  existing rules are deleted or changed: the text goes to the end of the file,
+  between two marker lines, and removing that block restores the file byte for
+  byte. `hiveguard agents status | add | text | remove` does the same later;
+  `--agent-rules` / `--no-agent-rules` answer for a run without a terminal
+  (which otherwise writes nothing); `hiveguard doctor` notes an agent without
+  the rules. The rules are a request to the agent, not an enforcement.
 - **Composer: trusted plugins.** List the plugins you trust in your own settings,
   `composer_trusted_plugins=vendor/name …` in `~/.hiveguard/config` (or
   `HIVEGUARD_CONFIG`); never a file of the project. A trusted plugin the project allows
@@ -54,6 +65,14 @@ adhere to [Semantic Versioning](https://semver.org/).
   `HIVEGUARD_UPDATE_REMINDER=0` for one shell). `hiveguard update` on a source
   install now moves the clone to the latest release tag and never backwards;
   `hiveguard update --main` is the former behaviour (the tip of `main`).
+- **The installer downloads the list of compromised packages.** The last step
+  of `install.sh` runs `hiveguard list update`, so the shell guard has a list
+  to check against from the first terminal, not only after the first daily
+  scan. It prints the number of entries per ecosystem. A download that fails,
+  is interrupted or takes longer than five minutes does not fail the install:
+  the installer says the list was not updated, why, and the command to run
+  later. Downloading switched off (`compromised_download=0`) is respected and
+  said. Ctrl-C during the download stops it and its child processes.
 - **The shell guard checks the packages named on `uv` and `uvx` commands.**
   `uv add`, `uv pip install`, `uv pip sync`, `uv tool install / run /
   upgrade`, `uvx` (the command's package or `--from`), `--with` on `uv run`,

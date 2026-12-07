@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# agents — hiveguard's rules for the AI coding agents on this machine.
+#
+# Usage:
+#   hiveguard agents [status]            # the agents found, and whether they have hiveguard's rules
+#   hiveguard agents add [--yes] [<agent>…]   # add the rules (on a terminal: one question per agent)
+#   hiveguard agents text                # print the rules text (to paste into an app's own settings)
+#   hiveguard agents remove [<agent>…]   # remove hiveguard's block (nothing else is touched)
+#
+# Agents: claude codex gemini copilot amp opencode zed junie goose kiro roo
+# cline (written), cursor windsurf aider continue (paste the text yourself).
+# Without names, every agent found. An agent counts as found only when its
+# own folder exists; that folder is never created.
+#
+# The rules ask the agent not to skip, ignore, bypass or route around
+# hiveguard's checks, and to load the shell guard in the same command before
+# a package install (an agent's shell often does not load your profile).
+# They are a request to the agent, not an enforcement: the shell guard is the
+# protection.
+#
+# None of your existing rules are deleted or changed: hiveguard's rules are
+# added at the end of the agent's global instructions file (or, for Kiro, Roo
+# Code and Cline, as a file of their own in the rules folder), between two
+# marker lines. Delete that block, or run `hiveguard agents remove`.
+# A block of an older version is refreshed between its markers only; a newer
+# one is never touched; one edited by hand is rewritten only after a yes on a
+# terminal. A file outside HOME is written only after a yes. Without a
+# terminal, `add` writes only with --yes. The installer offers the same step
+# (install.sh --agent-rules / --no-agent-rules); Homebrew installs do not run
+# the installer, so use this command there.
+#
+# Exit: 0 done; 1 a file could not be written, or HOME is not usable; 2 a bad
+# argument.
+set -euo pipefail
+
+src="$0"; hops=0
+while [ -L "$src" ] && [ "$hops" -lt 10 ]; do
+  t="$(readlink "$src")"
+  case "$t" in /*) src="$t" ;; *) src="$(cd "$(dirname "$src")" && pwd)/$t" ;; esac
+  hops=$((hops + 1))
+done
+BINDIR="$(cd "$(dirname "$src")" && pwd)"
+# shellcheck source=bin/agent-rules.sh
+. "$BINDIR/agent-rules.sh"
+
+usage() { awk 'NR==1{next} /^#/{sub(/^# ?/,""); print; next} {exit}' "$src"; }
+
+need_home() {
+  hg_agents_home_ok && return 0
+  echo "hiveguard agents: HOME is not set to a folder (it is '${HOME:-}'), so no agent file can be found or written safely; nothing was done." >&2
+  exit 1
+}
+
+check_names() {  # every name must be a known agent
+  local a
+  for a in "$@"; do
+    case " $HG_AGENTS_IDS " in
+      *" $a "*) ;;
+      *) echo "hiveguard agents: unknown agent '$a' (known: $HG_AGENTS_IDS)" >&2; exit 2 ;;
+    esac
+  done
+}
+
+cmd="${1:-status}"; [ $# -gt 0 ] && shift
+
+case "$cmd" in
+  -h|--help|help) usage ;;
+
+  status)
+    need_home
+    rep="$(hg_agents_report)"
+    if [ -z "$rep" ]; then echo "No AI coding agents found (none of their folders exists)."; exit 0; fi
+    echo "AI coding agents and hiveguard's rules:"
+    while IFS="$HG_AGENTS_TAB" read -r lvl msg; do
+      case "$lvl" in
+        have) _hga_ok "$msg" ;;
+        warn) _hga_warn "$msg" ;;
+        *) _hga_line "· $msg" ;;
+      esac
+    done <<EOF
+$rep
+EOF
+    case "$rep" in *lack*) echo; echo "To add them: hiveguard agents add" ;; esac ;;
+
+  text)
+    hg_agents_paths
+    [ "$HG_AGENTS_PATHS_OK" = 1 ] || { hg_agents_unsafe_line; echo; echo; } >&2
+    hg_agents_text ;;
+
+  add)
+    yes=0; names=""
+    for a in "$@"; do
+      case "$a" in
+        --yes|-y) yes=1 ;;
+        -*) echo "hiveguard agents add: unknown option $a" >&2; exit 2 ;;
+        *) names="$names $a" ;;
+      esac
+    done
+    # shellcheck disable=SC2086  # agent names are single words
+    check_names $names
+    need_home
+    if [ -z "$(hg_agents_list)" ]; then echo "No AI coding agents found (none of their folders exists); nothing was written."; exit 0; fi
+    if [ "$yes" = 1 ]; then mode=yes
+    elif { [ -t 0 ] && [ -t 1 ]; } || [ "${HIVEGUARD_INSTALL_ASSUME_TTY:-0}" = 1 ]; then
+      # HIVEGUARD_INSTALL_ASSUME_TTY=1 is a test seam (as in install.sh): treat
+      # the run as on a terminal, answers from stdin. Do not set it yourself.
+      mode=ask
+    else mode=hint; fi
+    # shellcheck disable=SC2086
+    hg_agents_run "$mode" command $names ;;
+
+  remove)
+    names=""
+    for a in "$@"; do
+      case "$a" in -*) echo "hiveguard agents remove: unknown option $a" >&2; exit 2 ;; *) names="$names $a" ;; esac
+    done
+    # shellcheck disable=SC2086
+    check_names $names
+    need_home
+    failed=0; any=0
+    # every agent's file, plus the other file it may hold a block in (Codex's
+    # AGENTS.md / AGENTS.override.md, Cline's two rules folders)
+    rows=""
+    while IFS="$HG_AGENTS_TAB" read -r id name kind target style note; do
+      [ -n "$id" ] || continue
+      if [ -n "$names" ]; then case "$names " in *" $id "*) ;; *) continue ;; esac; fi
+      case "$kind" in paste|via) continue ;; esac
+      rows="$rows$id$HG_AGENTS_TAB$name$HG_AGENTS_TAB$kind$HG_AGENTS_TAB$target${HG_AGENTS_TAB}main$HG_AGENTS_TAB$style
+"
+      while IFS= read -r alt; do
+        [ -n "$alt" ] && { [ -e "$alt" ] || [ -L "$alt" ]; } || continue
+        rows="$rows$id$HG_AGENTS_TAB$name$HG_AGENTS_TAB$kind$HG_AGENTS_TAB$alt${HG_AGENTS_TAB}alt$HG_AGENTS_TAB$style
+"
+      done <<EOF2
+$(hg_agents_alt "$id" "$target")
+EOF2
+      : "$note"
+    done <<EOF
+$(hg_agents_list)
+EOF
+    while IFS="$HG_AGENTS_TAB" read -r id name kind target which style; do
+      [ -n "$id" ] || continue
+      any=1
+      st="$(hg_agents_state "$target" "$style" "$kind")"
+      case "$st" in
+        current|older|newer|edited)
+          if _hga_outside "$target"; then
+            _hga_warn "$name: $target is outside your home folder; hiveguard does not change it (delete its block by hand)"
+          elif hg_agents_unwrite "$target" "$kind"; then
+            if [ -e "$target" ]; then _hga_ok "$name: hiveguard's rules removed from $target (nothing else changed)"
+            else _hga_ok "$name: hiveguard's own file $target removed"; fi
+          else
+            _hga_warn "$name: $target could not be written ($HG_AGENTS_ERR); nothing was changed"; failed=1
+          fi ;;
+        half) _hga_warn "$name: $target has hiveguard's start line but no end line ($(_hga_half_lines "$target")); it is left alone (remove those lines by hand)" ;;
+        dup) _hga_warn "$name: $target has more than one hiveguard block; nothing is changed (delete them by hand)" ;;
+        dangling) _hga_warn "$name: $target is a link to a file that does not exist; it is left alone" ;;
+        notmine) _hga_warn "$name: $target belongs to another user; it is left alone" ;;
+        *) [ "$which" = main ] && _hga_line "$name: no hiveguard rules in $target; nothing to remove" ;;
+      esac
+    done <<EOF
+$rows
+EOF
+    [ "$any" = 1 ] || echo "No AI coding agent with a file hiveguard writes was found; nothing to remove."
+    [ "$failed" -eq 0 ] ;;
+
+  *)
+    echo "hiveguard agents: unknown subcommand '$cmd' (see: hiveguard agents --help)" >&2; exit 2 ;;
+esac
