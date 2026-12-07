@@ -80,8 +80,22 @@ adhere to [Semantic Versioning](https://semver.org/).
   downloads anything; a listed package stops the command, exit 2. It is a
   check of the names only: the line says "partly checked", dependencies are
   not checked, and `hiveguard add uv …` remains the full check of the tree.
-  `uv sync`, `uv lock` and `uv run` without `--with` pass through unchecked
-  and silent; a script with a `uv run --script` shebang is not seen at all.
+  `uv lock` passes through unchecked and silent; a script with a
+  `uv run --script` shebang is not seen at all.
+- **The shell guard checks the project's `uv.lock` before `uv sync` and
+  `uv run`.** A listed package in the lock stops the command before uv
+  installs anything, exit 2, and names the lock it was found in. The lock is
+  checked as it is on disk: with `--frozen` or `--locked` (or `UV_FROZEN` /
+  `UV_LOCKED`) uv installs exactly that lock, so a clean result is a green
+  line. Without them uv may update the lock first and what it adds is not
+  checked, so a clean result is one dim line that says so and names the
+  strict command (`uv run`: once per terminal). In a workspace the root's lock
+  is the one read, as uv does; a member's own leftover `uv.lock` is checked
+  too. No `uv.lock` yet, a lock that cannot be read completely, or a
+  workspace that cannot be worked out: "not checked" or "partly checked",
+  never green. Repeat runs on an unchanged lock cost about 20 ms. `uv add` and
+  `uv remove` re-lock and are not covered by this check; where uv installs
+  nothing from the lock (`--no-sync`, `--no-project`) the guard stays silent.
 - **The installer connects the shell guard itself, and says loudly when it is
   not connected.** On a terminal it shows the profile file and a marked block
   of lines and asks `Connect the shell guard now? [Y/n]`; without a terminal

@@ -321,6 +321,9 @@ check "uv: case and separator spellings fold to the same pairs" "$(cat "$FX/uv.a
 printf '[[package]]\nname = "x"\nsource = { registry = "https://pypi.org/simple" }\n' > "$FX/uv-nov.lock"
 printf 'not a lockfile\n' > "$FX/uv-not.lock"
 rd "$FX/uv-not.lock" uv.lock
+check "uv: not a lockfile (a line that is not a key) → not read" "no: uv.lock could not be read: a line that is not a key uv writes" "$R"
+printf 'revision = 3\n' > "$FX/uv-not.lock"
+rd "$FX/uv-not.lock" uv.lock
 check "uv: no lockfile version line → not read" "no: uv.lock could not be read: it has no lockfile version line" "$R"
 rd "$FX/uv-nov.lock" uv.lock; check "uv: a registry package without a version → not read" \
    "no: uv.lock could not be read: a registry package has no version" "$R"

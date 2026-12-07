@@ -439,8 +439,8 @@ printf 'bad\\\n-all\n' > "$P/req.txt"
 gb bash pip install -r req.txt
 check "pip, no plan: a continuation joins with nothing" "2|1" "$RC|$(stub_calls pip)"
 gb bash pip install Evil_Py==1.0.0
-check "pip, no plan: ==1.0.0 when 1.0 is listed (trailing .0) stops" "2|1" "$RC|$(stub_calls pip)"
-check "… names the listed version" 'has "  ✖ Evil_Py@1.0 is on hiveguard'"'"'s list"'
+check "pip, no plan: ==1.0.0 when 1.0 is listed (trailing .0): stopped by the first check, pip not run" "2|0" "$RC|$(stub_calls pip)"
+check "… names the version asked" 'has "  ✖ Evil_Py@1.0.0 is on hiveguard'"'"'s list"'
 gb bash pip install Evil_Py==2.0
 check "pip, no plan: another exact version: the listed ones are named" "0|2" "$RC|$(stub_calls pip)"
 check "… in the partial line" 'has "none listed for every version or for the version asked" && has "; some versions of Evil_Py are on the list (1.0): the version asked is not one of them as written"'

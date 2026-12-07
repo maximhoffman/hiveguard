@@ -177,48 +177,204 @@ _hg_cmp_raw() {
       # version (a forked lock gives one line per version); the project
       # itself (editable or virtual ".") left out without a count; anything
       # else (workspace members, path, directory, git, url, a local
-      # registry) left out and counted. The top-level `version = N` line
-      # is required: without it the file is not a uv.lock.
+      # registry) left out and counted. Every entry with one version also
+      # gives a `V<TAB>name<TAB>version` line (hg_cmp_read keeps those
+      # apart, for the shell guard's check of every name). The top-level
+      # `version = N` line is required: without it the file is not a
+      # uv.lock. TOML's freedom is read where it does not change the
+      # meaning (indentation, a comment or spaces in a table header, an
+      # inline `package = [ … ]`). The rest is an ALLOWLIST: only the table
+      # headers uv writes ([[package]], [package.*], [[package.*]],
+      # [manifest*], [options*]) and its top-level keys are read; any other
+      # header or top-level key, a quoted or escaped header or key, or a
+      # multi-line string makes the file unreadable, never skipped.
       LC_ALL=C awk '
+        BEGIN { Q = sprintf("%c", 39) }
+        function fail(m) { if (why == "") why = m }
         function done() {
           if (!inb) return
           inb = 0
-          if (name == "" || nsrc != 1) { why = "a package entry has no name or not one source"; return }
+          if (name == "" || nsrc != 1) { fail("a package entry has no name or not one source"); return }
           if (kind == "registry" && val ~ /^https?:\/\/[^\/]/) {
-            if (nver != 1 || ver == "") { why = "a registry package has no version"; return }
+            if (nver != 1 || ver == "") { fail("a registry package has no version"); return }
             print "P\t" name "\t" ver; return
           }
+          if (nver == 1 && ver != "") print "V\t" name "\t" ver
           if ((kind == "editable" || kind == "virtual") && val == ".") return
           print "S\t" name " " kind " " val
         }
-        !inb && !tbl && /^version = [0-9]+$/ { hv = 1; next }
-        /^\[\[package\]\]$/ { done(); tbl = 1; inb = 1; sb = 0; name = ""; ver = ""; nver = 0; nsrc = 0; kind = ""; val = ""; next }
-        /^[ \t]*\[/ {
+        function opn() { done(); tbl = 1; inb = 1; sb = 0; name = ""; ver = ""; nver = 0; nsrc = 0; kind = ""; val = "" }
+        # strip(s): s without a comment, string-aware; DEPTH counts the
+        # brackets and braces left open (inline package list only)
+        function strip(s,   i, n, c, q, out) {
+          n = length(s); q = ""; out = ""
+          for (i = 1; i <= n; i++) {
+            c = substr(s, i, 1)
+            if (q != "") {
+              if (q == "\"" && c == "\\") { out = out c substr(s, i + 1, 1); i++; continue }
+              if (c == q) q = ""
+            } else if (c == "\"" || c == "\047") q = c
+            else if (c == "#") break
+            else if (c == "[" || c == "{") DEPTH++
+            else if (c == "]" || c == "}") DEPTH--
+            out = out c
+          }
+          if (q != "") fail("a string is not closed on its line")
+          return out
+        }
+        # opens(s): DEPTH += the brackets s leaves open, as strip counts them;
+        # without a literal string or an escape (the lines uv writes), by
+        # regex instead of a character loop (5x faster on a large lock)
+        function opens(s,   u) {
+          if (index(s, Q) || index(s, "\\")) { strip(s); return }
+          u = s; gsub(/"[^"]*"/, "", u)
+          if (index(u, "\"")) { fail("a string is not closed on its line"); return }
+          sub(/#.*/, "", u)
+          DEPTH += gsub(/[[{]/, "", u); DEPTH -= gsub(/[]}]/, "", u)
+        }
+        function tokz(s,   i, j, n, c, w, q) {
+          NT = 0; split("", T); n = length(s); i = 1
+          while (i <= n && why == "") {
+            c = substr(s, i, 1)
+            if (c == " " || c == "\t" || c == "\n" || c == "\r") { i++; continue }
+            if (index("[]{},=", c)) { T[++NT] = c; i++; continue }
+            if (c == "\"" || c == "\047") {
+              q = c; w = ""; j = i + 1
+              while (j <= n) {
+                c = substr(s, j, 1)
+                if (q == "\"" && c == "\\") { w = w c substr(s, j + 1, 1); j += 2; continue }
+                if (c == q || c == "\n") break
+                w = w c; j++
+              }
+              if (j > n || substr(s, j, 1) != q) { fail("a string in the inline package list is not closed"); return }
+              T[++NT] = "S:" w; i = j + 1; continue
+            }
+            if (c ~ /[A-Za-z0-9_+.:-]/) {
+              j = i; while (j <= n && substr(s, j, 1) ~ /[A-Za-z0-9_+.:-]/) j++
+              T[++NT] = "B:" substr(s, i, j - i); i = j; continue
+            }
+            fail("an unexpected character in the inline package list"); return
+          }
+        }
+        function skipv(p,   d) {
+          if (T[p] != "[" && T[p] != "{") return p + 1
+          d = 0
+          do { if (T[p] == "[" || T[p] == "{") d++; else if (T[p] == "]" || T[p] == "}") d--; p++ } while (d > 0 && p <= NT)
+          return p
+        }
+        function inline(s,   p, k, dot) {
+          tokz(s)
+          if (why != "") return
+          p = 1
+          if (T[p] != "[") { fail("the inline package list is not a list"); return }
+          p++
+          while (why == "") {
+            if (T[p] == "]") { p++; break }
+            if (T[p] != "{") { fail("an entry of the inline package list is not a table"); return }
+            p++; opn()
+            while (why == "") {
+              if (T[p] == "}") { p++; break }
+              if (T[p] !~ /^[SB]:/) { fail("an inline package entry has a key not in the expected form"); return }
+              k = substr(T[p], 3); dot = (substr(T[p], 1, 1) == "B" && index(k, ".")) || T[p + 1] ~ /^B:\./
+              p++
+              while (T[p] ~ /^B:\./) p++
+              if (T[p] != "=") { fail("an inline package entry is not in the expected form"); return }
+              p++
+              if (dot) { if (k ~ /^(name|version|source)(\.|$)/) { fail("an inline package entry has a dotted key"); return }; p = skipv(p) }
+              else if (k == "name") {
+                if (T[p] ~ /^S:[A-Za-z0-9._-]+$/) name = substr(T[p], 3); else { fail("a package name is not in the expected form"); return }
+                p++
+              } else if (k == "version") {
+                nver++
+                if (T[p] ~ /^S:[A-Za-z0-9.+!_-]+$/) ver = substr(T[p], 3); else { fail("a version is not in the expected form"); return }
+                p++
+              } else if (k == "source") {
+                nsrc++
+                if (T[p] == "{" && T[p + 1] ~ /^B:[a-z][a-z-]*$/ && T[p + 2] == "=" && T[p + 3] ~ /^S:/ && T[p + 4] == "}") {
+                  kind = substr(T[p + 1], 3); val = substr(T[p + 3], 3); p += 5
+                } else { fail("a source is not in the expected form"); return }
+              } else p = skipv(p)
+              if (T[p] == ",") { p++; continue }
+              if (T[p] == "}") { p++; break }
+              fail("an inline package entry is not in the expected form"); return
+            }
+            if (why != "") return
+            done()
+            if (T[p] == ",") { p++; continue }
+            if (T[p] == "]") { p++; break }
+            fail("the inline package list is not in the expected form"); return
+          }
+          if (why == "" && p <= NT) fail("text after the inline package list")
+        }
+        # A multi-line string anywhere: uv never writes one, and its text could
+        # be read here as keys and headers.
+        index($0, "\"\"\"") || index($0, Q Q Q) { fail("it holds a multi-line string, which uv does not write"); next }
+        inl {
+          buf = buf "\n" strip($0)
+          if (DEPTH <= 0) { inl = 0; inline(buf) }
+          next
+        }
+        # the continuation lines of a multi-line value (resolution-markers,
+        # wheels, dependencies, …): part of the key above, never keys
+        cont { DEPTH = 0; opens($0); cdepth += DEPTH; if (cdepth <= 0) cont = 0; next }
+        { t = $0; sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t) }
+        t == "" || substr(t, 1, 1) == "#" { next }
+        t ~ /^\[/ {
+          h = t
+          if (match(h, /\][ \t]*#/)) h = substr(h, 1, RSTART)
+          if (index(h, "\\") || index(h, "\"") || index(h, Q)) { fail("a table header is quoted or escaped, which uv does not write"); next }
+          gsub(/[ \t]+/, "", h)
           tbl = 1
-          if ($0 ~ /^\[package(\.[a-z][a-z0-9-]*)+\]$/ || $0 ~ /^\[\[package(\.[a-z][a-z0-9-]*)+\]\]$/) sb = 1
-          else done()
+          if (h == "[[package]]") opn()
+          else if (h ~ /^\[package(\.[A-Za-z0-9_-]+)+\]$/ || h ~ /^\[\[package(\.[A-Za-z0-9_-]+)+\]\]$/) sb = 1
+          else if (h ~ /^\[(manifest|options)(\.[A-Za-z0-9_-]+)*\]$/ || h ~ /^\[\[(manifest|options)(\.[A-Za-z0-9_-]+)+\]\]$/) done()
+          else fail("a table header uv does not write")
           next
         }
-        inb && !sb && /^name[ \t]*=/ {
-          if ($0 ~ /^name = "[A-Za-z0-9._-]+"$/) { name = $0; sub(/^name = "/, "", name); sub(/"$/, "", name) }
-          else why = "a package name is not in the expected form"
+        # a key line: a bare, possibly dotted key; anything else is refused
+        t !~ /^[A-Za-z0-9_-]+([ \t]*\.[ \t]*[A-Za-z0-9_-]+)*[ \t]*=/ { fail("a line that is not a key uv writes"); next }
+        {
+          k = substr(t, 1, index(t, "=") - 1); gsub(/[ \t]+/, "", k)
+          if (!(tbl == 0 && k == "package")) {
+            DEPTH = 0; opens(substr(t, index(t, "=") + 1))
+            if (DEPTH > 0) { cont = 1; cdepth = DEPTH }
+          }
+        }
+        !tbl {
+          if (k !~ /^(version|revision|requires-python|resolution-markers|supported-markers|required-markers|conflicts|package)$/) { fail("a top-level key uv does not write"); next }
+          if (k == "version") { if (t ~ /^version = [0-9]+$/) hv = 1; else fail("the lockfile version line is not in the expected form"); next }
+          if (k == "package") {
+            if (t ~ /^package[ \t]*=[ \t]*\[/) {
+              s = t; sub(/^package[ \t]*=[ \t]*/, "", s)
+              DEPTH = 0; buf = strip(s)
+              if (DEPTH <= 0) inline(buf); else inl = 1
+            } else fail("a top-level key naming package is not in the expected form")
+          }
           next
         }
-        inb && !sb && /^version[ \t]*=/ {
+        inb && !sb && k ~ /^(name|version|source)\./ { fail("a package entry has a dotted key"); next }
+        inb && !sb && t ~ /^name[ \t]*=/ {
+          if (t ~ /^name = "[A-Za-z0-9._-]+"$/) { name = t; sub(/^name = "/, "", name); sub(/"$/, "", name) }
+          else fail("a package name is not in the expected form")
+          next
+        }
+        inb && !sb && t ~ /^version[ \t]*=/ {
           nver++
-          if ($0 ~ /^version = "[A-Za-z0-9.+!_-]+"$/) { ver = $0; sub(/^version = "/, "", ver); sub(/"$/, "", ver) }
-          else why = "a version is not in the expected form"
+          if (t ~ /^version = "[A-Za-z0-9.+!_-]+"$/) { ver = t; sub(/^version = "/, "", ver); sub(/"$/, "", ver) }
+          else fail("a version is not in the expected form")
           next
         }
-        inb && !sb && /^source[ \t]*=/ {
+        inb && !sb && t ~ /^source[ \t]*=/ {
           nsrc++
-          if ($0 ~ /^source = \{ [a-z][a-z-]* = "[^"]*" \}$/) {
-            kind = $0; sub(/^source = \{ /, "", kind); sub(/ = ".*$/, "", kind)
-            val = $0; sub(/^source = \{ [a-z][a-z-]* = "/, "", val); sub(/" \}$/, "", val)
-          } else why = "a source line is not in the expected form"
+          if (t ~ /^source = \{ [a-z][a-z-]* = "[^"]*" \}$/) {
+            kind = t; sub(/^source = \{ /, "", kind); sub(/ = ".*$/, "", kind)
+            val = t; sub(/^source = \{ [a-z][a-z-]* = "/, "", val); sub(/" \}$/, "", val)
+          } else fail("a source line is not in the expected form")
           next
         }
         END {
+          if (inl) fail("the inline package list is not closed")
+          if (cont) fail("a list or table is not closed")
           done()
           if (why == "" && !hv) why = "it has no lockfile version line"
           if (why != "") { print why > "/dev/stderr"; exit 1 }
@@ -250,7 +406,9 @@ _hg_cmp_raw() {
 # hg_cmp_read <lockfile> <lockfile name> <out> — the registry packages of a
 # lockfile as sorted, distinct `name<TAB>version` lines in <out> (names folded
 # as the check folds them), and the identities of the entries left out as
-# sorted, distinct lines in <out>.skip. Sets HG_CMP_SKIP (lines in <out>.skip)
+# sorted, distinct lines in <out>.skip (for uv.lock, the name and version of
+# each left-out entry that has one go to <out>.vers as `name<TAB>version`,
+# names folded; the comparison itself does not use them). Sets HG_CMP_SKIP (lines in <out>.skip)
 # and HG_CMP_COUNT (lines in <out>). 1 with HG_CMP_WHY when the file is missing,
 # not a regular file, not a covered lockfile, not in the expected form, or
 # holds a name or version outside a short safe set of characters.
@@ -263,7 +421,7 @@ hg_cmp_read() {
   [ -s "$f" ] || { HG_CMP_WHY="$b is empty"; return 1; }
   hg_need jq || { HG_CMP_WHY="jq is not installed"; return 1; }
   fold="$(_hg_cmp_fold "$k")"
-  rm -f "$out" "$out.raw" "$out.err" "$out.all" "$out.skip" "$out.sall" \
+  rm -f "$out" "$out.raw" "$out.err" "$out.all" "$out.skip" "$out.sall" "$out.vers" \
     || { HG_CMP_WHY="internal: the comparison could not write its files"; return 1; }
   if ! _hg_cmp_raw "$k" "$f" > "$out.raw" 2> "$out.err"; then
     HG_CMP_WHY="$b could not be read: $(hg_first_line "$out.err" '.')"
@@ -272,8 +430,18 @@ hg_cmp_read() {
   fi
   # A left-out entry's identity (`S<TAB>identity`) is only compared and
   # printed: control characters become ?, and it is cut at 200 characters.
-  LC_ALL=C awk -F '\t' -v fold="$fold" -v out="$out.all" -v sk="$out.sall" '
-        BEGIN { printf "" > sk }
+  LC_ALL=C awk -F '\t' -v fold="$fold" -v out="$out.all" -v sk="$out.sall" -v vs="$out.vers" '
+        BEGIN { printf "" > sk; printf "" > vs }
+        $1 == "V" {
+          # the name and version of an entry left out (uv.lock): kept apart in
+          # <out>.vers, only when both are in the safe set
+          if (NF == 3 && $2 ~ /^[A-Za-z0-9@\/._~-]+$/ && $3 ~ /^[A-Za-z0-9._+!~-]+$/) {
+            n = $2
+            if (fold != "exact") { n = tolower(n); if (fold == "pep503") gsub(/[-_.]+/, "-", n) }
+            print n "\t" $3 > vs
+          }
+          next
+        }
         substr($0, 1, 1) == "S" && (length($0) == 1 || substr($0, 2, 1) == "\t") {
           id = substr($0, 3)
           gsub(/[\001-\037\177]/, "?", id)

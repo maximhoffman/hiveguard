@@ -22,11 +22,15 @@
 #   hiveguard list check-pip-names <reason> <hint> <pip arguments…>
 #                                                         no plan: the names typed and in -r files
 #   hiveguard list check-uv <uv|uvx> <arguments…>         the packages named on a uv command
+#   hiveguard list check-uv-lock <sync|run> <folder> <strict 0|1> <cache key>
+#                                                         the project's uv.lock before uv sync / uv run
 #   hiveguard list canary                                 self-test of the reader (doctor)
 #   hiveguard list verify                                 the real reader on every file of the list (doctor)
-# Exit codes of the checks: 0 checked, nothing listed; 1 listed (stop);
+# Exit codes of the checks: 0 checked, nothing listed; 1 listed (stop;
+# check-uv-lock: 10, so that a crash, exit 1, never reads as a block);
 # 2 not checked (and why); 3 checked, with a warning; 4 not an install
-# command (check-command; check-uv: no package named) — run it as typed.
+# command (check-command; check-uv: no package named; check-uv-lock: no uv
+# project) — run it as typed.
 # From the shell guard: HIVEGUARD_GUARD_SEEN holds the "not checked" reasons
 # this shell has already shown (one per line; a repeat is one dim line), and
 # with HIVEGUARD_GUARD_NOTES=3 each new reason is written to fd 3.
@@ -516,8 +520,8 @@ check_pip_plan() {
 # Command Line Tools ship, or any other failure): the packages NAMED on the
 # command and in its requirement files (-r, and the -r lines inside them) are
 # checked before the real install. Owner decision, 5 Dec 2026. A name with
-# every version listed, or with the exact version (==, also in its
-# trailing-zero forms) listed: stop (1), nothing is installed. Otherwise one
+# every version listed, or with the exact version (==, compared in PEP 440
+# form, so 1.0.0 is 1.0) listed: stop (1), nothing is installed. Otherwise one
 # yellow "partly checked" line (3): what was checked, what could not be
 # checked by name (editable installs, paths, URLs, ${VAR}, options it cannot
 # read and the argument after them, unreadable files), names with only some
@@ -540,8 +544,8 @@ PIP_LONG_BOOL="--quiet --verbose --isolated --require-virtualenv --no-input --no
 # _pip_req_lines <file> <mode file|cmd> <no-version names file> — one awk
 # pass. Every requirement written by name goes straight to $WORK/pairs (name
 # TAB exact version, or "*"), its name to the given names file (no exact
-# version) or to $WORK/names-x (an exact one). A plain release version also
-# gets its trailing-zero forms (1.0.0 = 1.0 = 1 in PEP 440), nothing more.
+# version) or to $WORK/names-x (an exact one). Versions are compared in PEP
+# 440 form by hg_cat_check (1.0.0 = 1.0 = 1).
 # Printed, tagged: "F\t<name>" for the first names, "O\t<spec>" not checkable
 # by name (path, archive, URL, name @ url, ${VAR}), "R\t<file>" a nested -r,
 # "X\t<value>" an editable install, and last "N\t<count of names>".
@@ -551,7 +555,7 @@ PIP_LONG_BOOL="--quiet --verbose --isolated --require-virtualenv --no-input --no
 # such as --hash.
 _pip_req_lines() {
   LC_ALL=C awk -v mode="$2" -v nn="$3" -v nx="${4:-$WORK/names-x}" -v pairs="$WORK/pairs" -v show="$PN_SHOW" '
-    function spec(s,   name, ver, i, b, k) {
+    function spec(s,   name, ver, i) {
       if (s ~ /:\/\// || s ~ /^[.\/~]/ || s ~ /\.(whl|zip)$/ || s ~ /\.tar\.gz$/ || index(s, "@") || index(s, "${")) { if (mode != "cmdu") print "O\t" s; return }
       name = s; sub(/\[.*$/, "", name); sub(/[;<>=!~].*$/, "", name)
       if (name == "") { if (mode != "cmdu") print "O\t" s; return }
@@ -562,10 +566,6 @@ _pip_req_lines() {
       n++; if (n <= show && mode != "cmdu") print "F\t" name
       if (ver != "" && ver ~ /^[A-Za-z0-9.+!_-]+$/) {
         print name "\t" ver >> pairs
-        if (ver ~ /^[0-9]+(\.[0-9]+)*$/) {
-          b = ver; while (b ~ /\.0$/) sub(/\.0$/, "", b)
-          for (k = 0; k < 4; k++) { if (b != ver) print name "\t" b >> pairs; b = b ".0" }
-        }
         print name >> nx
       } else {
         print name "\t*" >> pairs
@@ -826,7 +826,7 @@ check_pip_names() {
 # cannot read and the argument after them. Nothing named that it could read
 # at all: the plain not-checked line (2). A command that names no package
 # (uv sync, uv lock, uv run without --with, uv tool upgrade --all, …): 4,
-# silently.
+# silently (uv sync and uv run get check-uv-lock, below, from the guard).
 # Options are read per subcommand, from uv's documented option tables (uv
 # 0.13, docs read 5 Dec 2026; uv was not run): VALUE options take the next
 # argument (or `=value`, or the rest of a short option's word). An option in
@@ -843,7 +843,7 @@ UV_VAL_PIP=" --build-constraints --build-constraint -b --cert --constraints --co
 UV_VAL_TINST=" --build-constraints --build-constraint -b --constraints --constraint -c --excludes --exclude --overrides --override --torch-backend --with -w --with-editable --with-executables-from --with-requirements "
 UV_VAL_TRUN=" --build-constraints --build-constraint -b --constraints --constraint -c --env-file --from --overrides --override --torch-backend --with -w --with-editable --with-requirements "
 # no-value options of those subcommands (one list: a VALUE table is read first)
-UV_BOOL=" -U -m -s -e --active --all-extras --all-groups --all-packages --compile-bytecode --compile --exact --frozen --gui-script --isolated --locked --module --no-binary --no-build --no-build-isolation --no-default-groups --no-dev --no-editable --no-env-file --no-index --no-project --no_workspace --no-require-build-hashes --no-sources --no-sync --only-dev --refresh --reinstall --force-reinstall --require-build-hashes --script --upgrade --dev --editable --lfs --no-install-local --no-install-project --no-install-workspace --no-workspace --raw --raw-sources --workspace --break-system-packages --check --dry-run --no-break-system-packages --no-deps --no-verify-hashes --require-hashes --strict --system --user --force --all "
+UV_BOOL=" -U -m -s -e --active --all-extras --all-groups --all-packages --compile-bytecode --compile --exact --frozen --gui-script --isolated --locked --module --no-binary --no-build --no-build-isolation --no-default-groups --no-dev --no-editable --no-env-file --no-index --no-project --no-require-build-hashes --no-sources --no-sync --only-dev --refresh --reinstall --force-reinstall --require-build-hashes --script --upgrade --dev --editable --lfs --no-install-local --no-install-project --no-install-workspace --no-workspace --raw --raw-sources --workspace --break-system-packages --check --dry-run --no-break-system-packages --no-deps --no-verify-hashes --require-hashes --strict --system --user --force --all "
 
 # _uv_kind <value table> <option> — UVK: val, bool or unk.
 _uv_kind() {
@@ -1072,6 +1072,601 @@ check_uv() {
   PN_RUNS="uv runs as typed"; PN_PICKS=uv; PN_ADD="$picks"; PN_TYPED=1
   _pn_finish "the shell guard reads only the command line, not what uv resolves" "$hint" \
     "$label named no package hiveguard can check by name"
+}
+
+# =============================================================================
+# check-uv-lock <sync|run> <first folder with a pyproject.toml> <strict 0|1> <cache key>
+# =============================================================================
+# The uv.lock(s) uv installs from, before `uv sync` / `uv run` (owner
+# decision, 7 Dec 2026): the name and version of every entry against the
+# list, the lock as it is on disk. Whether uv will update the lock before it
+# installs is NOT predicted (owner decision, 7 Dec 2026 19:10): what uv adds
+# by re-locking is not checked; --frozen / --locked (strict: uv installs
+# exactly the lock, or fails) and `hiveguard add uv` are the complete ways.
+# A listed entry stops (10: the banner names the command and the lock file),
+# in every mode. The shell guard has already left out what installs nothing
+# from the lock (--no-sync, --no-project, --script, PEP 723 scripts, --help).
+# The project: the given folder, the nearest one with a pyproject.toml, with
+# or without [project] (uv 0.13.13 does not walk past it; one that declares
+# nothing uv installs and has no uv.lock: 4, silently). Its own uv.lock, and,
+# for a [project], the uv.lock of the workspace root above it when the root's
+# members globs take it in and its exclude globs do not. The root is looked
+# for as uv does: the first pyproject.toml above, whatever it holds, decides,
+# and nothing above it is read. A member's own leftover uv.lock is checked
+# too (uv installs from the root's; a listed entry in either stops: owner
+# decision, 7 Dec 2026), and a stop names the file. When that cannot be
+# settled (the project's or the deciding pyproject.toml cannot be read here,
+# members globs that cannot be read or expanded here, a match that differs
+# only in letter case) the project's lock and the deciding folder's are both
+# checked, and the verdict is never green.
+# Then:
+#   no uv.lock           2, "not checked: there is no uv.lock … yet"; uv runs
+#   unreadable: anything the lock reader does not positively know (a table,
+#   key or quoting uv does not write) is "could not be read"
+#                        2, the reason; never kept in the cache
+#   git, URL or file entries (checked by name and version all the same),
+#   entries without a version (local projects aside), versions that are not
+#   PEP 440 (compared as written only)
+#                        3, "partly checked", naming them
+#   strict, the workspace not settled or its root without a lock
+#                        3, "partly checked: the workspace could not be determined"
+#   ordinary, a member's lock but no root lock
+#                        2, "not checked: there is no uv.lock in <root> yet"
+#   strict, clean        0: `uv sync` one green line, `uv run` nothing
+#   ordinary, clean      0: one dim line (uv may update the lock first; that
+#                        is not checked); `uv run` once per shell
+# For `uv run`, a line already shown in this shell (HIVEGUARD_GUARD_SEEN) is
+# one dim line (partly) or nothing (ordinary, clean); its short form goes out
+# on fd 3.
+# Every verdict but a listed one and an internal error is kept in
+# HIVEGUARD_UV_LOCK_CACHE (default ~/.hiveguard/guard-uv-locks.tsv): one line
+# per key, KEY TAB SIGNATURE TAB CODE TAB SHORT TAB FILE…; KEY is itself four
+# TAB-separated parts (folder, sub-command, strict, list: the ordinary dim
+# line names the sub-command). SIGNATURE is _uvl_stat over the files (this
+# checking code first, so an upgrade expires every verdict, even "no
+# project"; the pyproject.toml and uv.lock of every folder up to the deciding
+# one; the
+# folders at every level of the members globs and the members'
+# pyproject.toml; the list's files), taken before the lock is read. At most
+# 200 lines; a cache that cannot be read or written only means a full check
+# next time.
+UVL_CACHE_MAX=200
+# _uvl_stat <files…> — the same commands as the guard's _hg_guard_uv_stat.
+_uvl_stat() {
+  local o
+  case "${OSTYPE-}" in
+    darwin*|*bsd*|dragonfly*)
+      o="$(command stat -L -n -f '%N:%i:%z:%Fm;' "$@" 2>/dev/null)"
+      [ -n "$o" ] || o="$(command stat -L --printf '%n:%i:%s:%y;' "$@" 2>/dev/null)" ;;
+    *)
+      o="$(command stat -L --printf '%n:%i:%s:%y;' "$@" 2>/dev/null)"
+      [ -n "$o" ] || o="$(command stat -L -n -f '%N:%i:%z:%Fm;' "$@" 2>/dev/null)" ;;
+  esac
+  printf '%s' "$o"
+  return 0
+}
+# _uvl_put <key> <sig> <code> <short> <files…> — one verdict into the cache.
+_uvl_put() {
+  local f="${HIVEGUARD_UV_LOCK_CACHE:-}" key="$1" sig="$2" code="$3" short="$4" x line tmp
+  shift 4
+  [ -n "$key" ] && [ -n "$sig" ] && [ $# -gt 0 ] || return 0
+  line="$key"$'\t'"$sig"$'\t'"$code"$'\t'"$short"
+  for x in "$@"; do line="$line"$'\t'"$x"; done
+  # the key's parts are TAB-separated (the guard's HG_UVL_KEY); nothing else may hold one
+  case "$key" in *$'\n'*|*$'\r'*) return 0 ;; esac
+  for x in "$sig" "$code" "$short" "$@"; do
+    case "$x" in *$'\t'*|*$'\n'*|*$'\r'*) return 0 ;; esac
+  done
+  if [ -z "$f" ]; then
+    f="$HOME/.hiveguard/guard-uv-locks.tsv"
+    [ -d "$HOME/.hiveguard" ] || mkdir -p "$HOME/.hiveguard" 2>/dev/null || return 0
+  fi
+  [ -d "${f%/*}" ] && [ -w "${f%/*}" ] || return 0
+  tmp="$f.tmp.$$"
+  {
+    if [ -f "$f" ] && [ -r "$f" ]; then
+      # another key's record, kept when it is in the form this code writes
+      # (an older form is dropped: a full check next time)
+      LC_ALL=C awk -F '\t' -v k="$key" '
+        BEGIN { n = split(k, a, "\t") }
+        index($0, k "\t") != 1 && NF >= n + 4 && $(n + 1) != "" && ($(n + 2) == "clean" || $(n + 2) == "info" || $(n + 2) == "none" || $(n + 2) == "partial" || $(n + 2) == "nolock")' "$f" 2>/dev/null \
+        | tail -n "$((UVL_CACHE_MAX - 1))"
+    fi
+    printf '%s\n' "$line"
+  } > "$tmp" 2>/dev/null && mv -f "$tmp" "$f" 2>/dev/null || rm -f "$tmp" 2>/dev/null
+  return 0
+}
+# _uvl_phys <path> <base> — the path absolute against <base> and physical, as
+# the system resolves it (`..` after a symlink goes to the link target's
+# parent). Sets UVL_P.
+_uvl_phys() {
+  local p="$1" out="" w r
+  case "$p" in /*) ;; *) p="$2/$p" ;; esac
+  p="$p/"
+  while [ -n "$p" ]; do
+    w="${p%%/*}"; p="${p#*/}"
+    case "$w" in
+      ''|.) ;;
+      ..) out="${out%/*}" ;;
+      *) out="$out/$w"
+         if [ -L "$out" ]; then
+           r="$(cd -P -- "$out" 2>/dev/null && pwd -P)" || r=""
+           case "$r" in /*) out="${r%/}" ;; esac
+         fi ;;
+    esac
+  done
+  UVL_P="${out:-/}"
+}
+# _uvl_kind <pyproject.toml> <out file> — UVL_P=1 when it declares something
+# uv installs ([project] or a `project` key, [dependency-groups], the legacy
+# tool.uv.dev-dependencies), UVL_PR=1 when it declares a [project] (then uv
+# looks above it for a workspace root), UVL_W=1 when it declares a uv
+# workspace in any TOML form, UVL_WH=1 when that is the plain
+# [tool.uv.workspace] table (whose members this reader can read), UVL_B=1
+# when it cannot be read (then UVL_P=UVL_PR=1 and UVL_W=0: whether it is, or
+# hides, a workspace root is not known). <out file> gets _uvl_py's lines.
+_uvl_kind() {
+  local r
+  UVL_P=0; UVL_PR=0; UVL_W=0; UVL_WH=0; UVL_B=0
+  [ -f "$1" ] || { : > "$2"; return 0; }
+  _uvl_py "$1" > "$2" 2>/dev/null || printf 'B\nF 1 0 0 1\n' > "$2"
+  r="$(LC_ALL=C awk '$1 == "B" { b = 1 } $1 == "F" { f = $2 " " $3 " " $4 " " $5 } END { print (b ? "B" : f) }' "$2" 2>/dev/null)" || r=B
+  case "$r" in [01]' '[01]' '[01]' '[01]) ;; *) UVL_P=1; UVL_PR=1; UVL_B=1; return 0 ;; esac
+  UVL_P="${r%% *}"; r="${r#* }"; UVL_W="${r%% *}"; r="${r#* }"; UVL_WH="${r%% *}"; UVL_PR="${r#* }"
+}
+# _uvl_py <pyproject.toml> — what the shell guard needs from a pyproject.toml
+# to find the project and its workspace root, by ONE reader of headers and
+# keys (whitespace and quotes removed from each part of a key path:
+# `[tool.uv."workspace"]` is tool.uv.workspace). An ALLOWLIST for the
+# workspace: only the plain [tool.uv.workspace] table with bare keys and
+# lists of plain strings is read; any other spelling means its members are
+# not known. Multi-line strings are skipped (their text is never read as keys
+# or headers); a triple quote opens one only where a value's string starts,
+# found by the same string-aware scan that drops comments: never after an
+# unquoted `#`, never inside a one-line string (uv 0.13.13 reads them so).
+# A triple quote in a key or a header cannot be classified: unreadable.
+# Lines out:
+#   M<TAB>glob, X<TAB>glob   members / exclude of a plain [tool.uv.workspace]
+#   G                        the workspace's members cannot be read here
+#   B                        the file cannot be read (an escaped header or
+#                            key, a line that is neither a header nor a key,
+#                            a string or list not closed, a triple quote
+#                            outside a value, a backslash in a """ string)
+#   F <declares 0|1> <workspace 0|1> <plain workspace 0|1> <[project] 0|1>
+#                            (the last line)
+_uvl_py() {
+  LC_ALL=C awk '
+    BEGIN { Q = sprintf("%c", 39); D3 = "\"\"\"" }
+    function nrm(s) { gsub(/[ \t"]+/, "", s); gsub(Q, "", s); return s }
+    # scan(s): a value (or the rest of one) without its comment, string-aware,
+    # each multi-line string replaced by an empty one. A triple quote counts
+    # only where a string starts. MLQ: the delimiter of a multi-line string
+    # still open at the end of the line. DEPTH: brackets left open.
+    function scan(s,   i, n, c, q, out, d, r, j) {
+      n = length(s); q = ""; out = ""
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (q != "") {
+          if (q == "\"" && c == "\\") { out = out c substr(s, i + 1, 1); i++; continue }
+          if (c == q) q = ""
+          out = out c; continue
+        }
+        if (c == "\"" || c == Q) {
+          d = c c c
+          if (substr(s, i, 3) == d) {
+            r = substr(s, i + 3)
+            if (d == D3 && index(r, "\\")) { bad = 1; return out }
+            out = out "\"\""
+            j = index(r, d)
+            if (!j) { MLQ = d; return out }
+            i = i + j + 4; continue          # i + 3 + j + 2 is the first character after it
+          }
+          q = c
+        } else if (c == "#") break
+        else if (c == "[" || c == "{") DEPTH++
+        else if (c == "]" || c == "}") DEPTH--
+        out = out c
+      }
+      if (q != "") bad = 1
+      return out
+    }
+    # hdr(t): the header of a header line, "" (and bad) when the line is not
+    # one header with at most a comment after it
+    function hdr(t,   i, n, c, q, e) {
+      n = length(t); q = ""; e = 0
+      for (i = 1; i <= n; i++) {
+        c = substr(t, i, 1)
+        if (c == "\\") { bad = 1; return "" }
+        if (q != "") { if (c == q) q = ""; continue }
+        if (c == "\"" || c == Q) { if (substr(t, i, 3) == c c c) { bad = 1; return "" }; q = c; continue }
+        if (c == "#") break
+        if (c == "]") { e = i; if (substr(t, i + 1, 1) == "]") e = i + 1; break }
+      }
+      if (!e || substr(t, e + 1) !~ /^[ \t]*(#.*)?$/) { bad = 1; return "" }
+      return substr(t, 1, e)
+    }
+    # items(v): the plain strings of a list value into IT[1..NI]; 1 when the
+    # value is anything else
+    function items(v,   i, n, c, w, q) {
+      NI = 0; n = length(v); i = 1
+      while (i <= n && (substr(v, i, 1) ~ /[ \t\n]/)) i++
+      if (substr(v, i, 1) != "[") return 1
+      i++
+      while (i <= n) {
+        c = substr(v, i, 1)
+        if (c ~ /[ \t\n,]/) { i++; continue }
+        if (c == "]") { i++; while (i <= n && substr(v, i, 1) ~ /[ \t\n]/) i++; return (i <= n) }
+        if (c == "\"" || c == Q) {
+          q = c; w = ""; i++
+          while (i <= n && substr(v, i, 1) != q) { if (q == "\"" && substr(v, i, 1) == "\\") return 1; w = w substr(v, i, 1); i++ }
+          if (i > n) return 1
+          IT[++NI] = w; i++; continue
+        }
+        return 1
+      }
+      return 1
+    }
+    # one key = value, the value complete
+    function kv(rawk, v,   np, i) {
+      if (index(rawk, "\\")) { bad = 1; return }
+      np = (HN != "" ? HN "." : "") nrm(rawk)
+      if (np == "project" || np ~ /^project\./) pr = 1
+      if (np ~ /^dependency-groups(\.|$)/ || np == "tool.uv.dev-dependencies") p = 1
+      if ((np == "tool" || np == "tool.uv") && index(v, "dev-dependencies")) p = 1
+      # the workspace: plain only as [tool.uv.workspace] with bare keys
+      if (np ~ /^tool\.uv\.workspace(\.|$)/) {
+        w = 1
+        if (HR != "[tool.uv.workspace]" || rawk !~ /^[A-Za-z0-9_-]+$/) wsbad = 1
+        else if (rawk == "members" || rawk == "exclude") {
+          if (items(v)) wsbad = 1
+          else for (i = 1; i <= NI; i++) print (rawk == "members" ? "M" : "X") "\t" IT[i]
+        }
+      }
+      if ((np == "tool" || np == "tool.uv") && index(v, "workspace")) { w = 1; wsbad = 1 }
+    }
+    { sub(/\r$/, "") }
+    # inside a multi-line string: up to its closing delimiter; then the rest of
+    # a list or table still open, or nothing but a comment
+    MLQ != "" {
+      i = index($0, MLQ)
+      if (!i) next
+      if (MLQ == D3 && index($0, "\\")) bad = 1
+      r = substr($0, i + 3); MLQ = ""
+      if (acc) { DEPTH = 0; val = val "\n" scan(r); cd += DEPTH; if (cd <= 0 && MLQ == "") { acc = 0; kv(key, val) }; next }
+      if (r !~ /^[ \t]*(#.*)?$/) bad = 1
+      next
+    }
+    acc { DEPTH = 0; val = val "\n" scan($0); cd += DEPTH; if (cd <= 0 && MLQ == "") { acc = 0; kv(key, val) }; next }
+    { t = $0; sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t) }
+    t == "" || substr(t, 1, 1) == "#" { next }
+    t ~ /^\[/ {
+      h = hdr(t)
+      if (h == "") { HR = "?"; HN = "?"; next }
+      HR = h; gsub(/[ \t]+/, "", HR)
+      HN = nrm(h); gsub(/^\[+|\]+$/, "", HN)
+      if (HN == "project" || HN ~ /^project\./) pr = 1
+      if (HN ~ /^dependency-groups(\.|$)/ || HN == "tool.uv.dev-dependencies") p = 1
+      if (HN ~ /^tool\.uv\.workspace(\.|$)/) { w = 1; if (HR == "[tool.uv.workspace]") wh = 1; else wsbad = 1 }
+      next
+    }
+    {
+      # the key: up to the first = outside quotes; a comment or a triple
+      # quote before it: not a key line this reader knows
+      q = ""; e = 0; n = length(t)
+      for (i = 1; i <= n; i++) {
+        c = substr(t, i, 1)
+        if (q != "") { if (c == q) q = ""; continue }
+        if (c == "\"" || c == Q) { if (substr(t, i, 3) == c c c) break; q = c }
+        else if (c == "#") break
+        else if (c == "=") { e = i; break }
+      }
+      if (!e) { bad = 1; next }
+      key = substr(t, 1, e - 1); sub(/[ \t]+$/, "", key)
+      DEPTH = 0; val = scan(substr(t, e + 1))
+      if (DEPTH > 0) { acc = 1; cd = DEPTH } else kv(key, val)
+    }
+    END {
+      if (acc || MLQ != "") bad = 1
+      if (bad) print "B"
+      if (w && (wsbad || !wh)) { wh = 0; print "G" }
+      printf "F %d %d %d %d\n", (p || pr), w, wh, pr
+    }' "$1"
+}
+# _uvl_members <workspace root> — UVL_MEM: the root and every member folder
+# (physical, one per line, framed by newlines), as the members globs minus the
+# exclude globs give them (a member has a pyproject.toml; hidden folders too,
+# as uv's glob matches them). UVL_BASES: every folder at every level of the
+# members globs and each match's pyproject.toml (a new member, nested or in a
+# folder that already existed, changes one of them). UVL_WSOK=0 when the
+# globs cannot be read or expanded here (`**`, spaces, braces, escapes,
+# another TOML form). <py out>: _uvl_kind's output for the root.
+_uvl_members() {
+  local root="$1" py="$2" kind pat x y b dg="" xs=$'\n' pre seg rest
+  local -a M X
+  UVL_MEM=$'\n'"$root"$'\n'; UVL_BASES=(); UVL_WSOK=1; M=(); X=()
+  [ "$UVL_WH" = 1 ] || { UVL_WSOK=0; return 0; }
+  ! command grep -q -x -e G -- "$py" 2>/dev/null || { UVL_WSOK=0; return 0; }
+  shopt -q dotglob && dg=1
+  shopt -s dotglob
+  while IFS=$'\t' read -r kind pat; do
+    case "$kind" in M) kind=m ;; X) kind=x ;; *) continue ;; esac
+    case "$pat" in ''|*'**'*|*[[:space:]]*|*'{'*|*'\'*) UVL_WSOK=0; continue ;; esac
+    case "$pat" in /*) x="$pat" ;; *) x="${root%/}/$pat" ;; esac
+    if [ "$kind" = m ]; then
+      # every level: /a/*/sub → /a, each /a/* folder, each /a/*/sub folder
+      pre=""; rest="${x#/}/"
+      while [ -n "$rest" ]; do
+        seg="${rest%%/*}"; rest="${rest#*/}"
+        [ -n "$seg" ] || continue
+        pre="$pre/$seg"
+        # the levels below the first glob (the literal folder above it: b)
+        case "$pre" in
+          *[*?[]*) set -- $pre
+                   for y in "$@"; do [ -d "$y" ] && UVL_BASES+=("$y"); done ;;
+        esac
+      done
+      b="${x%%[*?[]*}"; b="${b%/*}"; [ -n "$b" ] || b=/
+      UVL_BASES+=("$b")
+    fi
+    case "$pat" in /*) set -- $pat ;; *) set -- "${root%/}"/$pat ;; esac
+    for y in "$@"; do
+      [ -d "$y" ] || continue
+      [ "$kind" = m ] && UVL_BASES+=("$y/pyproject.toml")
+      _uvl_phys "$y" /
+      if [ "$kind" = x ]; then xs="$xs$UVL_P"$'\n'
+      elif [ -f "$y/pyproject.toml" ]; then M+=("$UVL_P"); fi
+    done
+  done < "$py"
+  [ -n "$dg" ] || shopt -u dotglob
+  for y in ${M[@]+"${M[@]}"}; do
+    case "$xs" in *$'\n'"$y"$'\n'*) continue ;; esac
+    case "$UVL_MEM" in *$'\n'"$y"$'\n'*) ;; *) UVL_MEM="$UVL_MEM$y"$'\n' ;; esac
+  done
+  return 0
+}
+# _uvl_say <sub> <code> <long line> <short> — a partly / not checked verdict:
+# the yellow line, or for `uv run` the dim short one when already shown here.
+_uvl_say() {
+  case $'\n'"${HIVEGUARD_GUARD_SEEN:-}"$'\n' in
+    *$'\n'"$4"$'\n'*) if [ "$1" = run ]; then err "${C_D}hiveguard: $4${C_0}"; return 0; fi ;;
+  esac
+  err "${C_Y}⚠ hiveguard: $3${C_0}"
+  if [ "${HIVEGUARD_GUARD_NOTES:-}" = 3 ]; then { printf '%s\n' "$4" >&3; } 2>/dev/null || :; fi
+  return 0
+}
+# _uvl_info <sub> <line> — the dim line of an ordinary clean check: `uv sync`
+# every time, `uv run` once per shell (the line goes out on fd 3).
+_uvl_info() {
+  if [ "$1" = run ]; then
+    case $'\n'"${HIVEGUARD_GUARD_SEEN:-}"$'\n' in *$'\n'"$2"$'\n'*) return 0 ;; esac
+    if [ "${HIVEGUARD_GUARD_NOTES:-}" = 3 ]; then { printf '%s\n' "$2" >&3; } 2>/dev/null || :; fi
+  fi
+  err "${C_D}hiveguard: $2${C_0}"
+  return 0
+}
+check_uv_lock() {
+  local sub="${1:-}" d0="${2:-}" strict="${3:-0}" key="${4:-}" d proj="" root="" rootpy="" rootwh=0 member=""
+  local sig f x i n k v hv ld lk shown="" here summ line short code npy=0 up=""
+  local odd="" oddn=0 nover="" novern=0 wsq="" noroot="" nolockd="" nocan=""
+  local -a FILES LOCKS LDIRS UPL UPD
+  case "$sub" in sync|run) ;; *) nchk "internal: check-uv-lock needs sync or run"; return 2 ;; esac
+  case "$d0" in /*) ;; *) nchk "internal: check-uv-lock needs an absolute folder"; return 2 ;; esac
+  [ "$strict" = 1 ] || strict=0
+  # the checking code first: an upgrade of hiveguard expires every kept
+  # verdict, "no project" too
+  FILES=("$HERE/compromised-list" "$HERE/add-compare.sh" "$HERE/add-catalogue.sh" "$HERE/hiveguard-guard.sh")
+  LOCKS=(); LDIRS=(); UPL=(); UPD=()
+  # The project is the nearest pyproject.toml, with or without [project]
+  # (uv 0.13.13: uv does not walk past it). Only a [project] (or a file that
+  # cannot be read) makes uv look above it for a workspace root, and uv's
+  # search stops at the FIRST pyproject.toml above, whatever it holds (uv
+  # 0.13.13 in a VM: a tool-settings-only file there ends it too). That file
+  # decides (a workspace that takes the project in: the root; otherwise the
+  # project stands alone; unreadable: not settled) and nothing above it is
+  # read. Every folder on the way is in the signature. UPL: the
+  # locks checked when the workspace is not settled (the project's, and the
+  # deciding folder's when it is a workspace root or cannot be read).
+  proj="$d0"
+  FILES+=("${proj%/}/pyproject.toml" "${proj%/}/uv.lock")
+  [ -f "${proj%/}/uv.lock" ] && { UPL+=("${proj%/}/uv.lock"); UPD+=("$proj"); }
+  npy=1; _uvl_kind "${proj%/}/pyproject.toml" "$WORK/py.1"
+  if [ "$UVL_B" = 1 ]; then wsq=1; up=1     # it may be, or hide, a workspace root: not settled
+  elif [ "$UVL_W" = 1 ]; then root="$proj"; rootpy="$WORK/py.1"; rootwh="$UVL_WH"
+  elif [ "$UVL_PR" = 1 ]; then up=1
+  elif [ "$UVL_P" != 1 ] && [ ! -f "${proj%/}/uv.lock" ]; then
+    # declares nothing uv installs, and no lock: not a uv project (4, silently)
+    _uvl_put "$key" "$(_uvl_stat "${FILES[@]}")" none "" "${FILES[@]}"
+    return 4
+  fi
+  d="$proj"
+  while [ -n "$up" ] && [ "$d" != / ]; do
+    d="${d%/*}"; [ -n "$d" ] || d=/
+    FILES+=("${d%/}/pyproject.toml" "${d%/}/uv.lock")
+    [ -f "${d%/}/pyproject.toml" ] || continue
+    npy=$((npy + 1)); _uvl_kind "${d%/}/pyproject.toml" "$WORK/py.$npy"
+    if [ "$UVL_B" = 1 ]; then
+      wsq=1
+      [ -f "${d%/}/uv.lock" ] && { UPL+=("${d%/}/uv.lock"); UPD+=("$d"); }
+      break
+    fi
+    if [ "$UVL_W" = 1 ]; then
+      root="$d"; rootpy="$WORK/py.$npy"; rootwh="$UVL_WH"
+      [ -f "${d%/}/uv.lock" ] && { UPL+=("${d%/}/uv.lock"); UPD+=("$d"); }
+    fi
+    break      # the first pyproject.toml above decides, whatever it holds
+  done
+  if [ -n "$root" ]; then
+    UVL_WH="$rootwh"; _uvl_members "$root" "$rootpy"
+    FILES+=(${UVL_BASES[@]+"${UVL_BASES[@]}"})
+    if [ "$root" != "$proj" ]; then
+      if [ "$UVL_WSOK" != 1 ]; then member=unknown; wsq=1
+      else
+        case "$UVL_MEM" in
+          *$'\n'"$proj"$'\n'*) member=yes ;;
+          *)
+            # uv matches members globs case-sensitively (uv 0.13.13). On a
+            # disk that ignores case (APFS) the shell's glob keeps the
+            # pattern's letters for its literal part and the project path
+            # keeps the user's: a match that differs only in case is not
+            # settled here (both locks, never green); it only over-checks.
+            x="$(printf '%s\n%s.' "$proj" "$UVL_MEM" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
+            v="${x%%$'\n'*}"; x="${x#*$'\n'}"; x="${x%.}"
+            case "$x" in *$'\n'"$v"$'\n'*) member=unknown; wsq=1 ;; *) member=no ;; esac ;;
+        esac
+      fi
+    fi
+  fi
+  if [ -n "$wsq" ]; then
+    # not settled: every lock on the way up
+    LOCKS=(${UPL[@]+"${UPL[@]}"}); LDIRS=(${UPD[@]+"${UPD[@]}"})
+  else
+    if [ -f "${proj%/}/uv.lock" ]; then LOCKS+=("${proj%/}/uv.lock"); LDIRS+=("$proj"); fi
+    if [ "$member" = yes ]; then
+      if [ -f "${root%/}/uv.lock" ]; then LOCKS+=("${root%/}/uv.lock"); LDIRS+=("$root")
+      elif [ "${#LOCKS[@]}" -gt 0 ]; then noroot=1
+      else nolockd="$root"
+      fi
+    fi
+  fi
+  # a member's own lock and no root lock, ordinary mode: uv creates the root's
+  # lock and installs what it resolves; the member's is not the one it uses
+  if [ -n "$noroot" ] && [ "$strict" != 1 ]; then LOCKS=(); LDIRS=(); nolockd="$root"; fi
+  if [ "${#LOCKS[@]}" -eq 0 ]; then
+    [ -n "$nolockd" ] || nolockd="$proj"
+    sig="$(_uvl_stat "${FILES[@]}")"
+    short="not checked (as before): no uv.lock in $(clean "$nolockd") yet"
+    _uvl_say "$sub" nolock "not checked: there is no uv.lock in $(clean "$nolockd") yet (uv creates it, then installs what it resolves); to check first: uv lock, then uv sync --locked; uv runs as typed" "$short"
+    _uvl_put "$key" "$sig" nolock "$short" "${FILES[@]}"
+    return 2
+  fi
+  preflight || return 2
+  FILES+=("$HG_CAT_DIR" "$HG_CAT_DIR/downloaded")
+  for f in "${_HG_CAT_FILES[@]}"; do
+    case "$f" in
+      "$HG_CAT_DIR"/downloaded/*) [ "${f##*/}" = datadog-pypi.json ] || continue ;;
+    esac
+    FILES+=("$f")
+  done
+  sig="$(_uvl_stat "${FILES[@]}")"
+  here="$(pwd -P 2>/dev/null)" || here=""
+  : > "$WORK/tree" && : > "$WORK/vers" && : > "$WORK/skipall" || { nchk "internal: the uv.lock check could not write its files; uv runs as typed"; return 2; }
+  for i in "${!LOCKS[@]}"; do
+    lk="${LOCKS[$i]}"; ld="${LDIRS[$i]}"
+    if [ "$ld" = "$here" ]; then x="uv.lock"; else x="$(clean "$lk")"; fi
+    shown="${shown:+$shown and }$x"
+    hg_cmp_read "$lk" uv.lock "$WORK/t$i" || {
+      nchk "uv.lock in $(clean "$ld") could not be read ($(clean "${HG_CMP_WHY#uv.lock could not be read: }")); uv runs as typed"
+      return 2
+    }
+    cat "$WORK/t$i" >> "$WORK/tree" && cat "$WORK/t$i.vers" >> "$WORK/vers" || { nchk "internal: the uv.lock check could not write its files; uv runs as typed"; return 2; }
+    # the entries left out of the registry list: folder, name, kind, value,
+    # and whether the entry has a version (then it is checked by name too)
+    LC_ALL=C awk -v ld="$ld" -v vf="$WORK/t$i.vers" '
+      FILENAME == vf { split($0, a, "\t"); if (a[1] != "") v[a[1]] = 1; next }
+      {
+        s = $0; sp = index(s, " "); if (!sp) next
+        nm = substr(s, 1, sp - 1); r = substr(s, sp + 1); sp = index(r, " ")
+        if (sp) { kd = substr(r, 1, sp - 1); vl = substr(r, sp + 1) } else { kd = r; vl = "" }
+        if (vl == "") vl = "-"
+        f = tolower(nm); gsub(/[-_.]+/, "-", f)
+        print ld "\t" nm "\t" kd "\t" vl "\t" ((f in v) ? 1 : 0)
+      }' "$WORK/t$i.vers" "$WORK/t$i.skip" >> "$WORK/skipall" \
+      || { nchk "internal: the entries of uv.lock could not be listed; uv runs as typed"; return 2; }
+  done
+  LC_ALL=C sort -u "$WORK/tree" -o "$WORK/tree" || { nchk "internal: the uv.lock check could not sort its list; uv runs as typed"; return 2; }
+  # Every entry with a version is checked by name and version: registry ones
+  # ($WORK/tree) and git, URL, path, directory and member ones ($WORK/vers);
+  # both sides in PEP 440 form (hg_cat_check). A version that is not a PEP 440
+  # version ($WORK/nocan) is compared as written only.
+  LC_ALL=C awk -F '\t' -v nc="$WORK/nocan" "$(_hg_pep440_awk)"'
+    BEGIN { printf "" > nc }
+    NF >= 2 && !seen[$1 "\t" $2]++ { print $1 "\t" $2; if (pep440($2) == "") print $1 " " $2 > nc }' \
+    "$WORK/tree" "$WORK/vers" > "$WORK/pairs" || { nchk "internal: the versions of uv.lock could not be listed; uv runs as typed"; return 2; }
+  # what is checked by name only (git, URL, a file) and what has no version;
+  # a local project (the project, a member, a path or directory dependency)
+  # is fine without one (a dynamic version)
+  while IFS=$'\t' read -r ld n k v hv; do
+    [ -n "$n" ] || continue
+    [ "$v" = - ] && v=""
+    case "$k" in
+      editable|virtual|directory) continue ;;
+      path) case "$v" in /*) f="$v" ;; *) f="${ld%/}/$v" ;; esac
+            [ -d "$f" ] && continue ;;
+      registry) [ "$hv" = 1 ] && continue ;;      # another registry (a local folder): by name and version
+    esac
+    if [ "$hv" != 1 ]; then
+      novern=$((novern + 1))
+      [ "$novern" -gt 5 ] || nover="${nover:+$nover, }$(clean "$n") ($(clean "$k $v"))"
+      continue
+    fi
+    oddn=$((oddn + 1))
+    [ "$oddn" -gt 5 ] || odd="${odd:+$odd, }$(clean "$n") ($(clean "$k $v"))"
+  done < "$WORK/skipall"
+  [ "$oddn" -gt 5 ] && odd="$odd, and $((oddn - 5)) more"
+  [ "$novern" -gt 5 ] && nover="$nover, and $((novern - 5)) more"
+  if [ -s "$WORK/nocan" ]; then
+    nocan="$(LC_ALL=C awk 'NR <= 5 { s = s (NR > 1 ? ", " : "") $0 } END { if (NR > 5) s = s ", and " (NR - 5) " more"; print s }' "$WORK/nocan")"
+    nocan="$(clean "$nocan")"
+  fi
+  hg_cat_check pypi "$WORK/pairs" "$WORK"
+  if [ "${#GUARD_HITS[@]}" -gt 0 ]; then
+    # name the lock(s) that hold a listed entry, not every lock read
+    printf '%s\n' "${GUARD_HITS[@]}" > "$WORK/hits"
+    x=""
+    for i in "${!LOCKS[@]}"; do
+      if LC_ALL=C awk -F '\t' -v hf="$WORK/hits" '
+          FILENAME == hf { h[$1] = 1; next }
+          NF >= 2 && (($1 "@" $2) in h) { f = 1; exit }
+          END { exit !f }' "$WORK/hits" "$WORK/t$i" "$WORK/t$i.vers" 2>/dev/null; then
+        # more than one lock read (a member's own and the root's): the full path
+        if [ "${LDIRS[$i]}" = "$here" ] && [ "${#LOCKS[@]}" -eq 1 ]; then line="uv.lock"; else line="$(clean "${LOCKS[$i]}")"; fi
+        x="${x:+$x and }$line"
+      fi
+    done
+    [ -n "$x" ] || x="$shown"
+    report_hits before "uv $sub stopped before anything was installed: found in $x:"
+    err "Nothing was installed."
+    return 10
+  fi
+  if [ "$HG_CAT_OK" != 1 ]; then nchk "$HG_CAT_WHY"; return 2; fi
+  summ="$(summary pypi)"
+  n="$(npk "$WORK/tree")"
+  if [ -z "$odd$nover$nocan" ]; then
+    if [ "$strict" = 1 ] && [ -z "$wsq$noroot" ]; then
+      [ "$sub" = sync ] && okl "checked $shown ($n) against its list of compromised packages: none listed ($summ)"
+      _uvl_put "$key" "$sig" clean "" "${FILES[@]}"
+      return 0
+    fi
+    if [ "$strict" != 1 ]; then
+      line="$shown checked, none of $n listed; uv may update the lock before installing, and what it adds is not checked (exactly this lock: uv $sub --locked)"
+      _uvl_info "$sub" "$line"
+      _uvl_put "$key" "$sig" info "$line" "${FILES[@]}"
+      return 0
+    fi
+  fi
+  line="partly checked: $shown ($n) was checked against its list of compromised packages, none listed ($summ)"
+  [ -z "$odd" ] || line="$line; from git, a URL or a file, checked by name and version only, what they hold was NOT checked: $odd"
+  [ -z "$nover" ] || line="$line; not checkable by name, NOT checked: $nover"
+  [ -z "$nocan" ] || line="$line; not checkable by version (not a PEP 440 version), checked as written only: $nocan"
+  if [ -n "$wsq" ]; then
+    if [ -f "${proj%/}/uv.lock" ]; then
+      line="$line; the workspace could not be determined (a pyproject.toml that cannot be read here, or members globs that cannot be read): uv may use another lock; the uv.lock of $(clean "$proj") and of the folder above that decides were checked"
+    else
+      line="$line; the workspace could not be determined (a pyproject.toml that cannot be read here, or members globs that cannot be read): there is no uv.lock in $(clean "$proj") yet (uv may create one and install what it resolves, NOT checked); only $shown was checked"
+    fi
+  fi
+  [ -z "$noroot" ] || line="$line; the workspace root $(clean "$root") has no uv.lock yet: uv may create one and install what it resolves, NOT checked"
+  [ "$strict" = 1 ] || line="$line; uv may update the lock before installing, and that is not checked"
+  line="$line; uv runs as typed"
+  code=""
+  [ -z "$nocan" ] || code="versions not checkable"
+  [ -z "$odd" ] || code="${code:+$code; }git, URL or file entries"
+  [ -z "$nover" ] || code="${code:+$code; }entries without a version"
+  [ -z "$wsq$noroot" ] || code="${code:+$code; }workspace lock unclear"
+  short="partly checked (as before): uv.lock in $(clean "${LDIRS[0]}") ($code)"
+  _uvl_say "$sub" partial "$line" "$short"
+  _uvl_put "$key" "$sig" partial "$short" "${FILES[@]}"
+  return 3
 }
 
 # =============================================================================
@@ -1370,6 +1965,7 @@ case "$sub" in
   check-pip-plan) check_pip_plan "$@" ;;
   check-pip-names) check_pip_names "$@" ;;
   check-uv) check_uv "$@" ;;
+  check-uv-lock) check_uv_lock "$@" ;;
   canary) cmd_canary ;;
   verify) cmd_verify ;;
   -h|--help|help)

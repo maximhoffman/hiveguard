@@ -211,10 +211,57 @@ hg_cat_extra() {
   return 0
 }
 
+# _hg_pep440_awk — the text of an awk function pep440(v): v in PEP 440's
+# normal form where that is exact (case; a leading v; leading zeros of each
+# number; the - _ . separators around a pre-, post- or dev-release; the
+# spellings alpha beta c pre preview rev r; an implicit number 0; a local
+# part's separators; trailing zeros of the release, as PEP 440 compares
+# releases zero-padded: 1, 1.0 and 1.00.0 are all 1, 1.0.0rc1 is 1rc1), or ""
+# when v is not a PEP 440 version. Used on both sides of a comparison, never
+# shown. No numeric conversion (large numbers stay text).
+_hg_pep440_awk() {
+  printf '%s\n' '
+function _p4n(x) { sub(/^0+/, "", x); return (x == "") ? "0" : x }
+function pep440(v,   s, o, e, i, n, a, l, num, loc) {
+  s = tolower(v); o = ""
+  if (substr(s, 1, 1) == "v") s = substr(s, 2)
+  loc = ""
+  if (i = index(s, "+")) {
+    loc = substr(s, i + 1); s = substr(s, 1, i - 1)
+    if (loc !~ /^[a-z0-9]+([-_.][a-z0-9]+)*$/) return ""
+    n = split(loc, a, /[-_.]/); loc = ""
+    for (i = 1; i <= n; i++) loc = loc (i > 1 ? "." : "") (a[i] ~ /^[0-9]+$/ ? _p4n(a[i]) : a[i])
+  }
+  if (match(s, /^[0-9]+!/)) { e = _p4n(substr(s, 1, RLENGTH - 1)); s = substr(s, RLENGTH + 1); if (e != "0") o = e "!" }
+  if (!match(s, /^[0-9]+(\.[0-9]+)*/)) return ""
+  n = split(substr(s, 1, RLENGTH), a, "."); s = substr(s, RLENGTH + 1)
+  for (i = 1; i <= n; i++) a[i] = _p4n(a[i])
+  while (n > 1 && a[n] == "0") n--
+  for (i = 1; i <= n; i++) o = o (i > 1 ? "." : "") a[i]
+  if (match(s, /^[-_.]?(alpha|beta|preview|pre|rc|a|b|c)([-_.]?[0-9]+)?/)) {
+    l = substr(s, 1, RLENGTH); s = substr(s, RLENGTH + 1)
+    num = l; gsub(/[^0-9]/, "", num); gsub(/[^a-z]/, "", l)
+    if (l == "alpha") l = "a"; else if (l == "beta") l = "b"; else if (l == "c" || l == "pre" || l == "preview") l = "rc"
+    o = o l _p4n(num)
+  }
+  if (match(s, /^-[0-9]+/)) { o = o ".post" _p4n(substr(s, 2, RLENGTH - 1)); s = substr(s, RLENGTH + 1) }
+  else if (match(s, /^[-_.]?(post|rev|r)([-_.]?[0-9]+)?/)) {
+    num = substr(s, 1, RLENGTH); s = substr(s, RLENGTH + 1); gsub(/[^0-9]/, "", num)
+    o = o ".post" _p4n(num)
+  }
+  if (match(s, /^[-_.]?dev([-_.]?[0-9]+)?/)) {
+    num = substr(s, 1, RLENGTH); s = substr(s, RLENGTH + 1); gsub(/[^0-9]/, "", num)
+    o = o ".dev" _p4n(num)
+  }
+  if (s != "") return ""
+  return (loc == "") ? o : o "+" loc
+}'
+}
+
 # _hg_cat_rules <ecosystem> — "<name fold> <version fold>" or 1.
 _hg_cat_rules() {
   case "$1" in
-    pypi) printf 'pep503 exact\n' ;;
+    pypi) printf 'pep503 pep440\n' ;;
     npm) printf 'exact exact\n' ;;
     rubygems) printf 'lower exact\n' ;;
     packagist) printf 'lower v\n' ;;
@@ -281,10 +328,11 @@ hg_cat_check() {
   nf="${rules% *}"; vf="${rules#* }"
   # The tree: name and version folded, then the pair as the tree has it.
   if [ -z "$tree" ] || [ ! -f "$tree" ] || [ ! -d "$d" ] \
-     || ! LC_ALL=C awk -F'\t' -v nf="$nf" -v vf="$vf" '
+     || ! LC_ALL=C awk -F'\t' -v nf="$nf" -v vf="$vf" "$(_hg_pep440_awk)"'
             NF >= 2 { k = $1; v = $2
                       if (nf != "exact") { k = tolower(k); if (nf == "pep503") gsub(/[-_.]+/, "-", k) }
                       if (vf == "v") sub(/^[vV]/, "", v)
+                      if (vf == "pep440" && v != "*") { c = pep440(v); if (c != "") v = c }
                       gsub(/[\001-\037\177]/, "?", k); gsub(/[\001-\037\177]/, "?", v)
                       print k "\t" v "\t" $1 "@" $2 }' "$tree" > "$d/cat-tree.tsv" 2>/dev/null; then
     HG_CAT_WHY="internal: the checked versions could not be listed"; return 0
@@ -301,12 +349,14 @@ hg_cat_check() {
     esac
     i=$((i + 1))
     if ! jq -n -r --arg eco "$eco" --arg nf "$nf" --arg vf "$vf" "$(_hg_cat_jq)" "$f" > "$d/cat-one.$i.txt" 2>/dev/null \
-       || ! LC_ALL=C awk -F'\t' '
+       || ! LC_ALL=C awk -F'\t' -v vf="$vf" "$(_hg_pep440_awk)"'
               NR == FNR { if (NF < 3) next
                           p[$1 SUBSEP $2] = ($1 SUBSEP $2) in p ? p[$1 SUBSEP $2] "\n" $3 : $3
                           a[$1] = ($1 in a) ? a[$1] "\n" $3 : $3; next }
               $1 == "E" { e++; next }
-              $1 == "V" && (($2 SUBSEP $3) in p) { m = split(p[$2 SUBSEP $3], h, "\n"); for (i = 1; i <= m; i++) print "H\t" h[i]; next }
+              $1 == "V" { v = $3; if (vf == "pep440") { c = pep440(v); if (c != "") v = c }
+                          if (($2 SUBSEP v) in p) { m = split(p[$2 SUBSEP v], h, "\n"); for (i = 1; i <= m; i++) print "H\t" h[i] }
+                          next }
               $1 == "A" && ($2 in a) { m = split(a[$2], h, "\n"); for (i = 1; i <= m; i++) print "H\t" h[i]; next }
               END { print "N\t" (e + 0) }' "$d/cat-tree.tsv" "$d/cat-one.$i.txt" > "$d/cat-hits.txt" 2>/dev/null; then
       [ -n "$bad" ] || bad="${f//[[:cntrl:]]/?}"

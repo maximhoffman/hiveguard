@@ -45,7 +45,11 @@ check "pypi: PEP 503 on both sides, the tree's spelling" "charset.normalizer@3.5
 check "pypi: consulted, 1 entry" "1 1" "$HG_CAT_OK $HG_CAT_N"
 cat_file a.json "$(entry pypi requests v2.0)"
 run pypi
-check "pypi: versions as written (no v folding)" "" "$HITS"
+check "pypi: PEP 440 spellings on both sides (v2.0 is 2.0)" "requests@2.0:a.json" "$HITS"
+cat_file a.json "$(entry pypi requests 2.0RC1)" "$(entry pypi six 1.0.foo)"
+tree "requests 02.0-c.1" "six 1.0.Foo"
+run pypi
+check "pypi: 2.0RC1 is 02.0-c.1; a version that is not PEP 440 only as written" "requests@02.0-c.1:a.json" "$HITS"
 
 # --- npm -------------------------------------------------------------------------
 fresh_cat
