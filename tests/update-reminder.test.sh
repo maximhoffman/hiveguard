@@ -335,8 +335,10 @@ mkclone() {  # name ref → $C (a clone of origin on main, moved to ref)
 }
 upd() {  # clone [args…] → OUT, RC; fresh HOME for each
   local c="$1"; shift
+  # UPD_STUBS: another stub folder; UPD_SEED: an installed-version already there
   export HOME="$SB/uh.${c##*/}"; sb_rm "$HOME"; mkdir -p "$HOME/.hiveguard"
-  OUT="$(SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin PATH="$SB/ustubs:$SB/usys" HIVEGUARD_COMPROMISED_DOWNLOAD=0 \
+  [ -n "${UPD_SEED:-}" ] && printf '%s\n' "$UPD_SEED" > "$HOME/.hiveguard/installed-version"
+  OUT="$(SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin PATH="${UPD_STUBS:-$SB/ustubs}:$SB/usys" HIVEGUARD_COMPROMISED_DOWNLOAD=0 \
     HIVEGUARD_INSTALL_SEARCH_DIRS="$SB/uempty" HIVEGUARD_CONFIG="$HOME/.hiveguard/config" \
     "$c/bin/hiveguard" update --no-agent --no-strict --no-wire-shell "$@" </dev/null 2>&1)"; RC=$?
 }
@@ -351,6 +353,24 @@ check "U1 update: installed version recorded" "1.11.0" "$(cat "$HOME/.hiveguard/
 printf '1.11.0 %s\n' "$NOW" > "$HOME/.hiveguard/latest-release"
 REM="$(script -q /dev/null /bin/bash --noprofile --norc -i -c ". '$C/bin/hiveguard-guard.sh'" </dev/null 2>&1 | tty_clean)"
 check "U1 after the update the reminder says nothing" "" "$REM"
+# the installer stops early (a required tool, jq, is missing) after the clone
+# moved: installed-version already names the new release, so new terminals do
+# not claim the release the clone now has is out
+mkdir -p "$SB/ustubs-nojq"; for s in brew osv-scanner gh; do cp "$SB/ustubs/$s" "$SB/ustubs-nojq/"; done
+mkclone failinst v1.10.0
+UPD_STUBS="$SB/ustubs-nojq" UPD_SEED=1.10.0 upd "$C"
+check "U1b installer stops (jq missing): exit 1, clone moved to v1.11.0" "1|$(sha "$C" v1.11.0)" "$RC|$(sha "$C" HEAD)"
+check "U1b … the installer did stop on the missing tool" 1 "$(grep -c "A required tool is missing" <<<"$OUT")"
+check "U1b … installed version recorded as the new release" "1.11.0" "$(cat "$HOME/.hiveguard/installed-version" 2>/dev/null)"
+printf '1.11.0 %s\n' "$NOW" > "$HOME/.hiveguard/latest-release"
+REM="$(script -q /dev/null /bin/bash --noprofile --norc -i -c ". '$C/bin/hiveguard-guard.sh'" </dev/null 2>&1 | tty_clean)"
+check "U1b … the reminder says nothing" "" "$REM"
+# --main, installer stopped: the release the new main is built on (v1.11.0),
+# never a version newer than what is checked out
+mkclone failmain v1.10.0
+UPD_STUBS="$SB/ustubs-nojq" UPD_SEED=1.10.0 upd "$C" --main
+check "U3b --main, installer stops: at main, recorded 1.11.0" "1|$(sha "$C" origin/main)|1.11.0" \
+  "$RC|$(sha "$C" HEAD)|$(cat "$HOME/.hiveguard/installed-version" 2>/dev/null)"
 mkclone ahead main
 upd "$C"
 check "U2 clone ahead of the release: exit 0" 0 "$RC"
