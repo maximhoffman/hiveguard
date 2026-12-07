@@ -6,6 +6,8 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-07
+
 ### Added
 - **hiveguard's rules for AI coding agents.** An agent runs installs in its own
   shell, which often does not load your profile, so the shell guard may be
