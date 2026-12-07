@@ -1136,3 +1136,96 @@ connected while every new terminal loaded nothing. Fixed:
   writes the profile, --fix included (it never did).
 - Tests: install.test.sh C6–C21 and D1–D7 (doctor), status.test.sh
   shell_guard; the read-only-file test is skipped when run as root.
+
+### Rules for AI coding agents (7 Dec 2026)
+
+Owner decisions, 7 Dec 2026:
+1. The installer finds the AI coding agents present (an agent counts only when
+   its own folder exists) and offers, per agent, to add hiveguard's rules to
+   that agent's global instructions. It mirrors the shell-guard wiring:
+   prompts, answers (empty/y/yes = yes, n/no = no, other text asked once more
+   then no, end of input = no), the seams HIVEGUARD_INSTALL_ASSUME_TTY=1 and
+   HIVEGUARD_INSTALL_FROM_UPDATE=1, and the tone. Flags `--agent-rules` /
+   `--no-agent-rules`; without a terminal it writes only with the flag.
+2. A separate command, `hiveguard agents [status|add [--yes]|text|remove]`,
+   because Homebrew installs never run install.sh. doctor mentions agents
+   found without the rules as a note, never a warning or a failure.
+3. Before each question a reassurance sentence is printed (tested): "None of
+   your existing rules are deleted or changed: hiveguard's rules are added at
+   the end, between two marker lines, and you can remove them by deleting that
+   block (or with: hiveguard agents remove)."
+4. Honesty: the text says the rules are a request to the agent, not an
+   enforcement; the shell guard is the protection.
+
+Implementation choices:
+- The text is one file, share/agent-rules.md (9 lines), with the guard and
+  hiveguard paths filled in at write time (Homebrew opt path, else the ~/bin
+  link written as `$HOME/bin/...`, else the checkout). The Homebrew formula
+  now ships `share`.
+- Block markers carry a version (`<!-- >>> hiveguard agent rules v1 >>> -->`;
+  `#` lines for Goose's plain-text file). An update never asks and never adds
+  a block; it only refreshes an outdated block between its markers.
+- Appending keeps the file byte for byte, adds a line break when the file had
+  none (and says so in the marker, so remove takes it back), uses CRLF in a
+  CRLF file, writes through a symlink, keeps an existing file's mode and
+  creates a new one with umask 022. A half block (start line, no end line) is
+  never touched. An unwritable file is reported and the run goes on; the
+  installer's exit code is unchanged, the command exits 1.
+- Claude Code: a block in CLAUDE.md (not a file in rules/), per "added at the
+  end". OpenCode: no AGENTS.md is created, because it would switch off
+  OpenCode's fallback to ~/.claude/CLAUDE.md; it is written only if it exists.
+  Cursor, Windsurf, Aider, Continue: paste-only, nothing is written.
+- Verified in a sandbox that `source "<guard>" && npm install <listed pkg>`
+  blocks under non-interactive `bash -c` and `zsh -c` (also when sourced
+  twice), lets a clean package through, and that a missing guard file stops
+  the install.
+- Tests: tests/agent-rules.test.sh (227 checks).
+
+Fix wave after the Opus review (7 Dec 2026), text and markers now v2:
+- Version rule: only a block with a LOWER version is refreshed (every mode).
+  A newer one is never touched. Same version, different text = edited (or
+  written by another install with other paths): left alone with one line;
+  rewritten only by `hiveguard agents add` on a terminal after its own
+  question, default no. `--yes` does not rewrite it either (a deliberate
+  choice: a hand edit is only overwritten after a question that says so).
+  Homebrew + clone on one machine no longer flip the block (tested).
+- Markers count only at the start of a line and outside fenced code (``` or
+  ~~~, indented too); the single real block is the one. Two blocks, a half
+  block or a file ending in an open fence: nothing touched, said so.
+- Atomic rewrites: copy in the resolved target's folder, its mode, size
+  checked, `mv` over the resolved target (a link stays a link); on failure
+  the file is byte-identical and the copy's path is printed. An append is one
+  `cat` of a prepared copy; a short append names the exact line range.
+- Targets: regular files the user owns, under $HOME; outside $HOME only after
+  an explicit terminal question (default no), never with --yes or in the
+  installer; a dangling link is refused; remove refuses outside $HOME.
+- Paths go into the text through ENVIRON; a hiveguard folder with `"`, `$`,
+  backtick, backslash or newline gives paste-only with a clear line.
+- remove looks in both Codex files and both Cline folders. OpenCode without
+  ~/.claude: advise creating ~/.config/opencode/AGENTS.md. Own-file agents
+  get their own reassurance sentence.
+- Text: last line replaced per the review; a line names what the guard does
+  not see (npx, npm exec, pnpm dlx, yarn dlx, bunx / bun x, pipx, installs
+  run by npm scripts or Makefiles: the guard's functions are not exported)
+  and asks for `hiveguard add --check-only <manager> <package>` (the flag
+  must come before the package, else it goes to the manager). Correction
+  found while checking: cargo is not compared with the list, it gets
+  `cargo audit` when cargo-audit is installed; the text now says so.
+- Test temp folder: mktemp checked, must resolve under a temp area, trap set
+  only after that (MUST-FIX 5). Tests: 319 checks.
+
+Second fix wave after the Sonnet re-review (7 Dec 2026), text and markers v3:
+- The user's bytes around the block are cut with head -n / tail -n +N /
+  head -c under LC_ALL=C (awk could alter NUL bytes or invalid UTF-8); the
+  expected size is the original size minus the block's bytes plus the new
+  block's, worked out separately from the copy. Tested with invalid UTF-8,
+  a NUL byte, CR-only line ends, with and without a final newline.
+- HIVEGUARD_AGENTS_TEST_FAULT acts only when HOME resolves into a temp area.
+- A start line's version is 1 to 6 digits; a longer number is user text.
+- A block gone between the state check and the write: "the file changed
+  meanwhile; nothing was written".
+- Text line 2 says exactly what happens for cargo: `cargo audit` on the
+  project's lock file after add/install/update/build, when cargo-audit is
+  installed; not a check of the crate before it is installed.
+- README: replacing the file keeps content, permissions and a symlink, not
+  ACLs, extended attributes or hard links. Tests: 344 checks.
