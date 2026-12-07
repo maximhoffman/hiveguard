@@ -43,7 +43,7 @@ FAILED=0
 OK_COUNT=0
 _ADD_REAL_PATH="$PATH"
 _ADD_JQ="$(type -P jq 2>/dev/null || true)"
-_ADD_TOOLS="jq shasum cat sleep rm mkdir mktemp sed grep head tail tr cut basename dirname awk wc sort uniq env pkill pgrep ps chmod cp mv ln ls find touch date readlink od cmp diff sh bash"
+_ADD_TOOLS="jq shasum cat sleep rm mkdir mktemp sed grep head tail tr cut basename dirname awk wc sort uniq env pkill pgrep ps chmod cp mv ln ls find touch date readlink od cmp diff sh bash stat"
 # The folders safe-add appends to PATH after the caller's (bin/safe-add, the
 # `export PATH=` line); no_real looks there. add_seal_fallback replaces them in
 # the sandbox copy and here.
