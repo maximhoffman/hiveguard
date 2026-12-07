@@ -62,7 +62,7 @@ Types: `int` = JSON integer, `number` = JSON number, `epoch` = int Unix seconds.
 | `scan.last.counts.active.crit` | int | no | Critical packages in that block (same for `acked.crit`). |
 | `scan.last.counts.new_vulns` | int | no | Advisory ids new since the previous scan (the report's "new since last scan"). |
 | `scan.last.counts.resolved_vulns` | int | no | Advisory ids gone since the previous scan. |
-| `manual_scan` | object | yes | The last manual check — the last `hiveguard scan` (`bin/deps-audit`) that reached the scanner — from `manual-scan.json` (`HIVEGUARD_MANUAL_SCAN`, default `~/.hiveguard/manual-scan.json`). `null` when the file is absent or not a JSON object. It is **not** the daily scan: it never fills `scan.last` and never counts for protection. Subfields missing from the file read as `null`. |
+| `manual_scan` | object | yes | The last manual check — the last `hiveguard scan` (`bin/deps-audit`) that reached the scanner — from `manual-scan.json` (`HIVEGUARD_MANUAL_SCAN`, default `~/.hiveguard/manual-scan.json`). `null` when the file is absent, not a JSON object, or a damaged record: a record with a missing or mistyped field reads as `manual_scan: null` (`scope` must be `project` or `global`; `target` and `stamp` strings; `started_epoch`, `finished_epoch` and `rc` integers; `ok` a boolean). Only the fields below are passed on; other keys in the file are dropped. It is **not** the daily scan: it never fills `scan.last` and never counts for protection. |
 | `manual_scan.scope` | string | no | `project` (one folder) or `global` (global installs: `npm -g`, uv tools). |
 | `manual_scan.target` | string | no | The checked folder as an absolute path, or `global installs` for `--global`. |
 | `manual_scan.started_epoch` | epoch | no | When the scanner started. |
@@ -70,7 +70,7 @@ Types: `int` = JSON integer, `number` = JSON number, `epoch` = int Unix seconds.
 | `manual_scan.stamp` | string | no | Human timestamp of the check (`YYYY-MM-DD HH:MM`), as `scan.last.stamp`. |
 | `manual_scan.ok` | bool | no | Every scanner run gave an answer (exit 0, 1 or 128). |
 | `manual_scan.rc` | int | no | The scanner's exit code: the first failing one, else `1` when any folder had vulnerabilities (not an error), else `0`, else `128` (no package sources). |
-| `manual_scan.counts` | object | yes | What `hiveguard scan` counts — folders, not advisories (it shows the scanner's table as is). `null` when `ok` is false. |
+| `manual_scan.counts` | object | yes | What `hiveguard scan` counts — folders, not advisories (it shows the scanner's table as is). `null` when `ok` is false, or when the file's `counts` is not an object with integer `folders`, `with_findings` and `no_sources` (the rest of the record is still shown). |
 | `manual_scan.counts.folders` | int | no | Folders the scanner checked (1 for a project; up to 2 for `--global`). |
 | `manual_scan.counts.with_findings` | int | no | Of those, folders where the scanner reported vulnerabilities (exit 1). |
 | `manual_scan.counts.no_sources` | int | no | Of those, folders with no package sources (exit 128). |

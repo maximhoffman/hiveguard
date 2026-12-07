@@ -327,12 +327,40 @@ check "plain: manual line, failed" "Last manual check (hiveguard scan): $T/proj/
   "$("$HV" status | grep '^Last manual check')"
 check "json: failed manual check" "false 2 null" "$(st | jq -r '.manual_scan | .ok, .rc, .counts' | row)"
 check "plain: failed manual check does not touch protection" "$(grep '^Protection:' <<<"$P0")" "$("$HV" status | grep '^Protection:')"
-jq -n --arg t "$T/a$(printf '\033')[31mred$(printf '\a')" '{scope:"project",target:$t,stamp:"s",ok:true,rc:0,counts:{with_findings:0}}' > "$HIVEGUARD_MANUAL_SCAN"
+jq -n --arg t "$T/a$(printf '\033')[31mred$(printf '\a')" \
+  '{scope:"project",target:$t,started_epoch:1,finished_epoch:2,stamp:"s",ok:true,rc:0,counts:{folders:1,with_findings:0,no_sources:0}}' > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: control-byte fixture is a valid record" project "$(st | jq -r '.manual_scan.scope')"
 check "plain: control bytes in the target are replaced" "Last manual check (hiveguard scan): $T/a?[31mred? — s — no known issues" \
   "$("$HV" status | grep '^Last manual check')"
+# a damaged record (missing or mistyped field) reads as no record
+VALID='{"scope":"global","target":"global installs","started_epoch":10,"finished_epoch":20,"stamp":"s","ok":true,"rc":0,"counts":{"folders":2,"with_findings":0,"no_sources":1}}'
+printf '%s\n' "$VALID" > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: valid global record kept" "global|global installs|10|20|s|true|0|2|0|1" \
+  "$(st | jq -r '.manual_scan | .scope, .target, .started_epoch, .finished_epoch, .stamp, .ok, .rc, .counts.folders, .counts.with_findings, .counts.no_sources' | paste -sd'|' -)"
 jq -n '{scope:"global",target:"global installs"}' > "$HIVEGUARD_MANUAL_SCAN"
-check "manual_scan: missing subfields → null, keys present" "global null null 8" \
-  "$(st | jq -r '.manual_scan | .scope, .ok, .counts, (keys|length)' | row)"
+check "manual_scan: missing subfields → null" null "$(st | jq -c '.manual_scan')"
+check "plain: missing subfields → no human line" 0 "$("$HV" status | grep -c '^Last manual check')"
+jq '.rc="2"' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: string rc → null" null "$(st | jq -c '.manual_scan')"
+check "plain: string rc → no human line" 0 "$("$HV" status | grep -c '^Last manual check')"
+jq '.scope="other"' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: unknown scope → null" null "$(st | jq -c '.manual_scan')"
+jq '.started_epoch=10.5' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: float epoch → null" null "$(st | jq -c '.manual_scan')"
+jq '.ok="true"' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: string ok → null" null "$(st | jq -c '.manual_scan')"
+jq 'del(.counts.no_sources)' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: counts missing a key → counts null, rest present" "global true 0 null 8" \
+  "$(st | jq -r '.manual_scan | .scope, .ok, .rc, .counts, (keys|length)' | row)"
+check "plain: counts missing a key → line still shown" "Last manual check (hiveguard scan): global installs — s — no known issues" \
+  "$("$HV" status | grep '^Last manual check')"
+jq '.counts="x"' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: counts not an object → counts null" "true null" "$(st | jq -r '.manual_scan | .ok, .counts' | row)"
+jq '.ok=false | .rc=2' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: failed check drops counts" "false null" "$(st | jq -r '.manual_scan | .ok, .counts' | row)"
+jq '.extra="x" | .counts.more=1' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: extra keys not passed through" "counts finished_epoch ok rc scope stamp started_epoch target|folders no_sources with_findings" \
+  "$(st | jq -r '.manual_scan | (keys|join(" ")), (.counts|keys|join(" "))' | paste -sd'|' -)"
 printf '{broken' > "$HIVEGUARD_MANUAL_SCAN"
 check "manual_scan: garbage file → null" "null true" "$(st | jq -c '.manual_scan, has("manual_scan")' | row)"
 check "plain: garbage manual file → no human line" 0 "$("$HV" status | grep -c '^Last manual check')"

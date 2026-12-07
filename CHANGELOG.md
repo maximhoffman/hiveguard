@@ -13,7 +13,8 @@ adhere to [Semantic Versioning](https://semver.org/).
   (`HIVEGUARD_MANUAL_SCAN`), and `hiveguard status` prints it as its own line,
   "Last manual check (hiveguard scan): …". It does not count as the daily scan
   and does not change "Protection". `status --json` has a new key
-  `manual_scan` (schema stays 1; `null` when there is no record). A failure to
+  `manual_scan` (schema stays 1; `null` when there is no record, and a damaged
+  record with a missing or mistyped field reads as no record). A failure to
   write the record never changes what `hiveguard scan` prints or its exit code.
 
 ### Fixed
