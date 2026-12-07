@@ -42,6 +42,18 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **A reminder when a newer hiveguard release is out; `hiveguard update`
+  follows releases.** hiveguard never updates itself. The daily scan and
+  `hiveguard scan` look up the latest release at most once a day (one
+  `git ls-remote --tags`, no credentials, nothing about the machine sent).
+  While the installed version is older, every new interactive terminal prints
+  one line, `hiveguard: version X is out, you have Y — update: hiveguard
+  update`; the terminal only reads a small file. `hiveguard status` and
+  `hiveguard doctor` say the same. Switch the line off with
+  `update_reminder=0` in `~/.hiveguard/config` (or
+  `HIVEGUARD_UPDATE_REMINDER=0` for one shell). `hiveguard update` on a source
+  install now moves the clone to the latest release tag and never backwards;
+  `hiveguard update --main` is the former behaviour (the tip of `main`).
 - **The shell guard checks the packages named on `uv` and `uvx` commands.**
   `uv add`, `uv pip install`, `uv pip sync`, `uv tool install / run /
   upgrade`, `uvx` (the command's package or `--from`), `--with` on `uv run`,
