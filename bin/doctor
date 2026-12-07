@@ -86,6 +86,8 @@ sec()    { [ "$QUIET" -eq 1 ] && return 0; printf '\n%s▸ %s%s\n' "$C_B" "$1" "
 ok()     { [ "$QUIET" -eq 1 ] && return 0; printf '  %s✓%s %s\n' "$C_G" "$C_0" "$1"; }
 warn()   { WARN=1; [ "$QUIET" -eq 1 ] && return 0; printf '  %s!%s %s\n' "$C_Y" "$C_0" "$1"; }
 bad()    { FAIL=1; [ "$QUIET" -eq 1 ] && return 0; printf '  %s✖%s %s\n' "$C_R" "$C_0" "$1"; }
+# note: an explanation; changes neither the verdict nor the exit code
+note()   { [ "$QUIET" -eq 1 ] && return 0; printf '  %s·%s note: %s\n' "$C_D" "$C_0" "$1"; }
 fixed()  { [ "$QUIET" -eq 1 ] && return 0; printf '  %s✓%s fixed: %s\n' "$C_G" "$C_0" "$1"; }
 remedy() { [ "$QUIET" -eq 1 ] && return 0; printf '    %s→ %s%s\n' "$C_D" "$1" "$C_0"; }
 
@@ -354,8 +356,8 @@ if ! command -v jq >/dev/null 2>&1; then
   remedy "brew install jq"
 fi
 if [ ! -d "$LDIR" ]; then
-  warn "no list folder yet ($LDIR) — nothing is compared"
-  remedy "hiveguard list update   (or put your own files there)"
+  # the problem itself (nothing downloaded) is reported per dataset below
+  note "no list folder yet ($LDIR); the first download creates it, and your own files go there"
 elif [ ! -r "$LDIR" ] || [ ! -x "$LDIR" ]; then
   bad "the list folder $LDIR cannot be read"
 else
@@ -386,10 +388,12 @@ for eco in npm pypi; do
       remedy "hiveguard list update   (the daily scan refreshes it when it runs)"
     fi
   elif hg_list_download_on; then
-    warn "Datadog dataset, $eco: not downloaded"
-    remedy "hiveguard list update"
+    # never downloaded: installs are not compared with it, so a green
+    # verdict would claim a protection that is not there
+    bad "Datadog dataset, $eco: never downloaded — $eco installs are NOT compared with it"
+    remedy "hiveguard list update   (the daily scan and hiveguard scan also download it)"
   else
-    ok "Datadog dataset, $eco: not used (downloading is switched off)"
+    note "Datadog dataset, $eco: not used — you switched downloading off, so only your own files are compared"
   fi
   er="$(hg_list_state "$st" error)"
   [ -z "$er" ] || warn "Datadog dataset, $eco: the last download attempt failed: ${er//[[:cntrl:]]/?}"
@@ -548,7 +552,7 @@ AG_LINES="$(hg_agents_doctor_lines)"
 if [ -n "$AG_LINES" ] && [ "$QUIET" -ne 1 ]; then
   sec "AI coding agents (hiveguard's rules)"
   while IFS="$HG_AGENTS_TAB" read -r ag_l ag_m; do
-    if [ "$ag_l" = ok ]; then ok "$ag_m"; else printf '  %s·%s note: %s\n' "$C_D" "$C_0" "$ag_m"; fi
+    if [ "$ag_l" = ok ]; then ok "$ag_m"; else note "$ag_m"; fi
   done <<EOF
 $AG_LINES
 EOF
