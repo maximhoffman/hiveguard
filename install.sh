@@ -34,10 +34,26 @@
 # Enter = yes, n = no, or type other folders). A "no" is remembered, and
 # `hiveguard update` then does not ask again; a fresh install always asks.
 # Without a terminal nothing is scheduled; the command to do it is printed.
+#
+# `hiveguard configure` runs this script with HIVEGUARD_INSTALL_CONFIGURE=1
+# (configure mode): the same steps, questions and flags, without the file
+# part. Nothing is linked into ~/bin and no old link is removed (Homebrew, or
+# an earlier install, put the files in place); the shell guard line sources
+# the guard where it is (a Homebrew install: the stable opt path, not the
+# versioned Cellar one). Every successful run, in both modes, records the date
+# and version in ~/.hiveguard/configured (doctor reads it for a Homebrew
+# install); a failure to write it never fails the run.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")" && pwd)"
 BIN="$HOME/bin"
+CONFIGURE=0; [ "${HIVEGUARD_INSTALL_CONFIGURE:-0}" = 1 ] && CONFIGURE=1
+INSTALL_METHOD=git
+if [ -f "$REPO/VERSION" ] && grep -q '^method=brew$' "$REPO/VERSION" 2>/dev/null; then
+  INSTALL_METHOD=brew
+fi
+# How to run these steps again, for the messages.
+if [ "$CONFIGURE" -eq 1 ]; then RERUN="hiveguard configure"; else RERUN="$REPO/install.sh"; fi
 HOUR=10; MIN=0; WANT_AGENT=1; WANT_STRICT=""; WANT_WIRE=""; WANT_AGENT_RULES=""; WANT_LIST=1
 
 while [ $# -gt 0 ]; do
@@ -67,6 +83,40 @@ warn() { printf '  \033[33m! %s\033[0m\n' "$1"; }
 # shellcheck source=bin/shell-wire.sh
 . "$REPO/bin/shell-wire.sh"
 hg_wire_setup
+
+# The guard file the profile line sources. A normal install: hiveguard's link
+# in ~/bin (made at step 3). Configure mode links nothing, so it names the
+# guard where it is: a Homebrew install's stable opt path (derived from this
+# script's Cellar or opt path, the same rule as bin/agent-rules.sh), else the
+# ~/bin link when an earlier install made it, else the checkout's own file.
+configure_guard_path() {
+  local prefix=""
+  if [ "$INSTALL_METHOD" = brew ]; then
+    case "$REPO" in
+      */Cellar/hiveguard/*/libexec) prefix="${REPO%%/Cellar/hiveguard/*}" ;;
+      */opt/hiveguard/libexec) prefix="${REPO%/opt/hiveguard/libexec}" ;;
+    esac
+    if [ -n "$prefix" ] && [ -e "$prefix/opt/hiveguard/libexec/bin/hiveguard-guard.sh" ]; then
+      printf '%s' "$prefix/opt/hiveguard/libexec/bin/hiveguard-guard.sh"; return 0
+    fi
+  elif [ -e "$BIN/hiveguard-guard.sh" ]; then
+    printf '%s' "$BIN/hiveguard-guard.sh"; return 0
+  fi
+  printf '%s' "$REPO/bin/hiveguard-guard.sh"
+}
+GUARD="$BIN/hiveguard-guard.sh"
+WIRE_UNSAFE=0
+if [ "$CONFIGURE" -eq 1 ]; then
+  GUARD="$(configure_guard_path)"
+  if [ "$GUARD" != "$BIN/hiveguard-guard.sh" ]; then
+    # A real path, written literally; no PATH line (the command is not in ~/bin).
+    case "$HG_WIRE_FILE" in
+      */.profile) HG_WIRE_LINES="[ -n \"\${BASH_VERSION:-}\" ] && . \"$GUARD\"" ;;
+      *) HG_WIRE_LINES="source \"$GUARD\"" ;;
+    esac
+    case "$GUARD" in *'"'*|*'$'*|*'`'*|*'\'*|*$'\n'*) WIRE_UNSAFE=1 ;; esac
+  fi
+fi
 # The list's folder and state readers (hg_list_dir, hg_list_state,
 # hg_list_age) and the bounded run (run_bounded) for the download step.
 # shellcheck source=bin/add-catalogue.sh
@@ -113,7 +163,11 @@ wire_loud_warning() {
 $HG_WIRE_LINES
 EOF
   if [ "${HG_WIRE_STATE:-}" = none ]; then
-    printf '!!\n!!  Or let the installer add them:  %s/install.sh --wire-shell\n' "$REPO"
+    if [ "$CONFIGURE" -eq 1 ]; then
+      printf '!!\n!!  Or let hiveguard add them:  hiveguard configure --wire-shell\n'
+    else
+      printf '!!\n!!  Or let the installer add them:  %s/install.sh --wire-shell\n' "$REPO"
+    fi
   fi
   printf '%s\033[0m\n' "$bar"
 }
@@ -209,7 +263,11 @@ need osv-scanner
 want gh "hiveguard brew uses it for release notes"
 
 if [ -n "$REQ_FIX" ]; then
-  echo; warn "A required tool is missing; nothing was linked. Install it, then re-run $REPO/install.sh:"
+  if [ "$CONFIGURE" -eq 1 ]; then
+    echo; warn "A required tool is missing; nothing was set up. Install it, then re-run: $RERUN"
+  else
+    echo; warn "A required tool is missing; nothing was linked. Install it, then re-run $RERUN:"
+  fi
   printf '%s' "$REQ_FIX"
   exit 1
 fi
@@ -217,11 +275,16 @@ fi
 # ── 2. symlink the CLI into ~/bin ───────────────────────────────────────────
 # hiveguard is the single entry point; add/scan/daily/brew are subcommands, so
 # only hiveguard (plus the short alias hvg) goes on PATH.
-say "Linking hiveguard into $BIN"
-mkdir -p "$BIN" "$HOME/.hiveguard"
+# Configure mode (hiveguard configure) skips this step: no link is made or
+# removed. Both modes make ~/.hiveguard and record the installed release.
+mkdir -p "$HOME/.hiveguard"
 # The installed release, for the shell guard's update reminder (it reads a
 # file instead of running git in every new terminal). No network.
 "$REPO/bin/release-check" record-installed </dev/null >/dev/null 2>&1 || true
+
+link_into_bin() {
+say "Linking hiveguard into $BIN"
+mkdir -p "$BIN"
 
 target="$BIN/hiveguard"
 if [ -e "$target" ] && [ ! -L "$target" ]; then
@@ -262,6 +325,8 @@ case ":$PATH:" in
   *) warn "$BIN is NOT on your PATH — commands resolve only by full path until your shell profile has:"
      echo "     export PATH=\"\$HOME/bin:\$PATH\"    (the shell guard step below adds it with the guard)" ;;
 esac
+}
+[ "$CONFIGURE" -eq 1 ] || link_into_bin
 
 # ── 3. shell guard (install-time check) ─────────────────────────────────────
 # hiveguard's own guard: npm, pnpm, yarn, bun, pip / pip3 / python -m pip,
@@ -275,10 +340,15 @@ esac
 # update` sets HIVEGUARD_INSTALL_FROM_UPDATE=1) never asks: it writes only
 # with --wire-shell. The user's own lines are never rewritten or reordered.
 say "Shell guard (install-time check)"
-GUARD="$BIN/hiveguard-guard.sh"
-ln -sf "$REPO/bin/hiveguard-guard.sh" "$GUARD"; ok "guard → $GUARD"
 OLD_LINK="$BIN/bumblebee-guard.sh"
-if [ -L "$OLD_LINK" ]; then
+if [ "$CONFIGURE" -eq 1 ]; then
+  ok "guard: $GUARD"
+else
+  ln -sf "$REPO/bin/hiveguard-guard.sh" "$GUARD"; ok "guard → $GUARD"
+fi
+if [ "$CONFIGURE" -eq 1 ]; then
+  :   # configure mode makes no link (also not the former name's)
+elif [ -L "$OLD_LINK" ]; then
   ln -sf "$REPO/bin/bumblebee-guard.sh" "$OLD_LINK"
   ok "the guard's former file name still works → $OLD_LINK"
 elif [ ! -e "$OLD_LINK" ] && case $'\n'"$(hg_wire_old_paths)"$'\n' in *$'\n'"$OLD_LINK"$'\n'*) true ;; *) false ;; esac; then
@@ -331,6 +401,8 @@ if [ "$HG_WIRE_STATE" = none ]; then
   wire_answer=0
   if grep -qxF "$HG_WIRE_BEGIN" "$HG_WIRE_FILE" 2>/dev/null; then
     WIRE_RESULT="$HG_WIRE_FILE has hiveguard's block, but no line in it sources the guard; the installer does not add a second block."
+  elif [ "$WIRE_UNSAFE" -eq 1 ]; then
+    WIRE_RESULT="hiveguard's folder ($GUARD) contains a character that a shell reads specially (\", \$, \`, \\ or a line break), so nothing was written; add a line that sources it yourself."
   elif [ -n "$WANT_WIRE" ]; then
     wire_answer="$WANT_WIRE"
     [ "$WANT_WIRE" -eq 1 ] || WIRE_RESULT="You chose --no-wire-shell, so nothing was written."
@@ -618,6 +690,38 @@ else
       ok "list of compromised packages downloaded: $counts (the Datadog dataset)"
     fi
   fi
+fi
+
+# ── 6. record that the setup ran ────────────────────────────────────────────
+# ~/.hiveguard/configured: the date and version of the last successful run
+# (install or configure). doctor reads it for a Homebrew install, where the
+# install itself runs none of these steps. Written atomically (a temp file in
+# the same folder, then mv); a failure is one line and never fails the run.
+installed_version() {
+  local v=""
+  if [ "$INSTALL_METHOD" = brew ]; then
+    v="$(sed -n 's/^version=//p' "$REPO/VERSION" 2>/dev/null | head -n1)" || v=""
+  elif [ -e "$REPO/.git" ]; then
+    v="$(git -C "$REPO" describe --tags --always --dirty 2>/dev/null)" || v=""
+  fi
+  printf '%s' "${v:-unknown}"
+}
+write_configured() {
+  local d="$HOME/.hiveguard" m tmp
+  m="$d/configured"
+  [ -d "$m" ] && return 1          # mv would put the file inside it
+  mkdir -p "$d" 2>/dev/null || return 1
+  tmp="$(mktemp "$d/.configured.XXXXXX" 2>/dev/null)" || return 1
+  if printf 'date=%s\nversion=%s\nmethod=%s\n' "$(date '+%Y-%m-%d %H:%M')" \
+       "$(installed_version)" "$INSTALL_METHOD" > "$tmp" 2>/dev/null \
+     && mv -f "$tmp" "$m" 2>/dev/null; then
+    return 0
+  fi
+  rm -f "$tmp" 2>/dev/null || true
+  return 1
+}
+if ! write_configured; then
+  warn "could not record the setup in $HOME/.hiveguard/configured; hiveguard doctor may keep suggesting: hiveguard configure"
 fi
 
 echo; say "Done. Try:  hiveguard add npm left-pad --check-only   (or: hvg brew)"
