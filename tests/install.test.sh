@@ -709,7 +709,7 @@ run_lu() {  # name → OUT, RC
   export HOME="$T/l.$1"; mkdir -p "$HOME"
   OUT="$(SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin PATH="$T/stubs.l:$T/sys" \
     HIVEGUARD_INSTALL_SEARCH_DIRS="$T/empty" CURL_MODE="${CURL_MODE:-ok}" \
-    "$T/upd/bin/hiveguard" update --no-agent --no-strict --wire-shell </dev/null 2>&1)"; RC=$?
+    "$T/upd/bin/hiveguard" update --main --no-agent --no-strict --wire-shell </dev/null 2>&1)"; RC=$?
 }
 n0="$(curl_calls)"
 run_lu upd
