@@ -157,6 +157,14 @@ adhere to [Semantic Versioning](https://semver.org/).
   errors and print "done" even when nothing had been checked. It now prints
   the failure and exits 1. A scanner exit of 1 (vulnerabilities found) or 128
   (no package sources) is still an answer.
+- **The test suites can no longer delete the folder they are run from.** When
+  the temp folder could not be made (for example `TMPDIR` pointing at a missing
+  folder), a suite used the current folder as its sandbox and removed it at
+  exit. Every suite now makes and removes its sandbox through one helper,
+  `tests/sandbox.sh`: it stops before creating anything when in doubt, and
+  removes only the folder it made, after checking it again.
+  `tests/sandbox-safety.test.sh` proves it in bash and zsh. `hiveguard list
+  update` also refuses a temp folder name that comes back empty.
 
 ### Removed
 
