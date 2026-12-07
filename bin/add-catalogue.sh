@@ -207,9 +207,10 @@ hg_cat_extra() {
 # normal form where that is exact (case; a leading v; leading zeros of each
 # number; the - _ . separators around a pre-, post- or dev-release; the
 # spellings alpha beta c pre preview rev r; an implicit number 0; a local
-# part's separators), or "" when v is not a PEP 440 version. Trailing zeros of
-# the release are kept (1.0 stays 1.0): the uv.lock check adds those forms
-# itself. No numeric conversion (large numbers stay text).
+# part's separators; trailing zeros of the release, as PEP 440 compares
+# releases zero-padded: 1, 1.0 and 1.00.0 are all 1, 1.0.0rc1 is 1rc1), or ""
+# when v is not a PEP 440 version. Used on both sides of a comparison, never
+# shown. No numeric conversion (large numbers stay text).
 _hg_pep440_awk() {
   printf '%s\n' '
 function _p4n(x) { sub(/^0+/, "", x); return (x == "") ? "0" : x }
@@ -226,7 +227,9 @@ function pep440(v,   s, o, e, i, n, a, l, num, loc) {
   if (match(s, /^[0-9]+!/)) { e = _p4n(substr(s, 1, RLENGTH - 1)); s = substr(s, RLENGTH + 1); if (e != "0") o = e "!" }
   if (!match(s, /^[0-9]+(\.[0-9]+)*/)) return ""
   n = split(substr(s, 1, RLENGTH), a, "."); s = substr(s, RLENGTH + 1)
-  for (i = 1; i <= n; i++) o = o (i > 1 ? "." : "") _p4n(a[i])
+  for (i = 1; i <= n; i++) a[i] = _p4n(a[i])
+  while (n > 1 && a[n] == "0") n--
+  for (i = 1; i <= n; i++) o = o (i > 1 ? "." : "") a[i]
   if (match(s, /^[-_.]?(alpha|beta|preview|pre|rc|a|b|c)([-_.]?[0-9]+)?/)) {
     l = substr(s, 1, RLENGTH); s = substr(s, RLENGTH + 1)
     num = l; gsub(/[^0-9]/, "", num); gsub(/[^a-z]/, "", l)

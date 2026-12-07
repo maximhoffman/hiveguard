@@ -1329,3 +1329,59 @@ cached; refuse more rather than parse more TOML.
   detected (names only).
 - Tests: tests/guard-uv-lock.test.sh, 311 checks per shell (622 over bash
   and zsh).
+
+## Shell guard uv.lock check, wave 3 (third review; owner decision 7 Dec 2026 19:10)
+
+Owner decision: narrow the promise. The guard no longer predicts whether uv
+will update the lock before it installs. It checks the lock as it is on disk.
+- A listed entry (name + version) stops the command (exit 2) in every mode.
+- Green only in strict mode: `--frozen` / `--locked` (or `UV_FROZEN` /
+  `UV_LOCKED`), the lock read completely and the workspace settled. A clean
+  strict `uv run` stays silent.
+- Ordinary mode, clean lock: one dim line, cached like the green verdict
+  (`uv run`: once per shell): `hiveguard: uv.lock checked, none of N
+  packages listed; uv may update the lock before installing, and what it
+  adds is not checked (exactly this lock: uv sync --locked)`.
+- What uv adds by re-locking is not checked; `--frozen` / `--locked` and
+  `hiveguard add uv` are the complete ways (README, "Not covered").
+
+Removed (deleted, not disabled), with their signature inputs and tests:
+- the declared-names-vs-lock comparison (project, root, members) and the
+  "member the lock does not list yet" line;
+- the config scan: uv.toml up the tree, `[tool.uv]` resolver keys, the
+  user's and system uv.toml, XDG folders in the cache key;
+- the re-resolving options and settings (`--upgrade`, `-P`, indexes,
+  `--config-file`, `UV_CONFIG_FILE`, `UV_*` resolver variables) and the
+  never-cached rule for them; `UV_WORKING_DIRECTORY` still picks the
+  project, nothing more;
+- sources / index handling (third review SHOULD 1);
+- the refusal of any `"""` in a pyproject.toml (SHOULD 3): multi-line
+  strings are now skipped by the reader, their text never read as keys;
+- the "without a version" note for local projects: an editable, virtual or
+  directory entry with no version (a dynamic one) is fine (SHOULD 2);
+- the trailing-zero forms built in the uv.lock check and in the pip names
+  check: PEP 440 folding now drops trailing release zeros on both sides
+  (`1` = `1.0` = `1.0.0`, `1.0rc1` = `1rc1`, `2.0.post1` = `2.post1`,
+  epochs too), so one rule covers every form (old SHOULD 2). A pip
+  `==1.0.0` against a listed `1.0` is now stopped by the guard's first
+  check, before pip computes a plan.
+
+Fixed:
+- MUST 1: an unreadable pyproject.toml no longer ends the search for the
+  workspace root. The walk goes on up; when membership cannot be settled,
+  every uv.lock from the project up to the root is checked and the line is
+  never green (strict: "partly checked: … the workspace could not be
+  determined"; ordinary: the dim line).
+- SHOULD 4: the cache record is the line that starts with the whole key,
+  not the first line that holds it (`/a`'s key inside `/x/a`'s).
+- SHOULD 5: the `run:--no_workspace` typo removed (also from the names
+  check's no-value option list, which already had `--no-workspace`).
+- The cache key is now three TAB-separated parts: folder, strict, list.
+
+Times after the wave (bench 5), bash / zsh: 300 packages, first run 252 /
+160 ms, cached 22 / 17 ms, `uv sync` 159 / 169 ms; 3,000 packages, first
+run 260 / 272 ms, cached 23 / 19 ms, `uv sync` 274 / 268 ms; outside a
+project 9.0 / 7.6 ms against 7.2 / 7.1 ms plain.
+
+Lines: bin/ +233 / -398; tests/guard-uv-lock.test.sh 295 checks per shell
+(590 over bash and zsh).

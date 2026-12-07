@@ -60,8 +60,8 @@ done
 # fill_cache — 199 other projects' verdicts, so the lookup reads a full cache
 fill_cache() {
   mkdir -p "$HOME/.hiveguard"
-  # the key as the guard writes it: folder, frozen, list, user config folder, config dirs (TAB-separated)
-  LC_ALL=C awk -v sb="$SB" -v h="$HOME" 'BEGIN { for (i = 0; i < 199; i++) printf "%s/other-%d\t0\t%s/list\t%s/.config\t\t/x:1:2:3;\tclean\t\t%s/other-%d/uv.lock\n", sb, i, sb, h, sb, i }' > "$CACHE"
+  # the key as the guard writes it: folder, frozen, list (TAB-separated)
+  LC_ALL=C awk -v sb="$SB" 'BEGIN { for (i = 0; i < 199; i++) printf "%s/other-%d\t0\t%s/list\t/x:1:2:3;\tclean\t\t%s/other-%d/uv.lock\n", sb, i, sb, sb, i }' > "$CACHE"
 }
 
 # ms <shell> <dir> <setup> <command> — mean milliseconds per run of <command>

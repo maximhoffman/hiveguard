@@ -43,13 +43,15 @@
 #                         as not checked.
 #   uv sync, uv run       the project's whole uv.lock, before uv runs (owner
 #                         decision, 7 Dec 2026): a listed package stops the
-#                         command (exit 2). A clean `uv sync` says so in one
-#                         green line, a clean `uv run` says nothing (its
-#                         verdict is kept per lock, so a repeat costs one
-#                         stat). A lock that does not hold a name
-#                         pyproject.toml declares (without --frozen/--locked),
-#                         a uv config that may re-resolve, git/URL entries or
-#                         no uv.lock yet: one yellow line. Outside a project,
+#                         command (exit 2). The lock is checked as it is on
+#                         disk; what uv adds by updating it is not. With
+#                         --frozen/--locked a clean `uv sync` says so in one
+#                         green line and a clean `uv run` says nothing;
+#                         without them one dim line (`uv run`: once per
+#                         shell). Verdicts are kept per lock, so a repeat
+#                         costs one stat. git/URL entries, an unsettled
+#                         workspace (strict) or no uv.lock yet: one yellow
+#                         line. Outside a project,
 #                         and where uv installs nothing from the lock
 #                         (--no-sync, --no-project), silent, with no process
 #                         started first; so are other commands that name no
@@ -570,10 +572,12 @@ _hg_guard_uv_wants() {
 # --dry-run | --check | --script`, --help, and UV_NO_SYNC / UV_NO_PROJECT set
 # true. The folder uv starts in is taken as the system resolves it (symlinks
 # followed), as uv does. Outside a project (no pyproject.toml from there up to
-# /) nothing is looked at beyond those tests. An option or UV_* setting that
-# lets uv re-resolve the lock (--upgrade, an index, a resolver choice) gives
-# "partly checked" and is never served from or kept in the cache. A clean
-# `uv run` says nothing; its verdict is kept per lock (path, size, time, inode
+# /) nothing is looked at beyond those tests. The lock is checked as it is on
+# disk: whether uv will update it first is not predicted (owner decision, 7 Dec
+# 2026), so the green line is only for --frozen / --locked (UV_FROZEN /
+# UV_LOCKED), where uv installs exactly the lock; without them a clean lock is
+# one dim line. A clean strict `uv run` says nothing, an ordinary one its dim
+# line once per shell; the verdict is kept per lock (path, size, time, inode
 # of every file it rests on: the list's files and the checking code too) in
 # HIVEGUARD_UV_LOCK_CACHE (~/.hiveguard/guard-uv-locks.tsv), so an unchanged
 # project costs one `grep` and one `stat` per run. A listed verdict is never
@@ -653,15 +657,10 @@ _hg_guard_uv_inline() {
 }
 # _hg_guard_uv_long <option word> — a long option of uv (global, sync, run):
 # HG_UVL_SKIP=1 when it takes the next word as its value (uv 0.13's option
-# tables), and HG_UVL_RELOCK set to its name when it lets uv re-resolve the
-# lock.
+# tables).
 _hg_guard_uv_long() {
   local n="${1%%=*}"
   HG_UVL_SKIP=""
-  case "$n" in
-    --upgrade|--upgrade-package|--upgrade-group|--resolution|--prerelease|--prerelease-package|--exclude-newer|--exclude-newer-package|--index|--default-index|--index-url|--extra-index-url|--find-links|--fork-strategy|--no-sources|--no-sources-package|--no-index|--index-strategy|--config-file)
-      HG_UVL_RELOCK="${HG_UVL_RELOCK:-$n}" ;;
-  esac
   case "$1" in *=*) return 0 ;; esac
   case "$n" in
     --allow-insecure-host|--trusted-host|--cache-dir|--color|--config-file|--config-setting|--config-settings|--config-settings-package|--default-index|--env-file|--exclude-newer|--exclude-newer-package|--extra|--extra-index-url|--find-links|--fork-strategy|--group|--index|--index-strategy|--index-url|--keyring-provider|--link-mode|--no-binary-package|--no-build-isolation-package|--no-build-package|--no-editable-package|--no-extra|--no-group|--no-install-package|--no-sources-package|--only-group|--output-format|--package|--prerelease|--prerelease-package|--python|--python-platform|--refresh-package|--reinstall-package|--resolution|--upgrade-group|--upgrade-package|--with|--with-editable|--with-requirements)
@@ -671,8 +670,8 @@ _hg_guard_uv_long() {
 }
 # _hg_guard_uv_short <letters> — a bundle of uv's short options (without the
 # dash): no-value letters, then at most one that takes a value (the rest of
-# the word, or the next word: HG_UVL_SKIP=1). U, P, f, i let uv re-resolve
-# the lock (HG_UVL_RELOCK). 1 for -h / -V, 3 for -s (run: a script).
+# the word, or the next word: HG_UVL_SKIP=1). 1 for -h / -V, 3 for -s (run:
+# a script).
 _hg_guard_uv_short() {
   local s="$1" c
   HG_UVL_SKIP=""
@@ -681,9 +680,7 @@ _hg_guard_uv_short() {
     case "$c" in
       h|V) return 1 ;;
       s) return 3 ;;
-      U) HG_UVL_RELOCK="${HG_UVL_RELOCK:--U}" ;;
-      P|f|i) HG_UVL_RELOCK="${HG_UVL_RELOCK:--$c}"; [ -n "$s" ] || HG_UVL_SKIP=1; return 0 ;;
-      C|p|w) [ -n "$s" ] || HG_UVL_SKIP=1; return 0 ;;
+      C|P|f|i|p|w) [ -n "$s" ] || HG_UVL_SKIP=1; return 0 ;;
     esac
   done
   return 0
@@ -691,13 +688,13 @@ _hg_guard_uv_short() {
 # _hg_guard_uv_lock_wants <uv arguments…> — 0 when the command is a `uv sync`
 # or `uv run` that installs from a project found on disk. Sets HG_UVL_SUB,
 # HG_UVL_D0 (the first folder with a pyproject.toml, from where uv starts
-# upward; physical), HG_UVL_FROZEN (1 with --frozen / --locked),
-# HG_UVL_RELOCK (an option or setting that lets uv re-resolve the lock; empty
-# with --frozen) and HG_UVL_KEY. Only string and file tests: a pass-through
-# starts no process (bash: one `cd -P` when the folder holds a symlink).
+# upward; physical), HG_UVL_FROZEN (1 with --frozen / --locked / UV_FROZEN /
+# UV_LOCKED: strict) and HG_UVL_KEY. Only string and file tests: a
+# pass-through starts no process (bash: one `cd -P` when the folder holds a
+# symlink).
 _hg_guard_uv_lock_wants() {
-  local a sub="" dir="" proj="" skip="" frozen=0 hard=0 cmd="" r s d base list
-  HG_UVL_SUB=""; HG_UVL_D0=""; HG_UVL_FROZEN=0; HG_UVL_KEY=""; HG_UVL_RELOCK=""; HG_UVL_SCRIPT=""
+  local a sub="" dir="" proj="" skip="" frozen=0 cmd="" r s d base list
+  HG_UVL_SUB=""; HG_UVL_D0=""; HG_UVL_FROZEN=0; HG_UVL_KEY=""; HG_UVL_SCRIPT=""
   # global options, then the subcommand word
   while [ $# -gt 0 ]; do
     a="$1"; shift
@@ -735,9 +732,8 @@ _hg_guard_uv_lock_wants() {
     case "$sub:$a" in
       *:--) [ "$sub" = run ] && cmd="${1-}"; break ;;
       sync:--script|sync:--script=*|run:--script) HG_UVL_SCRIPT=1; return 1 ;;
-      *:-h|*:--help|sync:--dry-run|sync:--check|run:--no-sync|run:--no-project|run:--no_workspace) return 1 ;;
-      *:--frozen) frozen=1; hard=1 ;;
-      *:--locked) frozen=1 ;;
+      *:-h|*:--help|sync:--dry-run|sync:--check|run:--no-sync|run:--no-project) return 1 ;;
+      *:--frozen|*:--locked) frozen=1 ;;
       *:--directory) skip=dir ;;
       *:--directory=*) dir="${a#*=}" ;;
       *:--project) skip=proj ;;
@@ -751,34 +747,11 @@ _hg_guard_uv_lock_wants() {
     esac
   done
   [ -n "$skip" ] && [ "$skip" != 1 ] && return 1          # --directory with no value: uv's error
-  _hg_guard_uv_true "${UV_FROZEN-}" && { frozen=1; hard=1; }
+  _hg_guard_uv_true "${UV_FROZEN-}" && frozen=1
   _hg_guard_uv_true "${UV_LOCKED-}" && frozen=1
-  # UV_* settings that let uv re-resolve the lock
-  if [ -z "$HG_UVL_RELOCK" ]; then
-    if _hg_guard_uv_true "${UV_UPGRADE-}"; then HG_UVL_RELOCK=UV_UPGRADE
-    elif _hg_guard_uv_true "${UV_NO_SOURCES-}"; then HG_UVL_RELOCK=UV_NO_SOURCES
-    elif [ -n "${UV_UPGRADE_PACKAGE-}" ]; then HG_UVL_RELOCK=UV_UPGRADE_PACKAGE
-    elif [ -n "${UV_RESOLUTION-}" ]; then HG_UVL_RELOCK=UV_RESOLUTION
-    elif [ -n "${UV_PRERELEASE-}" ]; then HG_UVL_RELOCK=UV_PRERELEASE
-    elif [ -n "${UV_EXCLUDE_NEWER-}" ]; then HG_UVL_RELOCK=UV_EXCLUDE_NEWER
-    elif [ -n "${UV_INDEX-}" ]; then HG_UVL_RELOCK=UV_INDEX
-    elif [ -n "${UV_DEFAULT_INDEX-}" ]; then HG_UVL_RELOCK=UV_DEFAULT_INDEX
-    elif [ -n "${UV_INDEX_URL-}" ]; then HG_UVL_RELOCK=UV_INDEX_URL
-    elif [ -n "${UV_EXTRA_INDEX_URL-}" ]; then HG_UVL_RELOCK=UV_EXTRA_INDEX_URL
-    elif [ -n "${UV_FIND_LINKS-}" ]; then HG_UVL_RELOCK=UV_FIND_LINKS
-    elif [ -n "${UV_INDEX_STRATEGY-}" ]; then HG_UVL_RELOCK=UV_INDEX_STRATEGY
-    elif [ -n "${UV_CONSTRAINT-}" ]; then HG_UVL_RELOCK=UV_CONSTRAINT
-    elif [ -n "${UV_OVERRIDE-}" ]; then HG_UVL_RELOCK=UV_OVERRIDE
-    elif [ -n "${UV_CONFIG_FILE-}" ]; then HG_UVL_RELOCK=UV_CONFIG_FILE
-    fi
-  fi
-  [ "$hard" = 1 ] && HG_UVL_RELOCK=""
   [ -n "$proj" ] || proj="${UV_PROJECT-}"
-  # UV_WORKING_DIRECTORY read as --directory (whether this uv reads it is not
-  # known here: the check says so, never green, never cached)
-  if [ -z "$dir" ] && [ -n "${UV_WORKING_DIRECTORY-}" ]; then
-    dir="$UV_WORKING_DIRECTORY"; HG_UVL_RELOCK="${HG_UVL_RELOCK:-UV_WORKING_DIRECTORY}"
-  fi
+  # UV_WORKING_DIRECTORY read as --directory
+  [ -n "$dir" ] || dir="${UV_WORKING_DIRECTORY-}"
   # where uv starts, as the system resolves it: --directory (from here),
   # then --project (from there)
   if [ -n "${ZSH_VERSION-}" ]; then base="${PWD:A}"; else _hg_guard_uv_phys "$PWD" /; base="$HG_UVL_P"; fi
@@ -801,9 +774,9 @@ _hg_guard_uv_lock_wants() {
   case "$list" in /*) ;; *) list="$PWD/$list" ;; esac
   HG_UVL_SUB="$sub"; HG_UVL_FROZEN="$frozen"
   r=$'\t'
-  HG_UVL_KEY="$HG_UVL_D0$r$frozen$r$list$r${XDG_CONFIG_HOME:-$HOME/.config}$r${XDG_CONFIG_DIRS-}"
+  HG_UVL_KEY="$HG_UVL_D0$r$frozen$r$list"
   # its parts TAB-separated: a part that holds a TAB or a newline, no cache
-  case "$HG_UVL_D0$list${XDG_CONFIG_HOME-}${XDG_CONFIG_DIRS-}$HOME" in *$'\t'*|*$'\n'*|*$'\r'*) HG_UVL_KEY="" ;; esac
+  case "$HG_UVL_D0$list" in *$'\t'*|*$'\n'*|*$'\r'*) HG_UVL_KEY="" ;; esac
   return 0
 }
 # _hg_guard_uv_stat <files…> — HG_UVL_STAT: one line naming each file present
@@ -823,19 +796,20 @@ _hg_guard_uv_stat() {
 }
 # _hg_guard_uv_cached — 0 when the cache holds a verdict for HG_UVL_KEY whose
 # files are unchanged (then said as it needs to be); 1 for a full check. The
-# record is found by one `grep -F -m 1` (a full cache is read by grep, not
-# line by line by the shell).
+# lines holding the key are found by one `grep -F` (a full cache is read by
+# grep, not line by line by the shell); the record is the one that STARTS
+# with it (the key of /a is also inside the key of /x/a).
 _hg_guard_uv_cached() {
-  local f="${HIVEGUARD_UV_LOCK_CACHE:-$HOME/.hiveguard/guard-uv-locks.tsv}" t=$'\t' line rest sig code short p
-  [ -n "$HG_UVL_KEY" ] && [ -z "$HG_UVL_RELOCK" ] && [ -f "$f" ] && [ -r "$f" ] || return 1
-  line="$(command grep -F -m 1 -e "$HG_UVL_KEY$t" -- "$f" 2>/dev/null)" || return 1
-  case "$line" in "$HG_UVL_KEY$t"*) ;; *) return 1 ;; esac
-  rest="${line#"$HG_UVL_KEY$t"}"
+  local f="${HIVEGUARD_UV_LOCK_CACHE:-$HOME/.hiveguard/guard-uv-locks.tsv}" t=$'\t' n=$'\n' line rest sig code short p
+  [ -n "$HG_UVL_KEY" ] && [ -f "$f" ] && [ -r "$f" ] || return 1
+  line="$n$(command grep -F -e "$HG_UVL_KEY$t" -- "$f" 2>/dev/null)" || return 1
+  case "$line" in *"$n$HG_UVL_KEY$t"*) ;; *) return 1 ;; esac
+  rest="${line#*"$n$HG_UVL_KEY$t"}"; rest="${rest%%"$n"*}"
   case "$rest" in *"$t"*"$t"*"$t"?*) ;; *) return 1 ;; esac
   sig="${rest%%"$t"*}"; rest="${rest#*"$t"}"
   code="${rest%%"$t"*}"; rest="${rest#*"$t"}"
   short="${rest%%"$t"*}"; rest="${rest#*"$t"}"
-  case "$code" in clean|none|partial|nolock) ;; *) return 1 ;; esac
+  case "$code" in clean|info|none|partial|nolock) ;; *) return 1 ;; esac
   [ -n "$sig" ] || return 1
   set --
   if [ -n "${ZSH_VERSION-}" ]; then
@@ -854,7 +828,8 @@ _hg_guard_uv_cached() {
   _hg_guard_uv_stat "$@"
   [ "$HG_UVL_STAT" = "$sig" ] || return 1
   case "$code" in
-    partial|nolock)
+    info|partial|nolock)
+      # said once per shell (info: the ordinary dim line; the rest: short)
       [ -n "$short" ] || return 1
       _hg_guard_seen "$short" && return 0
       _hg_guard_dim "$short"
@@ -869,7 +844,7 @@ _hg_guard_uv_lock() {
   if [ "$HG_UVL_SUB" = run ] && [ -x "$HG_GUARD_DIR/compromised-list" ]; then
     _hg_guard_uv_cached && return 0
   fi
-  _hg_guard_list check-uv-lock "$HG_UVL_SUB" "$HG_UVL_D0" "$HG_UVL_FROZEN" "$HG_UVL_KEY" "$HG_UVL_RELOCK" < /dev/null
+  _hg_guard_list check-uv-lock "$HG_UVL_SUB" "$HG_UVL_D0" "$HG_UVL_FROZEN" "$HG_UVL_KEY" < /dev/null
 }
 
 _hg_guard_uv() {
