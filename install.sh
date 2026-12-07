@@ -115,9 +115,17 @@ list_loud_warning() {
   local l
   printf '\n\033[1;31m%s\n' "$bar"
   printf '==  hiveguard: the list of compromised packages was NOT downloaded'
-  case "$LIST_MISSING" in *,*|"") printf '.\n' ;; *) printf ' (%s).\n' "$LIST_MISSING" ;; esac
-  printf '==  Package installs are NOT checked against the downloaded datasets\n'
-  printf '==  (the Datadog dataset of malicious npm and PyPI packages) until it is.\n'
+  case "$LIST_MISSING" in
+    *,*|"")
+      printf '.\n'
+      printf '==  Package installs are NOT checked against the downloaded datasets\n'
+      printf '==  (the Datadog dataset of malicious npm and PyPI packages) until it is.\n' ;;
+    *)
+      printf ' (%s).\n' "$LIST_MISSING"
+      case "$LIST_MISSING" in pypi) l=PyPI ;; *) l="$LIST_MISSING" ;; esac
+      printf '==  %s installs are NOT checked against the downloaded Datadog dataset\n' "$l"
+      printf '==  of malicious %s packages until it is.\n' "$l" ;;
+  esac
   while IFS= read -r l; do [ -n "$l" ] && printf '==  Why: %s\n' "$l"; done <<EOF
 $LIST_RESULT
 EOF
@@ -387,28 +395,75 @@ fi
 # is also bounded (HIVEGUARD_INSTALL_LIST_TIMEOUT seconds, default 300), and a
 # call that is cut off leaves no partial file. A failure never changes the
 # installer's exit code: the statement is printed by wire_final, before the
-# not-connected warning.
-list_counts() {  # <downloaded folder> — sets counts ("npm N entries, pypi M entries") and LIST_MISSING
-  local eco s="" n
+# not-connected warning. Ctrl-C (or TERM) during the download stops its
+# processes (a child started with & in a script ignores SIGINT, so it would
+# not stop by itself), keeps the previous copy, and ends the installer with
+# 130 (143) after the usual closing warnings.
+#
+# list_counts <downloaded folder> — sets counts ("npm N entries, pypi M
+# entries"), counts_aged (each with "(downloaded <age>)", from its own state)
+# and LIST_MISSING (the ecosystems with no downloaded copy).
+list_counts() {
+  local eco s="" a="" n age
   LIST_MISSING=""
   for eco in npm pypi; do
     if [ -f "$1/datadog-$eco.json" ]; then
       n="$(hg_list_state "$1/datadog-$eco.state" entries)"
+      age="$(hg_list_age "$(hg_list_state "$1/datadog-$eco.state" fetched)")"
       s="${s:+$s, }$eco ${n:-?} entries"
+      a="${a:+$a, }$eco ${n:-?} entries (downloaded $age)"
     else
       LIST_MISSING="${LIST_MISSING:+$LIST_MISSING, }$eco"
     fi
   done
-  counts="$s"
+  counts="$s"; counts_aged="$a"
 }
 list_fetched() { printf '%s|%s' "$(hg_list_state "$1/datadog-npm.state" fetched)" "$(hg_list_state "$1/datadog-pypi.state" fetched)"; }
+
+# list_not_updated <reason> — the outcome when the download did not complete:
+# the loud block (printed last by wire_final) while a dataset is missing,
+# otherwise one line naming the copies that stay in use.
+list_not_updated() {
+  list_counts "$LDL"
+  if [ -n "$LIST_MISSING" ]; then
+    LIST_RESULT="$1"
+    warn "list of compromised packages NOT downloaded (the reason is at the end of this output)"
+  else
+    warn "list of compromised packages not updated: $(printf '%s' "$1" | tr '\n' ' ')"
+    echo "     $counts_aged stay in use; try again: hiveguard list update"
+  fi
+}
+
+# list_interrupted <exit code> — the INT/TERM trap around the download: stop
+# every process the installer started (only the download runs at that point),
+# TERM first so the list script removes its temp files and lock, KILL what is
+# left after 3 s; then exit through wire_final.
+list_interrupted() {
+  local p pids live n=0
+  trap - INT TERM
+  pids="$(_hg_tree_pids $$ | grep -vx "$$" || true)"
+  # shellcheck disable=SC2086
+  [ -z "$pids" ] || kill -TERM $pids 2>/dev/null || :
+  while :; do
+    live=""
+    for p in $pids; do kill -0 "$p" 2>/dev/null && live="$live $p"; done
+    [ -n "$live" ] && [ "$n" -lt 30 ] || break
+    sleep 0.1; n=$((n + 1))
+  done
+  # shellcheck disable=SC2086
+  [ -z "$live" ] || kill -KILL $live 2>/dev/null || :
+  [ -z "${ltmp:-}" ] || rm -rf "$ltmp"
+  echo
+  list_not_updated "the download was stopped (interrupted)"
+  exit "$1"
+}
 
 say "List of compromised packages"
 LDL="$(hg_list_dir)/downloaded"
 if [ "$WANT_LIST" -eq 0 ]; then
   list_counts "$LDL"
   if [ -z "$LIST_MISSING" ]; then
-    ok "left as it is (--no-list-update): $counts, downloaded $(hg_list_age "$(hg_list_state "$LDL/datadog-npm.state" fetched)")"
+    ok "left as it is (--no-list-update): $counts_aged"
   else
     LIST_RESULT="You chose --no-list-update, so nothing was downloaded."
     warn "not downloaded (--no-list-update)"
@@ -417,27 +472,35 @@ else
   LIST_TIMEOUT="${HIVEGUARD_INSTALL_LIST_TIMEOUT:-300}"   # a test seam; whole seconds
   case "$LIST_TIMEOUT" in ''|*[!0-9]*|0) LIST_TIMEOUT=300 ;; esac
   before="$(list_fetched "$LDL")"
-  ltmp="$(mktemp -d "${TMPDIR:-/tmp}/hiveguard-install.XXXXXX")"
-  lrc=0
-  run_bounded "$LIST_TIMEOUT" "$ltmp/out" "$ltmp/err" "$REPO/bin/compromised-list" update --auto || lrc=$?
-  if [ "$lrc" = 124 ]; then
-    reasons="the download took longer than ${LIST_TIMEOUT}s and was stopped"
+  ltmp="$(mktemp -d "${TMPDIR:-/tmp}/hiveguard-install.XXXXXX" 2>/dev/null)" || ltmp=""
+  if [ -z "$ltmp" ] || [ ! -d "$ltmp" ]; then
+    ltmp=""
+    list_not_updated "no temporary folder could be made in ${TMPDIR:-/tmp}, so the download was not started"
   else
-    reasons="$(grep -v -e '^hiveguard list: downloading the Datadog dataset' "$ltmp/err" 2>/dev/null \
-      | sed -e $'s/\033\\[[0-9;]*m//g' -e 's/^[[:space:]]*//' -e '/^✓ /d' -e 's/^✖ //' || true)"
-  fi
-  rm -rf "$ltmp"
-  list_counts "$LDL"
-  if [ -n "$LIST_MISSING" ]; then
-    LIST_RESULT="${reasons:-the download did not complete (exit $lrc)}"
-    warn "list of compromised packages NOT downloaded (the reason is at the end of this output)"
-  elif [ "$lrc" != 0 ] || [ -n "$reasons" ]; then
-    warn "list of compromised packages not updated: $(printf '%s' "$reasons" | tr '\n' ' ')"
-    echo "     the copy downloaded $(hg_list_age "$(hg_list_state "$LDL/datadog-npm.state" fetched)") stays in use ($counts); try again: hiveguard list update"
-  elif [ "$before" = "$(list_fetched "$LDL")" ]; then
-    ok "list of compromised packages already up to date: $counts (downloaded $(hg_list_age "$(hg_list_state "$LDL/datadog-npm.state" fetched)"))"
-  else
-    ok "list of compromised packages downloaded: $counts (the Datadog dataset)"
+    lrc=0
+    prev_int="$(trap -p INT)"; prev_term="$(trap -p TERM)"
+    trap 'list_interrupted 130' INT
+    trap 'list_interrupted 143' TERM
+    run_bounded "$LIST_TIMEOUT" "$ltmp/out" "$ltmp/err" "$REPO/bin/compromised-list" update --auto || lrc=$?
+    trap - INT TERM
+    [ -z "$prev_int" ] || eval "$prev_int"
+    [ -z "$prev_term" ] || eval "$prev_term"
+    if [ "$lrc" = 124 ]; then
+      reasons="the download took longer than ${LIST_TIMEOUT}s and was stopped"
+    else
+      reasons="$(grep -v -e '^hiveguard list: downloading the Datadog dataset' "$ltmp/err" 2>/dev/null \
+        | sed -e $'s/\033\\[[0-9;]*m//g' -e 's/^[[:space:]]*//' -e '/^✓ /d' -e 's/^✖ //' || true)"
+    fi
+    rm -rf "$ltmp"; ltmp=""
+    list_counts "$LDL"
+    if [ -n "$LIST_MISSING" ] || [ "$lrc" != 0 ] || [ -n "$reasons" ]; then
+      list_not_updated "${reasons:-the download did not complete (exit $lrc)}"
+    elif [ "$before" = "$(list_fetched "$LDL")" ]; then
+      # --auto said nothing and fetched nothing: every copy is under 6 hours old
+      ok "list of compromised packages kept: $counts (downloaded less than 6 hours ago)"
+    else
+      ok "list of compromised packages downloaded: $counts (the Datadog dataset)"
+    fi
   fi
 fi
 

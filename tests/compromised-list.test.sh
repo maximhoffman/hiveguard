@@ -137,6 +137,12 @@ for e in npm pypi; do sed -i.bak "s/^fetched=.*/fetched=$(( $(date +%s) - 7 * 36
 hl update --auto --quiet
 check "--auto after 6 hours: downloads, quietly" "0|" "$RC|$OUT"
 check "… both fetched again" "$(date +%Y-%m-%d)" "$(date -r "$(st pypi fetched)" +%Y-%m-%d)"
+# a fresh state but the dataset file deleted: --auto fetches at once
+mv "$D/datadog-npm.json" "$SB/npm-aside.json"
+N0="$(stub_calls curl)"
+hl update --auto --quiet
+check "--auto, fresh state, file missing: fetched again" "0|$((N0 + 2))|yes" "$RC|$(stub_calls curl)|$([ -f "$D/datadog-npm.json" ] && echo yes)"
+rm -f "$SB/npm-aside.json"
 for e in npm pypi; do sed -i.bak "s/^fetched=.*/fetched=1/" "$D/datadog-$e.state"; done; rm -f "$D"/*.bak
 CURL_MODE=exit:6 hl update --auto --quiet
 check "--auto --quiet failure: one line, rc 1" "1|hiveguard list: the Datadog dataset could not be fully updated (hiveguard list status)" "$RC|$OUT"

@@ -594,7 +594,7 @@ echo "$url" >> "$CURL_LOG"
 case "${CURL_MODE:-ok}" in
   exit:*) echo "curl: (${CURL_MODE#exit:}) simulated" >&2; exit "${CURL_MODE#exit:}" ;;
   bad) printf 'this is not json' > "$out"; printf 200; exit 0 ;;
-  hang) printf 'partial' > "$out"; sleep 30 ;;
+  hang) printf 'partial' > "$out"; echo "$$" >> "${CURL_PIDS:-/dev/null}"; exec sleep 30 ;;
 esac
 case "$url" in
   */samples/npm/manifest.json) cp "$FXDIR/npm.json" "$out" ;;
@@ -617,6 +617,14 @@ run_l() {  # name [flags…] → OUT, RC; env: CURL_MODE, LTIMEOUT
 }
 LD() { printf '%s' "$HOME/.hiveguard/compromised/downloaded"; }
 LLOUD="the list of compromised packages was NOT downloaded"
+LBAR='========================================================================'
+set_fetched() {  # <epoch> — both datasets' state says they were downloaded then
+  local e
+  for e in npm pypi; do
+    sed -i.bak "s/^fetched=.*/fetched=$1/" "$(LD)/datadog-$e.state"; rm -f "$(LD)/datadog-$e.state.bak"
+  done
+}
+alive() { kill -0 "$1" 2>/dev/null && echo yes || echo no; }
 leftovers() { ls -A "$(LD)" 2>/dev/null | grep -e '^\.' -e '\.json$' || true; }
 
 # E1. download succeeds: list present, one result line, no warning
@@ -637,18 +645,23 @@ n0="$(curl_calls)"
 run_l ok --wire-shell
 check "E2 exit 0" 0 "$RC"
 check "E2 nothing fetched again" 0 "$(( $(curl_calls) - n0 ))"
-has "E2 says the copy is recent" "list of compromised packages already up to date: npm 3 entries, pypi 2 entries (downloaded today)" "$OUT"
+has "E2 says the copy is recent" "list of compromised packages kept: npm 3 entries, pypi 2 entries (downloaded less than 6 hours ago)" "$OUT"
 hasnt "E2 no list warning" "$LLOUD" "$OUT"
 
 # E3. no network: exit code unchanged, loud statement, nothing partial left
-CURL_MODE=exit:7 run_l off --wire-shell
+# (a profile that is already connected: nothing else is printed after it)
+mkdir -p "$T/l.off"; printf 'source "$HOME/bin/hiveguard-guard.sh"\n' > "$T/l.off/.zshrc"
+CURL_MODE=exit:7 run_l off
 check "E3 exit 0" 0 "$RC"
 has "E3 loud statement" "$LLOUD" "$OUT"
 has "E3 says installs are not checked against the datasets" "NOT checked against the downloaded datasets" "$OUT"
 has "E3 gives the reason" "could not be reached (offline?)" "$OUT"
 has "E3 gives the command" "hiveguard list update" "$(printf '%s\n' "$OUT" | grep -A20 "$LLOUD")"
 check "E3 nothing partial left" "" "$(leftovers)"
-has "E3 the list warning is the last block" "$LLOUD" "${OUT##*Done.}"
+has "E3 the list warning comes after Done" "$LLOUD" "${OUT##*Done.}"
+has "E3 nothing follows the warning: its closing bar is last" "$LBAR" "$(last_line)"
+check "E3 … right after the command line" "==  To download it now:  hiveguard list update" \
+  "$(printf '%s\n' "$OUT" | sed '/^[[:space:]]*$/d' | tail -n2 | head -n1)"
 
 # E3b. data that is not the dataset's manifest: the list's own check rejects it
 CURL_MODE=bad run_l bad --wire-shell
@@ -659,6 +672,7 @@ check "E3b nothing partial left" "" "$(leftovers)"
 
 # E3c. downloading switched off for this run: said, loudly
 HIVEGUARD_COMPROMISED_DOWNLOAD=0 run_l swoff --wire-shell
+check "E3c exit 0" 0 "$RC"
 has "E3c switched off: loud statement" "$LLOUD" "$OUT"
 has "E3c switched off: names the setting" "downloading is switched off" "$OUT"
 
@@ -708,6 +722,94 @@ CURL_MODE=exit:7 run_lu updfail
 check "E7 a failed download keeps the update's exit code" 0 "$RC"
 has "E7 update failure: loud statement" "$LLOUD" "$OUT"
 has "E7 update failure: after the Updated line" "$LLOUD" "${OUT##*Updated.}"
+
+# E8. a previous good copy, then a failed or cut-off download: the copy's
+# bytes stay, the one-line "not updated" path is taken, with its real age
+run_l prev --wire-shell
+cp "$(LD)/datadog-npm.json" "$T/prev-npm.json"; cp "$(LD)/datadog-pypi.json" "$T/prev-pypi.json"
+old=$(( $(date +%s) - 3 * 86400 - 600 ))
+set_fetched "$old"
+CURL_MODE=exit:7 run_l prev --wire-shell
+check "E8 failure with a copy: exit 0" 0 "$RC"
+has "E8 failure with a copy: the not-updated line" "list of compromised packages not updated: npm: not updated:" "$OUT"
+hasnt "E8 failure with a copy: no NOT-downloaded block" "$LLOUD" "$OUT"
+has "E8 the copy's real age, per dataset" "npm 3 entries (downloaded 3 days ago), pypi 2 entries (downloaded 3 days ago) stay in use" "$OUT"
+hasnt "E8 never 'today' for a 3-day-old copy" "today" "$(printf '%s\n' "$OUT" | grep 'stay in use' || true)"
+cmp -s "$T/prev-npm.json" "$(LD)/datadog-npm.json" && cmp -s "$T/prev-pypi.json" "$(LD)/datadog-pypi.json" \
+  && ok "E8 failure: the copy's bytes are unchanged" || bad "E8 failure: the copy changed"
+CURL_MODE=hang LTIMEOUT=2 run_l prev --wire-shell
+check "E8 cut off with a copy: exit 0" 0 "$RC"
+has "E8 cut off with a copy: the not-updated line" "not updated: the download took longer than 2s and was stopped" "$OUT"
+cmp -s "$T/prev-npm.json" "$(LD)/datadog-npm.json" && cmp -s "$T/prev-pypi.json" "$(LD)/datadog-pypi.json" \
+  && ok "E8 cut off: the copy's bytes are unchanged" || bad "E8 cut off: the copy changed"
+check "E8 cut off: nothing partial left" "" "$(ls -A "$(LD)" | grep '^\.' || true)"
+
+# E9. one dataset old, the other just downloaded: each with its own age
+run_l mixed --wire-shell
+sed -i.bak "s/^fetched=.*/fetched=$old/" "$(LD)/datadog-pypi.state"; rm -f "$(LD)/datadog-pypi.state.bak"
+run_l mixed --wire-shell --no-list-update
+has "E9 --no-list-update: each dataset's age" "npm 3 entries (downloaded today), pypi 2 entries (downloaded 3 days ago)" "$OUT"
+
+# E10. fail, then succeed in the same HOME: the second run really fetches
+CURL_MODE=exit:7 run_l again --wire-shell
+n0="$(curl_calls)"
+run_l again --wire-shell
+check "E10 the second run fetched both manifests" 2 "$(( $(curl_calls) - n0 ))"
+has "E10 … and says so" "list of compromised packages downloaded: npm 3 entries, pypi 2 entries" "$OUT"
+
+# E11. only one dataset missing: the block names only that one
+run_l half --wire-shell
+rm -f "$(LD)/datadog-pypi.json"
+CURL_MODE=exit:7 run_l half --wire-shell
+has "E11 the block's title names pypi" "$LLOUD (pypi)." "$OUT"
+has "E11 the second line names only PyPI" "==  PyPI installs are NOT checked against the downloaded Datadog dataset" "$OUT"
+hasnt "E11 it does not claim npm is unchecked" "malicious npm and PyPI" "$OUT"
+
+# E12. no temporary folder: the step is skipped, said, exit code unchanged
+mkdir -p "$T/ro"; chmod 555 "$T/ro"
+if [ "$IS_ROOT" -eq 1 ]; then
+  ok "E12 skipped (root can write a read-only folder)"
+else
+  TMPDIR="$T/ro" CURL_MODE=ok run_l notmp --wire-shell
+  check "E12 exit 0" 0 "$RC"
+  has "E12 loud statement" "$LLOUD" "$OUT"
+  has "E12 the reason" "no temporary folder could be made" "$OUT"
+fi
+chmod 755 "$T/ro"
+
+# E13. Ctrl-C (SIGINT) to the installer during the download: it stops the
+# download's processes, keeps the previous copy, prints the warnings last,
+# exits 130. Job control on: a background job of a script otherwise starts
+# with SIGINT ignored, which no trap can undo (Ctrl-C in a terminal is not).
+export CURL_PIDS="$T/curl.pids"
+run_l int --no-wire-shell
+cp "$(LD)/datadog-npm.json" "$T/int-npm.json"
+set_fetched 1
+: > "$CURL_PIDS"
+t0=$SECONDS
+set -m
+( export SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin PATH="$T/stubs.l:$T/sys" \
+    HIVEGUARD_INSTALL_SEARCH_DIRS="$T/empty" CURL_MODE=hang
+  exec "$HG/install.sh" --no-agent --no-strict --no-wire-shell ) </dev/null > "$T/int.out" 2>&1 &
+IPID=$!
+set +m
+n=0; while [ ! -s "$CURL_PIDS" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+sleep 0.3
+kill -INT "$IPID" 2>/dev/null
+IRC=0; wait "$IPID" 2>/dev/null || IRC=$?
+el=$((SECONDS - t0))
+OUT="$(cat "$T/int.out")"
+SPID="$(head -n1 "$CURL_PIDS")"
+check "E13 exit 130" 130 "$IRC"
+[ "$el" -lt 12 ] && ok "E13 ends within seconds (${el}s)" || bad "E13 took ${el}s"
+check "E13 the stub curl (pid $SPID) is gone" no "$(alive "$SPID")"
+check "E13 nothing partial left, no lock" "" "$(ls -A "$(LD)" | grep '^\.' || true)"
+cmp -s "$T/int-npm.json" "$(LD)/datadog-npm.json" && ok "E13 the previous copy is untouched" || bad "E13 the previous copy changed"
+has "E13 says it was stopped" "stopped (interrupted)" "$OUT"
+has "E13 the not-connected warning still prints" "$LOUD" "$OUT"
+has "E13 … and is last" "$BORDER" "$(last_line)"
+hasnt "E13 no Done line" "Done. Try" "$OUT"
+[ -n "$SPID" ] && kill "$SPID" 2>/dev/null
 fi
 
 # ── B. hiveguard --version without git and without VERSION ───────────────────

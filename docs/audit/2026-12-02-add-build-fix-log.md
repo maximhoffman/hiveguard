@@ -1173,3 +1173,25 @@ end of the install.
 - The not-connected warning now names uv / uvx among the guarded commands.
 - Tests: install.test.sh E1–E7 (stub curl), compromised-list.test.sh
   "no partial download left".
+
+#### Fix wave after the Opus review (7 Dec 2026)
+
+- Ctrl-C during the installer's download: a child started with `&` in a
+  script ignores SIGINT, so the download went on for up to 300 s. The
+  installer now traps INT and TERM around the call, stops its own process
+  tree (TERM, then KILL after 3 s), keeps the previous copy, prints the
+  closing warnings through the EXIT trap and exits 130 (143); the previous
+  traps are restored afterwards.
+- A failing `mktemp -d` no longer aborts the installer: the step is skipped
+  with the reason in the not-downloaded block (or the one-line outcome when
+  a copy exists); the exit code is unchanged.
+- Ages are per dataset, from each one's own state: a 3-day-old copy is never
+  called "today". The recent-copy line says "kept … (downloaded less than 6
+  hours ago)" instead of "already up to date".
+- `list update --auto` treats a missing dataset file as not fresh, so a
+  deleted file is fetched again at once.
+- The not-downloaded block names only the missing ecosystem when one is.
+- Tests: install.test.sh E3 (nothing after the block), E3c exit code, E8
+  (failure and cut-off with a previous copy: bytes unchanged, per-dataset
+  age), E9, E10, E11, E12 (no temp folder), E13 (SIGINT); and
+  compromised-list.test.sh "--auto, fresh state, file missing".

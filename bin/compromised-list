@@ -1193,6 +1193,7 @@ cmd_update() {
     t="$(now)"
     for eco in $DD_ECOS; do
       f="$(hg_list_state "$dl/datadog-$eco.state" fetched)"
+      [ -f "$dl/datadog-$eco.json" ] || young=0   # a deleted dataset is fetched again at once
       case "$f" in ''|*[!0-9]*) young=0 ;; *) [ $((t - f)) -lt $((DD_AUTO_HOURS * 3600)) ] || young=0 ;; esac
     done
     [ "$young" = 1 ] && return 0

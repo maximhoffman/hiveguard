@@ -204,13 +204,20 @@ is a public file, and the request carries nothing about you (a fixed HTTPS URL, 
 User-Agent `hiveguard-list-update`, no cookies, `~/.curlrc` ignored). A copy downloaded
 less than 6 hours ago is kept, as the daily scan does, and `compromised_download=0` in
 `~/.hiveguard/config` is respected. The result is one line, e.g.
-`✓ list of compromised packages downloaded: npm 15234 entries, pypi 8120 entries`.
+`✓ list of compromised packages downloaded: npm 15234 entries, pypi 8120 entries`, or
+`✓ list of compromised packages kept: … (downloaded less than 6 hours ago)` when the
+copy is that recent. When a download fails but an earlier copy exists, one line says
+so and names each copy's age (`npm 15234 entries (downloaded 3 days ago), …`), which
+stays in use.
 When the download fails (offline, a timeout, data that is not the dataset, `curl`
 missing) the install still succeeds with its usual exit code, and a red block near the
 end says the list was NOT downloaded, why, and to run `hiveguard list update`; the
 not-connected warning, when it applies, still comes last. curl's own limits apply
 (15 s to connect, 120 s per file) and the whole step is stopped after 300 s, leaving
-no partial file. `hiveguard update` re-runs the installer and so downloads it the same
+no partial file. Ctrl-C during the download stops it within a few seconds (no partial
+file, the previous copy kept); the installer then prints its closing warnings and
+exits with 130. A deleted dataset file is fetched again on the next run, however
+recent its last download. `hiveguard update` re-runs the installer and so downloads it the same
 way (once; not again within 6 hours).
 
 ```bash
