@@ -39,8 +39,23 @@ set -uo pipefail
 # for the lookup, on no repository at all (see ls_remote): never on a
 # repository named by the caller's environment or found from the folder the
 # command runs in.
-unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
-  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_PREFIX
+# Nor with configuration or programs injected through the environment (read
+# after any -c): GIT_CONFIG_COUNT/KEY_n/VALUE_n, GIT_CONFIG_PARAMETERS, an
+# exec path, ssh/proxy commands, templates. The user's own config files
+# (GIT_CONFIG_GLOBAL, ~/.gitconfig, XDG) stay as they are.
+hg_git_env_scrub() {
+  local n
+  unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+    GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_PREFIX \
+    GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_EXEC_PATH GIT_SSH GIT_SSH_COMMAND \
+    GIT_PROXY_COMMAND GIT_TEMPLATE_DIR
+  # names only (compgen, no eval), each matched before it is unset
+  for n in $(compgen -v GIT_CONFIG_); do
+    if [[ "$n" =~ ^GIT_CONFIG_(KEY|VALUE)_[0-9]+$ ]]; then unset "$n"; fi
+  done
+  return 0
+}
+hg_git_env_scrub
 
 src="$0"; hops=0
 while [ -L "$src" ] && [ "$hops" -lt 10 ]; do
@@ -145,7 +160,15 @@ read_record() {
 # the URL the lookup asks (see the header)
 lookup_url() {
   local u
-  if [ -n "${HIVEGUARD_RELEASE_REMOTE:-}" ]; then printf '%s\n' "$HIVEGUARD_RELEASE_REMOTE"; return 0; fi
+  if [ -n "${HIVEGUARD_RELEASE_REMOTE:-}" ]; then
+    # the same shapes as an origin URL; anything else (an option, ssh, ext::…)
+    # is refused rather than handed to git
+    case "$HIVEGUARD_RELEASE_REMOTE" in
+      https://*|/*|file://*) printf '%s\n' "$HIVEGUARD_RELEASE_REMOTE"; return 0 ;;
+      *) echo "release-check: not checked: HIVEGUARD_RELEASE_REMOTE must be an https:// URL, an absolute path or a file:// URL" >&2
+         return 2 ;;
+    esac
+  fi
   case "$(install_method)" in
     brew) printf '%s\n' "$UPSTREAM" ;;
     git)
@@ -173,6 +196,7 @@ ls_remote() {
   # never be redirected to a local repository
   case "$url" in /*|file://*) file_ok=always; allow=https:file ;; esac
   ( cd / || exit 1
+    hg_git_env_scrub
     # GIT_ALLOW_PROTOCOL outranks every protocol.*.allow in any config file
     exec env GIT_CEILING_DIRECTORIES=/ GIT_CONFIG_NOSYSTEM=1 \
       GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false SSH_ASKPASS=/usr/bin/false \
@@ -181,7 +205,7 @@ ls_remote() {
         -c protocol.allow=never -c protocol.https.allow=always -c protocol.file.allow="$file_ok" \
         -c protocol.ext.allow=never -c protocol.ssh.allow=never -c protocol.git.allow=never \
         -c protocol.http.allow=never \
-        ls-remote --upload-pack=git-upload-pack --tags --refs "$url"
+        ls-remote --upload-pack=git-upload-pack --tags --refs -- "$url"
   ) </dev/null >"$out" 2>/dev/null &
   pid=$!
   ( sleep "$TIMEOUT"; kill "$pid" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
@@ -208,7 +232,7 @@ lookup() {
   fi
   record_installed || true
   write_atomic "$TRIED" "$now" || true
-  url="$(lookup_url)" || return 0
+  url="$(lookup_url)"; case $? in 0) ;; 2) return 1 ;; *) return 0 ;; esac
   out="$(mktemp "${TMPDIR:-/tmp}/hiveguard-release.XXXXXX")" || return 1
   if ls_remote "$url" "$out"; then
     v="$(hg_rel_pick < "$out")"

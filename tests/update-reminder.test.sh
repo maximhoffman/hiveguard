@@ -222,6 +222,33 @@ OUT="$(cd "$SB/work" && GIT_DIR="$EVIL/.git" HIVEGUARD_RELEASE_REMOTE="$FX/rel" 
   PATH="$HG_TEST_PATH:$(dirname "$(type -P git)")" "$RC_" lookup 2>&1)"
 check "L11 GIT_DIR=<hostile repo>: no command run" "0" "$(ls "$MK".* 2>/dev/null | wc -l | tr -d ' ')"
 
+# marker scripts: E.<name>.sh creates E.<name> (both inside the sandbox)
+E="$SB/env-marker"
+mkm() { printf '#!/bin/sh\n/usr/bin/touch "%s"\nexec git-upload-pack "$@" 2>/dev/null\n' "$E.$1" > "$E.$1.sh"; chmod +x "$E.$1.sh"; }
+gone() { [ -e "$E.$1" ] && echo "ran" || echo "none"; }
+lkenv() { OUT="$(cd "$SB/work" && env "$@" HIVEGUARD_RELEASE_TIMEOUT=5 PATH="$HG_TEST_PATH:$(dirname "$(type -P git)")" "$RC_" lookup 2>&1)"; }
+# a remote value that is an option, not a URL: refused, never parsed by git
+mkm opt; rm -f "$REC"
+lkenv HIVEGUARD_RELEASE_REMOTE="--upload-pack=$E.opt.sh"
+check "L12 HIVEGUARD_RELEASE_REMOTE=--upload-pack=…: no command run" none "$(gone opt)"
+check "L12 … refused with a reason" 1 "$(grep -c "not checked: HIVEGUARD_RELEASE_REMOTE must be" <<<"$OUT")"
+lkenv HIVEGUARD_RELEASE_REMOTE="ext::sh -c touch% $E.ext"
+check "L12 HIVEGUARD_RELEASE_REMOTE=ext::…: refused" none "$(gone ext)"
+# git configuration and programs injected through the environment
+mkm cnt; mkm cred; mkm fsm; mkm exec
+lkenv HIVEGUARD_RELEASE_REMOTE="$FX/rel" GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=protocol.ext.allow GIT_CONFIG_VALUE_0=always \
+  GIT_CONFIG_KEY_1="url.ext::sh -c $E.cnt.sh% #.insteadOf" GIT_CONFIG_VALUE_1="$FX"
+check "L12 GIT_CONFIG_COUNT insteadOf → ext::: no command run" none "$(gone cnt)"
+lkenv HIVEGUARD_RELEASE_REMOTE="$FX/rel" GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0="!$E.cred.sh"
+check "L12 GIT_CONFIG_COUNT credential.helper: no command run" none "$(gone cred)"
+lkenv HIVEGUARD_RELEASE_REMOTE="$FX/rel" GIT_CONFIG_PARAMETERS="'core.fsmonitor'='$E.fsm.sh'"
+check "L12 GIT_CONFIG_PARAMETERS core.fsmonitor: no command run" none "$(gone fsm)"
+mkdir -p "$SB/evilexec"; cp "$E.exec.sh" "$SB/evilexec/git-upload-pack"
+printf '#!/bin/sh\ntouch "%s"\nexit 1\n' "$E.exec" > "$SB/evilexec/git-upload-pack"; chmod +x "$SB/evilexec/git-upload-pack"
+lkenv HIVEGUARD_RELEASE_REMOTE="$FX/rel" GIT_EXEC_PATH="$SB/evilexec:$(git --exec-path)"
+check "L12 GIT_EXEC_PATH with a fake upload-pack: not run" none "$(gone exec)"
+check "L12 … and the lookup still works" "1.13.0" "$(cut -d' ' -f1 "$REC" 2>/dev/null)"
+
 # osv-daily: the lookup runs before the scan, never in --probe
 stub_tool osv-scanner 0
 printf '{"results":[]}\n' > "$SB/empty.json"
@@ -383,5 +410,18 @@ OUT="$(cd "$EVIL" && HOME="$SB/uh.cwd" SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin PAT
   "$C/bin/hiveguard" update --no-agent --no-strict --no-wire-shell </dev/null 2>&1)"; RC=$?
 check "U12 run from another repository: hiveguard's clone moved" "0|$(sha "$C" v1.11.0)" "$RC|$(sha "$C" HEAD)"
 check "U12 … the other repository untouched, no command run" "0|0" "$(git -C "$EVIL" rev-list --all | wc -l | tr -d ' ')|$(ls "$MK".* 2>/dev/null | wc -l | tr -d ' ')"
+# git configuration injected through the environment does not reach update's
+# git calls (status, fetch, merge) on hiveguard's own clone
+mkm ufsm; mkm ucred; mkm uins
+mkclone envfsm v1.10.0
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0="$E.ufsm.sh" upd "$C"
+check "U13 GIT_CONFIG_COUNT core.fsmonitor: no command run, updated" "none|0" "$(gone ufsm)|$RC"
+mkclone envcred v1.10.0
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0="!$E.ucred.sh" upd "$C"
+check "U13 GIT_CONFIG_COUNT credential.helper: no command run" none "$(gone ucred)"
+mkclone envins v1.10.0
+GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=protocol.ext.allow GIT_CONFIG_VALUE_0=always \
+  GIT_CONFIG_KEY_1="url.ext::sh -c $E.uins.sh% #.insteadOf" GIT_CONFIG_VALUE_1="$SB/origin.git" upd "$C"
+check "U13 GIT_CONFIG_COUNT insteadOf → ext::: no command run, updated" "none|0|$(sha "$C" v1.11.0)" "$(gone uins)|$RC|$(sha "$C" HEAD)"
 
 add_done

@@ -249,7 +249,8 @@ small file — no network, no extra process. `hiveguard status` and
 The lookup sends one `git ls-remote --tags` to the clone's `origin` when it is an
 https URL or a local path (otherwise, and under Homebrew, to the public
 `https://github.com/maximhoffman/hiveguard.git`), without credentials and with a
-time limit. A failure is silent and keeps the previous record; a record older than
+time limit. It ignores git settings from the folder it runs in and from the
+environment, but still reads your own `~/.gitconfig` (proxies, certificates). A failure is silent and keeps the previous record; a record older than
 30 days is not used. `compromised_download=0` (every download off) also stops it.
 
 The line and `hiveguard update` can name different releases. If your clone's

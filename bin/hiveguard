@@ -74,8 +74,15 @@ case "$cmd" in
     # behaviour before 7 Dec 2026). Other flags go to the installer.
     # Always hiveguard's own clone ($REPO, from this script's path), never a
     # repository named by the environment or found from the current folder.
+    # Nor configuration or programs injected through the environment (read
+    # after any -c); the user's own config files stay as they are.
     unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
-      GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_PREFIX
+      GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_PREFIX \
+      GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_EXEC_PATH GIT_SSH GIT_SSH_COMMAND \
+      GIT_PROXY_COMMAND GIT_TEMPLATE_DIR
+    for n in $(compgen -v GIT_CONFIG_); do   # names only, no eval
+      if [[ "$n" =~ ^GIT_CONFIG_(KEY|VALUE)_[0-9]+$ ]]; then unset "$n"; fi
+    done
     upd_main=0; upd_args=()
     for a in "$@"; do
       case "$a" in
