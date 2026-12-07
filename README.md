@@ -76,8 +76,8 @@ of installs typed in the terminal against hiveguard's list of compromised packag
 plan; with an older pip only the packages named (on the command and in `-r` files) are
 checked, and the guard says so.  ⁴ the named modules
 before, `go.mod` after.  ⁵ only the packages named on the command (and in `-r` files),
-never their dependencies, and the guard says so; `uv sync`, `uv lock` and `uv run`
-without `--with` are not checked.  ² "full tree" = the manager's own resolver works out everything
+never their dependencies, and the guard says so; before `uv sync` and `uv run` the
+project's whole `uv.lock` is checked; `uv lock` is not.  ² "full tree" = the manager's own resolver works out everything
 the install would bring and OSV scans all of it, not only the package you named. What a
 clean answer still does not cover is listed under
 [What a clean answer does not cover](#what-a-clean-answer-does-not-cover).
@@ -444,10 +444,36 @@ Sourced in `~/.zshrc` (bash works too), the guard wraps `npm`, `pnpm`, `yarn`, `
   pyproject.toml, pylock.toml and `.py` inputs, an option the guard cannot read (and the
   argument after it, which is still checked by name; for `uv run` and `uvx` the word
   after that too, and what follows is said to be unread). Commands that name no package
-  (`uv sync`, `uv lock`, `uv run` without `--with`, script metadata, `uv tool upgrade
-  --all`) run as typed with nothing said and no process started first; so do `uv
-  --version` and `--help`. A script with a `#!/usr/bin/env -S uv run --script` line
-  starts uv directly, not through the shell, and is not guarded.
+  and install nothing from a lock (`uv lock`, `uv tool upgrade --all`, …) run as typed
+  with nothing said and no process started first; so do `uv --version` and `--help`.
+  A script with a `#!/usr/bin/env -S uv run --script` line starts uv directly, not
+  through the shell, and is not guarded.
+- **uv sync, uv run: the project's `uv.lock`** (owner decision, 7 Dec 2026). Before
+  `uv sync` and `uv run`, every package and version in the project's `uv.lock` is
+  checked against the list, so cloning someone's project and typing `uv run main.py`
+  stops before uv installs a listed package (exit 2, uv not run; the block names the
+  command and the lock file: `uv run stopped before anything was installed: found in
+  uv.lock:`). The lock is found as uv finds it: from the current folder (or
+  `--directory` / `--project`, or `UV_PROJECT`) upward to the first `pyproject.toml`
+  with a `[project]` or `[tool.uv.workspace]` table; a workspace member uses the
+  workspace root's `uv.lock`. Outside a project nothing is looked at beyond file tests
+  in the shell, and no process starts before uv. A clean `uv sync` prints one green line
+  (`✓ hiveguard: checked uv.lock (N packages) against its list of compromised packages:
+  none listed (…)`); a clean `uv run` prints nothing. One yellow line when the check is
+  partial: git or URL entries in the lock (named, NOT checked), or a `pyproject.toml`
+  newer than `uv.lock` (uv may re-resolve the lock first, and what that adds was NOT
+  checked; not said with `--frozen` / `--locked`). No `uv.lock` yet: `not checked:
+  there is no uv.lock in … yet (uv creates it, then installs what it resolves); to check
+  first: uv lock, then uv sync`. `uv run` says such a line once per shell, then one dim
+  line in a new shell, then nothing while the project is unchanged: its verdict is kept
+  per lock in `~/.hiveguard/guard-uv-locks.tsv` (`HIVEGUARD_UV_LOCK_CACHE`; path,
+  size, time and inode of the lock, the `pyproject.toml` files and the list's files), so
+  a repeat costs one `stat`. A listed verdict is never kept; `uv sync` always checks in
+  full. Not checked, as uv installs nothing from the lock there: `uv run --no-sync`,
+  `--no-project`, `--script` / `-s`, a script with inline metadata (a `# /// script`
+  block: uv installs the script's own dependencies, which are not checked), `uv sync
+  --dry-run`, `--check`, `--script`, and `UV_NO_SYNC` / `UV_NO_PROJECT` set true.
+  `uv run --with` gets both checks; one block if either finds a listed package.
 - **go**: `go
   get`, `go install`, `go mod tidy` and `go mod download` only (the named modules first,
   then `go.mod`, except after `go install`, which builds outside the project); `go build` and every other command are untouched. **cargo**: `cargo
@@ -1794,8 +1820,9 @@ Known limits of the check itself:
 - The shell guard knows only what is on the list, and only installs typed as `npm`,
   `pnpm`, `yarn`, `bun`, `pip`, `pip3`, `python -m pip`, `uv`, `uvx`, `go` or `cargo`
   (not `gem`, `composer`, `npx`, `pipx`, or an absolute path to a binary); for uv it
-  checks only the packages named, never their dependencies, and not `uv sync`, `uv lock`
-  or `uv run` without `--with`. The full-tree check of `hiveguard add` is what covers
+  checks the packages named (never their dependencies) and, before `uv sync` and `uv
+  run`, the project's `uv.lock` as it is on disk: what uv adds when it re-resolves a
+  stale lock, and a script's inline dependencies, are not checked. The full-tree check of `hiveguard add` is what covers
   the rest. The guard's `pip install` builds source
   distributions while computing its plan, before that plan is checked; `hiveguard add
   pip` checks before any code runs.
