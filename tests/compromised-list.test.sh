@@ -374,6 +374,21 @@ rm -f "$D/datadog-npm-old.json"
 hd
 check "doctor: every file read by the real reader, one line each" 'has "read by the reader: downloaded/datadog-npm.json: 3 entries for npm" && has "read by the reader: mine.json: 1 entry for npm, 1 entry for pypi"'
 
+# doctor: a dataset never downloaded is a problem while downloading is on (a
+# green verdict would claim a protection that is not there); switched off by
+# the user it is only a note
+mkdir -p "$SB/dd.away"
+for f in "$D"/datadog-*; do [ -e "$f" ] && mv "$f" "$SB/dd.away/"; done
+hd
+check "doctor: never downloaded, downloading on → a problem" 'has "✖ Datadog dataset, npm: never downloaded — npm installs are NOT compared with it" && has "✖ Datadog dataset, pypi: never downloaded" && [ "$RC" = 1 ]'
+check "… with the command" 'has "hiveguard list update"'
+check "… the verdict line says problems" 'has "Problems found." && ! has "looks healthy"'
+printf 'compromised_download=0\n' > "$HIVEGUARD_CONFIG"
+hd
+check "doctor: downloading switched off → a note, not a problem" 'has "note: Datadog dataset, npm: not used — you switched downloading off" && ! has "never downloaded"'
+rm -f "$HIVEGUARD_CONFIG"
+for f in "$SB/dd.away"/*; do [ -e "$f" ] && mv "$f" "$D/"; done
+
 check "no network tool but the stub was reached" '[ "$(stub_calls curl)" -gt 0 ]'
 check "nothing written outside the sandbox home" '[ ! -e "$SB/home/bin" ]'
 
