@@ -6,6 +6,21 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+- **`hiveguard update` checks that a release is really hiveguard's before it
+  moves a git install to it.** Release tags are now signed with a dedicated
+  release key. Before moving the clone, update verifies the tag's signature
+  against the key listed in the copy you have installed now, never against the
+  one it just downloaded, so a tampered release cannot bring its own key. An
+  unsigned tag, a tag signed by any other key, or an older signed release
+  re-labelled as a newer one is refused: "release vX.Y.Z is not signed by
+  hiveguard's release key — nothing was changed", exit 1, and the clone stays
+  where it was. Older releases were never signed, so the check starts with the
+  first signed release; until your copy has the key, update says "release
+  signatures are not checked yet" and `hiveguard doctor` shows a note.
+  `hiveguard update --main` follows main commits, which are not signed, and
+  says so. Homebrew installs are unchanged (the formula's checksum).
+
 ### Fixed
 - **`uv add` and `uv remove` now check the project's `uv.lock` first, as `uv sync`
   does, because they install it too.** By default both update the lock and then

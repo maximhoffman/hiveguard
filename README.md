@@ -333,8 +333,18 @@ hiveguard update
   ever moves forward: a clone already ahead of the latest release (it follows
   `main`) stays where it is and says so. Local changes, or commits the release
   does not contain, stop it before anything moves.
+  Before it moves, the release tag must be signed with hiveguard's release key:
+  the key listed in `share/release-signers` of the copy you have installed now,
+  never the copy just downloaded. An unsigned tag, a tag signed by any other
+  key, or a signed older release passed off under a newer name stops it:
+  "release vX.Y.Z is not signed by hiveguard's release key — nothing was
+  changed", exit 1. Releases tagged before the first signed one cannot be
+  checked; until your copy has the key, update says "release signatures are
+  not checked yet (no release key in this copy)" and moves as before.
+  How releases are signed: [docs/releasing.md](docs/releasing.md).
 - **`hiveguard update --main`** → the latest state of the `main` branch instead
-  (`git pull --ff-only`, what `hiveguard update` did before it followed releases). Not available under Homebrew.
+  (`git pull --ff-only`, what `hiveguard update` did before it followed releases).
+  Commits on `main` are not signature-checked; only releases are. Not available under Homebrew.
 
 You can also run the native update directly — `brew upgrade hiveguard` under brew, or
 `cd /path/to/hiveguard && git pull && ./install.sh` from a clone.
