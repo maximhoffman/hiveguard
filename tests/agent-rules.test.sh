@@ -57,17 +57,14 @@ unset CLAUDE_CONFIG_DIR CODEX_HOME GEMINI_CLI_HOME COPILOT_HOME XDG_CONFIG_HOME 
   HIVEGUARD_INSTALL_FROM_UPDATE HIVEGUARD_COMPROMISED HIVEGUARD_TOOL_PATH \
   HIVEGUARD_INSTALL_SEARCH_DIRS ZDOTDIR
 
-# The temp folder must really exist and sit in a temp area before the EXIT
-# trap may delete it: a failed mktemp must never make T the current folder.
-t0="$(mktemp -d)" || { echo "agent-rules.test.sh: mktemp failed" >&2; exit 1; }
-[ -n "$t0" ] && [ -d "$t0" ] || { echo "agent-rules.test.sh: no temp folder" >&2; exit 1; }
-T="$(cd "$t0" && pwd -P)" || exit 1
+# The sandbox is made and removed by tests/sandbox.sh (it stops before
+# anything is created when in doubt and removes only the folder it made).
+. "$(dirname "${BASH_SOURCE[0]}")/sandbox.sh" || exit 1
+hg_sandbox hg-test; T="$HG_SANDBOX"; trap 'hg_sandbox_cleanup' EXIT
 case "$T" in
   /tmp/?*|/private/tmp/?*|/var/folders/?*|/private/var/folders/?*) ;;
   *) echo "agent-rules.test.sh: temp folder $T is not in a temp area; stopping" >&2; exit 1 ;;
 esac
-case "$HG/" in "$T"/*) echo "agent-rules.test.sh: checkout inside the temp folder; stopping" >&2; exit 1 ;; esac
-trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT
 IS_ROOT=0; [ "$(id -u)" = 0 ] && IS_ROOT=1
 
 REASSURE="None of your existing rules are deleted or changed: hiveguard's rules are added at the end, between two marker lines, and you can remove them by deleting that block (or with: hiveguard agents remove)."
