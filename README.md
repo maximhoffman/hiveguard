@@ -50,6 +50,7 @@ Blind spot for **both**: a true zero-day not yet in any database.
 | `hiveguard ack <path> [pkg]` | Mute an old project (or a single finding) so it stops counting toward the report totals and the daily alert — **except** a genuinely new advisory, which still surfaces and still alerts until you mark it as known again. Muted items move to a collapsed "Acknowledged" section — never dropped. |
 | `hiveguard mark status\|on\|off\|clear\|hook` | Mark flagged project folders (Finder tag + terminal reminder). `off`/`clear` opt out; `hook` prints the line to add to `~/.zshrc`. |
 | `hiveguard strict on\|off\|status\|pause\|resume` | **Strict mode** (off by default): a project the daily scan flagged red refuses to run, build, test or install until you fix it or pause it (one project, one hour by default). Terminal-level guard only — it can't stop an IDE Run button, a double-click, Docker Desktop, or a process already running. |
+| `hiveguard agents [status\|add\|text\|remove]` | hiveguard's rules for the AI coding agents on this machine (Claude Code, Codex, Gemini CLI, …): see which have them, add them (one question per agent), print the text, or remove hiveguard's block. A request to the agent, not an enforcement. |
 | `hiveguard doctor [--fix]` | Diagnose install/migration health (install method, PATH shadowing, obsolete `~/bin` links, the launchd agent, the shell guard, prerequisites). `--fix` applies only safe, reversible repairs. |
 | `hiveguard status [--json]` | Read-only snapshot: last scan outcome, new findings still needing attention, and protection health (scheduled? loaded? strict mode on?). `--json` prints the versioned machine-readable contract (`docs/status-json.md`) the companion menu bar app reads. |
 | `hiveguard update` | Self-update: `brew upgrade` under a brew install, or `git pull` + re-run the installer from a source checkout. |
@@ -195,6 +196,52 @@ Then open a new terminal (the one you ran the installer in is not guarded yet).
 ./install.sh --wire-shell      # connect without asking
 ./install.sh --no-wire-shell   # leave the shell profile alone (the warning still shows)
 ```
+
+### Rules for AI coding agents
+
+AI coding agents (Claude Code, Codex, Gemini CLI, …) run package installs in their own
+shell, which often does not load your shell profile, so the shell guard may not be there.
+hiveguard can add a short set of rules (`share/agent-rules.md`, under 20 lines) to each
+agent's **global** instructions. They ask the agent to load the guard in the same command
+before any install (`source "<guard>" && npm install …`), not to install when it cannot be
+loaded, to stop and tell you when hiveguard blocks something instead of retrying another
+way, and never to disable the guard. **These rules are a request to the agent, not an
+enforcement: the shell guard is the protection.**
+
+The installer finds the agents present (an agent counts only when its own folder exists)
+and asks once per agent, after saying: *None of your existing rules are deleted or
+changed: hiveguard's rules are added at the end, between two marker lines, and you can
+remove them by deleting that block (or with: hiveguard agents remove).* Without a
+terminal it writes only with `--agent-rules`; `--no-agent-rules` never asks. An update
+never asks and never adds a block; it only refreshes a block of an older version.
+
+**Homebrew installs do not run `install.sh`**, so there the command does it:
+
+```bash
+hiveguard agents              # which agents were found, and which have the rules
+hiveguard agents add          # add them (one question per agent; --yes without asking)
+hiveguard agents text         # print the text, to paste into an app's own settings
+hiveguard agents remove       # remove hiveguard's block (nothing else is touched)
+```
+
+| Agent | Where the rules go |
+|---|---|
+| Claude Code | end of `~/.claude/CLAUDE.md` (`$CLAUDE_CONFIG_DIR` if set) |
+| Codex CLI | end of `~/.codex/AGENTS.md` (`$CODEX_HOME` if set), or of `AGENTS.override.md` when that file exists and is not empty (Codex then reads it instead) |
+| Gemini CLI | end of `~/.gemini/GEMINI.md` (under `$GEMINI_CLI_HOME` if set) |
+| GitHub Copilot CLI | end of `~/.copilot/copilot-instructions.md` (`$COPILOT_HOME` if set) |
+| Amp | end of `~/.config/amp/AGENTS.md` |
+| OpenCode | reaches it through `~/.claude/CLAUDE.md` while it has no `~/.config/opencode/AGENTS.md`; hiveguard does not create that file (it would switch the fallback off), it writes there only if the file exists |
+| Zed | end of `~/.config/zed/AGENTS.md` |
+| Junie | end of `~/.junie/AGENTS.md` |
+| Goose | end of `~/.config/goose/.goosehints` |
+| Kiro, Roo Code, Cline | a file of their own, `hiveguard.md`, in the agent's global rules folder |
+| Cursor, Windsurf, Aider, Continue | nothing is written (no stable file in their docs): paste `hiveguard agents text` into the app's rules settings |
+
+The block keeps your file byte for byte (a missing final newline or CRLF lines are
+handled, a symlink is written through, the file keeps its permissions) and is never
+added twice. `hiveguard doctor` lists agents found without the rules as a note, never a
+failure.
 
 A source install pulls the required tools yourself:
 

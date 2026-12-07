@@ -1136,3 +1136,47 @@ connected while every new terminal loaded nothing. Fixed:
   writes the profile, --fix included (it never did).
 - Tests: install.test.sh C6–C21 and D1–D7 (doctor), status.test.sh
   shell_guard; the read-only-file test is skipped when run as root.
+
+### Rules for AI coding agents (7 Dec 2026)
+
+Owner decisions, 7 Dec 2026:
+1. The installer finds the AI coding agents present (an agent counts only when
+   its own folder exists) and offers, per agent, to add hiveguard's rules to
+   that agent's global instructions. It mirrors the shell-guard wiring:
+   prompts, answers (empty/y/yes = yes, n/no = no, other text asked once more
+   then no, end of input = no), the seams HIVEGUARD_INSTALL_ASSUME_TTY=1 and
+   HIVEGUARD_INSTALL_FROM_UPDATE=1, and the tone. Flags `--agent-rules` /
+   `--no-agent-rules`; without a terminal it writes only with the flag.
+2. A separate command, `hiveguard agents [status|add [--yes]|text|remove]`,
+   because Homebrew installs never run install.sh. doctor mentions agents
+   found without the rules as a note, never a warning or a failure.
+3. Before each question a reassurance sentence is printed (tested): "None of
+   your existing rules are deleted or changed: hiveguard's rules are added at
+   the end, between two marker lines, and you can remove them by deleting that
+   block (or with: hiveguard agents remove)."
+4. Honesty: the text says the rules are a request to the agent, not an
+   enforcement; the shell guard is the protection.
+
+Implementation choices:
+- The text is one file, share/agent-rules.md (9 lines), with the guard and
+  hiveguard paths filled in at write time (Homebrew opt path, else the ~/bin
+  link written as `$HOME/bin/...`, else the checkout). The Homebrew formula
+  now ships `share`.
+- Block markers carry a version (`<!-- >>> hiveguard agent rules v1 >>> -->`;
+  `#` lines for Goose's plain-text file). An update never asks and never adds
+  a block; it only refreshes an outdated block between its markers.
+- Appending keeps the file byte for byte, adds a line break when the file had
+  none (and says so in the marker, so remove takes it back), uses CRLF in a
+  CRLF file, writes through a symlink, keeps an existing file's mode and
+  creates a new one with umask 022. A half block (start line, no end line) is
+  never touched. An unwritable file is reported and the run goes on; the
+  installer's exit code is unchanged, the command exits 1.
+- Claude Code: a block in CLAUDE.md (not a file in rules/), per "added at the
+  end". OpenCode: no AGENTS.md is created, because it would switch off
+  OpenCode's fallback to ~/.claude/CLAUDE.md; it is written only if it exists.
+  Cursor, Windsurf, Aider, Continue: paste-only, nothing is written.
+- Verified in a sandbox that `source "<guard>" && npm install <listed pkg>`
+  blocks under non-interactive `bash -c` and `zsh -c` (also when sourced
+  twice), lets a clean package through, and that a missing guard file stops
+  the install.
+- Tests: tests/agent-rules.test.sh (227 checks).
