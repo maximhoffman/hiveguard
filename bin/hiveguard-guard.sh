@@ -522,7 +522,7 @@ _hg_guard_uv_wants() {
     a="$1"; shift
     if [ -n "$skip" ]; then skip=""; continue; fi
     case "$a" in
-      --cache-dir|--color|--config-file|--directory|--project|--allow-insecure-host|--trusted-host) skip=1 ;;
+      --cache-dir|--color|--config-file|--directory|--project|--allow-insecure-host|--trusted-host|--python-preference) skip=1 ;;
       --*=*|--quiet|--verbose|--no-cache|--no-cache-dir|--no-config|--no-progress|--no-python-downloads|--offline|--managed-python|--no-managed-python|--system-certs) ;;
       -h|--help|-V|--version) return 1 ;;
       -*) case "${a#-}" in *[!qvn]*) return 0 ;; esac ;;   # -q, -qq, -n; another option: the check reads it
@@ -657,13 +657,16 @@ _hg_guard_uv_inline() {
 }
 # _hg_guard_uv_long <option word> — a long option of uv (global, sync, run):
 # HG_UVL_SKIP=1 when it takes the next word as its value (uv 0.13's option
-# tables).
+# tables for uv, uv run and uv sync, as the CLI reference lists them on
+# 5 Dec 2026, and the global --python-preference; --directory and --project
+# are read by the caller). An option missing here only makes the guard read
+# its value as the command: an extra check or the dim line, never less.
 _hg_guard_uv_long() {
   local n="${1%%=*}"
   HG_UVL_SKIP=""
   case "$1" in *=*) return 0 ;; esac
   case "$n" in
-    --allow-insecure-host|--trusted-host|--cache-dir|--color|--config-file|--config-setting|--config-settings|--config-settings-package|--default-index|--env-file|--exclude-newer|--exclude-newer-package|--extra|--extra-index-url|--find-links|--fork-strategy|--group|--index|--index-strategy|--index-url|--keyring-provider|--link-mode|--no-binary-package|--no-build-isolation-package|--no-build-package|--no-editable-package|--no-extra|--no-group|--no-install-package|--no-sources-package|--only-group|--output-format|--package|--prerelease|--prerelease-package|--python|--python-platform|--refresh-package|--reinstall-package|--resolution|--upgrade-group|--upgrade-package|--with|--with-editable|--with-requirements)
+    --allow-insecure-host|--trusted-host|--cache-dir|--color|--config-file|--config-setting|--config-settings|--config-settings-package|--default-index|--env-file|--exclude-newer|--exclude-newer-package|--extra|--extra-index-url|--find-links|--fork-strategy|--group|--index|--index-strategy|--index-url|--keyring-provider|--link-mode|--no-binary-package|--no-build-isolation-package|--no-build-package|--no-editable-package|--no-extra|--no-group|--no-install-package|--no-sources-package|--only-group|--output-format|--package|--prerelease|--prerelease-package|--python|--python-platform|--python-preference|--refresh-package|--reinstall-package|--resolution|--upgrade-group|--upgrade-package|--with|--with-editable|--with-requirements)
       HG_UVL_SKIP=1 ;;
   esac
   return 0
@@ -689,7 +692,8 @@ _hg_guard_uv_short() {
 # or `uv run` that installs from a project found on disk. Sets HG_UVL_SUB,
 # HG_UVL_D0 (the first folder with a pyproject.toml, from where uv starts
 # upward; physical), HG_UVL_FROZEN (1 with --frozen / --locked / UV_FROZEN /
-# UV_LOCKED: strict) and HG_UVL_KEY. Only string and file tests: a
+# UV_LOCKED: strict) and HG_UVL_KEY (folder, sub-command, strict, list;
+# TAB-separated). Only string and file tests: a
 # pass-through starts no process (bash: one `cd -P` when the folder holds a
 # symlink).
 _hg_guard_uv_lock_wants() {
@@ -717,6 +721,8 @@ _hg_guard_uv_lock_wants() {
     esac
   done
   case "$sub" in sync|run) ;; *) return 1 ;; esac
+  # UV_NO_SYNC and UV_NO_PROJECT: both read by uv 0.13.13 (checked in a VM,
+  # 7 Dec 2026); a value uv rejects (empty, 2) makes uv stop with an error
   if [ "$sub" = run ]; then
     _hg_guard_uv_true "${UV_NO_SYNC-}" && return 1
     _hg_guard_uv_true "${UV_NO_PROJECT-}" && return 1
@@ -774,7 +780,8 @@ _hg_guard_uv_lock_wants() {
   case "$list" in /*) ;; *) list="$PWD/$list" ;; esac
   HG_UVL_SUB="$sub"; HG_UVL_FROZEN="$frozen"
   r=$'\t'
-  HG_UVL_KEY="$HG_UVL_D0$r$frozen$r$list"
+  # the sub-command is part of the key: the ordinary dim line names it
+  HG_UVL_KEY="$HG_UVL_D0$r$sub$r$frozen$r$list"
   # its parts TAB-separated: a part that holds a TAB or a newline, no cache
   case "$HG_UVL_D0$list" in *$'\t'*|*$'\n'*|*$'\r'*) HG_UVL_KEY="" ;; esac
   return 0

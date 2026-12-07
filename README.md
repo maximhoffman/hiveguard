@@ -469,16 +469,23 @@ Sourced in `~/.zshrc` (bash works too), the guard wraps `npm`, `pnpm`, `yarn`, `
 
   The project is the first folder from where uv starts (the current folder as the
   system resolves it, symlinks followed; or `--directory` / `--project`, or
-  `UV_WORKING_DIRECTORY` / `UV_PROJECT`) upward whose `pyproject.toml` declares a
-  project (`[project]`, a `project` key, or `[dependency-groups]`) or a uv workspace.
-  Where the guard cannot be sure which lock uv uses, it checks more, never less: a
-  workspace member's own lock and the workspace root's lock both. When the workspace
-  cannot be determined (a `pyproject.toml` on the way up that cannot be read, or root
-  `members` / `exclude` globs that cannot be read here: `**`, other TOML forms), every
-  `uv.lock` from the project up to the workspace root is checked and the line is never
-  green (strict: `partly checked: … the workspace could not be determined`). An
-  excluded folder, or one no member glob matches, uses its own lock (none yet: "no
-  uv.lock yet"). The lock reader is an allowlist: a table, a top-level key, a quoted
+  `UV_WORKING_DIRECTORY` / `UV_PROJECT`) upward that has a `pyproject.toml`, with or
+  without `[project]`, as uv takes it (one that declares nothing uv installs and has
+  no `uv.lock` beside it is left alone). For a `[project]`, the workspace root is
+  looked for as uv does: the first `pyproject.toml` above that declares a
+  `[project]` or a workspace decides, and nothing higher is read; a workspace there
+  that takes the project in is its root. Where the guard cannot be sure which lock uv
+  uses, it checks more, never less: a workspace member's own lock and the workspace
+  root's lock both. When the workspace cannot be determined (the project's or that
+  deciding `pyproject.toml` cannot be read here, root `members` / `exclude` globs that
+  cannot be read here: `**`, other TOML forms, or a member match that differs only in
+  letter case on a disk that ignores case), both locks are checked and the line is
+  never green (strict: `partly checked: … the workspace could not be determined`).
+  Triple quotes count only where uv reads them: in a value, never in a comment or
+  inside a one-line string. An excluded folder, or one no member glob matches, uses
+  its own lock (none yet: "no uv.lock yet"); a member with its own lock but no root
+  lock yet gets the "no uv.lock in <root> yet" line in an ordinary run, as uv creates
+  the root's lock. The lock reader is an allowlist: a table, a top-level key, a quoted
   or escaped key or a multi-line string that uv does not write is `not checked … could
   not be read`, never a clean verdict. Versions are compared in PEP 440 form on both
   sides (`v2.0` is `2.0`, `2.0RC1` is `2.0rc1`, `1.0.0` is `1`); a version that is not
@@ -492,7 +499,7 @@ Sourced in `~/.zshrc` (bash works too), the guard wraps `npm`, `pnpm`, `yarn`, `
   `uv run` says such a line once per shell, then one dim line in a new shell, then
   nothing while the project is unchanged: its verdict is kept per lock in
   `~/.hiveguard/guard-uv-locks.tsv` (`HIVEGUARD_UV_LOCK_CACHE`; path, size, time and
-  inode of the locks and `pyproject.toml` files up the tree, the member folders at
+  inode of the locks and `pyproject.toml` files up to the deciding one, the member folders at
   every glob level, the list's files and hiveguard's own checking code), so a repeat
   costs one `grep` and one `stat`. A listed verdict is never kept, and `uv sync`
   always checks in full. If the check itself fails (no verdict), the guard says `not
@@ -501,7 +508,9 @@ Sourced in `~/.zshrc` (bash works too), the guard wraps `npm`, `pnpm`, `yarn`, `
   --no-sync`, `--no-project`, `--script` / `-s`, a `.py` / `.pyw` script with a closed
   inline-metadata block (`# /// script` … `# ///` in its first 64 KiB: uv installs the
   script's own dependencies, which are not checked; one dim line says so), `uv sync
-  --dry-run`, `--check`, `--script`, and `UV_NO_SYNC` / `UV_NO_PROJECT` set true.
+  --dry-run`, `--check`, `--script`, and `UV_NO_SYNC` / `UV_NO_PROJECT` set true
+  (both read by uv 0.13.13; `1`/`true`/`yes`/`on` is true, `0`/`false`/`no`/`off`
+  false, and an empty value or `2` makes uv stop with an error).
   `uv run --with` gets both checks; one block if either finds a listed package.
   **Not covered** by this check: whatever uv adds when it updates the lock in an
   ordinary `uv sync` / `uv run` (a changed constraint, a new dependency or member, an
