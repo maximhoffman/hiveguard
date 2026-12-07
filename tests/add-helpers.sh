@@ -78,6 +78,26 @@ _add_sq() {  # single-quote a string for sh
 # shellcheck source=sandbox.sh
 . "$HG_REPO/tests/sandbox.sh" || { echo "add-helpers: tests/sandbox.sh not found" >&2; exit 1; }
 
+# sb_is_ours <path> — 0 only for the sandbox made by add_sandbox (or a path
+# inside it). Everything a test deletes inside its sandbox goes through this.
+sb_is_ours() {
+  [ -n "${1:-}" ] && [ -n "${SB:-}" ] && [ -n "${HG_SANDBOX:-}" ] && [ "$SB" = "$HG_SANDBOX" ] || return 1
+  case "$1" in *'/../'*|*'/..'|*'/./'*) return 1 ;; esac
+  case "${SB##*/}" in hg-add-test.?*) ;; *) return 1 ;; esac
+  case "$SB" in */*/*) ;; *) return 1 ;; esac
+  [ "$1" = "$SB" ] && return 0
+  case "$1" in "$SB"/?*) return 0 ;; esac
+  return 1
+}
+# sb_rm <path…> — rm -rf, refused (and the test stopped) outside the sandbox
+sb_rm() {
+  local p
+  for p in "$@"; do
+    sb_is_ours "$p" || { echo "sb_rm: refusing to delete '$p' (not inside the test sandbox)" >&2; exit 1; }
+    rm -rf -- "$p"
+  done
+}
+
 _add_cleanup() {
   hg_sandbox_cleanup
 }

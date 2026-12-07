@@ -2142,6 +2142,12 @@ command -v osv-scanner >/dev/null || { echo "osv-scanner not found"; exit 1; }
 if [ "$probe_flag" != 1 ] && [ -x "$(dirname "$0")/compromised-list" ]; then
   "$(dirname "$0")/compromised-list" update --auto --quiet </dev/null || true
 fi
+# The latest hiveguard release, for the one-line update reminder in new
+# terminals (bin/release-check: at most once per 24 h, a bounded time, silent,
+# never fatal; a failure keeps the previous record). Not in a probe.
+if [ "$probe_flag" != 1 ] && [ -x "$(dirname "$0")/release-check" ]; then
+  "$(dirname "$0")/release-check" lookup --auto </dev/null >/dev/null 2>&1 || true
+fi
 
 # We are about to scan. With no folder given, fall back to the folders
 # configured for the daily schedule — the launchd plist is the single source

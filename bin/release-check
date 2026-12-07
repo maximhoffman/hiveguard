@@ -1,0 +1,292 @@
+#!/usr/bin/env bash
+# release-check — which hiveguard release is the latest, and is this one older?
+# (owner decision, 7 Dec 2026: hiveguard never updates itself; it reminds.)
+#
+# The daily scan and `hiveguard scan` look up the latest release at most once
+# per 24 hours (never in a background --probe) and write it to a small record.
+# A new interactive terminal only reads that record (the shell guard, no
+# network, no process started) and prints one line while the installed
+# version is older. `hiveguard status` and `hiveguard doctor` say the same.
+#
+# Used by hiveguard itself (not for typing):
+#   release-check lookup [--auto]   learn the latest release; write the record
+#                                   (--auto: skip when tried less than 24 h ago)
+#   release-check record-installed  write the installed version for the guard
+#   release-check show              key=value lines: installed, latest,
+#                                   checked_epoch, available, reminder, method
+#
+# What the lookup sends: one `git ls-remote --tags <URL>` (no credential
+# prompt, no stored credentials, a bounded time). The URL is the clone's
+# origin when it is https:// (or a local path); otherwise, and for a Homebrew
+# install, the public https://github.com/maximhoffman/hiveguard.git. Nothing
+# about the machine or its projects is sent. A source copy with no git and no
+# VERSION file looks nothing up. Switched off together with every other
+# download: compromised_download=0 in ~/.hiveguard/config (or
+# HIVEGUARD_COMPROMISED_DOWNLOAD=0 for one run).
+#
+# Files (plain text, written atomically; readable with the shell's `read`):
+#   ~/.hiveguard/latest-release     "<X.Y.Z> <epoch of the check>"
+#   ~/.hiveguard/installed-version  "<X.Y.Z>" (git installs; written by the
+#                                   installer, `hiveguard update` and each lookup)
+# A failed lookup keeps the previous record; a record older than 30 days is
+# not used (and a failed lookup removes it).
+#
+# Settings: update_reminder=0 in ~/.hiveguard/config switches the terminal
+# line off (HIVEGUARD_UPDATE_REMINDER=0 for one shell); status and doctor
+# still say it.
+set -uo pipefail
+# Every git call here works on hiveguard's own clone (`git -C "$REPO"`) or,
+# for the lookup, on no repository at all (see ls_remote): never on a
+# repository named by the caller's environment or found from the folder the
+# command runs in.
+# Nor with configuration or programs injected through the environment (read
+# after any -c): GIT_CONFIG_COUNT/KEY_n/VALUE_n, GIT_CONFIG_PARAMETERS, an
+# exec path, ssh/proxy commands, templates. The user's own config files
+# (GIT_CONFIG_GLOBAL, ~/.gitconfig, XDG) stay as they are.
+hg_git_env_scrub() {
+  local n
+  unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+    GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_PREFIX \
+    GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS GIT_EXEC_PATH GIT_SSH GIT_SSH_COMMAND \
+    GIT_PROXY_COMMAND GIT_TEMPLATE_DIR
+  # names only (compgen, no eval), each matched before it is unset
+  for n in $(compgen -v GIT_CONFIG_); do
+    if [[ "$n" =~ ^GIT_CONFIG_(KEY|VALUE)_[0-9]+$ ]]; then unset "$n"; fi
+  done
+  return 0
+}
+hg_git_env_scrub
+
+src="$0"; hops=0
+while [ -L "$src" ] && [ "$hops" -lt 10 ]; do
+  t="$(readlink "$src")"
+  case "$t" in /*) src="$t" ;; *) src="$(cd "$(dirname "$src")" && pwd)/$t" ;; esac
+  hops=$((hops + 1))
+done
+BINDIR="$(cd "$(dirname "$src")" && pwd)"
+REPO="$(cd "$BINDIR/.." && pwd)"
+
+STATE_DIR="$HOME/.hiveguard"
+RECORD="${HIVEGUARD_LATEST_RELEASE:-$STATE_DIR/latest-release}"
+INSTALLED="${HIVEGUARD_INSTALLED_VERSION:-$STATE_DIR/installed-version}"
+TRIED="$RECORD.tried"
+UPSTREAM="https://github.com/maximhoffman/hiveguard.git"
+INTERVAL=86400                                  # --auto: once per 24 hours
+STALE_DAYS=30                                   # an older record is not used
+TIMEOUT="${HIVEGUARD_RELEASE_TIMEOUT:-15}"      # seconds for the lookup
+case "$TIMEOUT" in ''|*[!0-9]*|0) TIMEOUT=15 ;; esac
+
+# shellcheck disable=SC1091
+. "$BINDIR/add-catalogue.sh" || exit 2          # hg_list_config, hg_list_download_on
+
+install_method() {
+  if [ -f "$REPO/VERSION" ] && grep -q '^method=brew$' "$REPO/VERSION"; then
+    echo brew
+  elif [ -e "$REPO/.git" ]; then
+    echo git
+  else
+    echo unknown
+  fi
+}
+
+# hg_rel_valid <X.Y.Z> — a plain release number: three parts, digits only, no
+# leading zero, at most 6 digits each (the guard uses the same rule).
+hg_rel_valid() {
+  [[ "$1" =~ ^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$ ]]
+}
+
+# hg_rel_newer <a> <b> — 0 when release a is strictly newer than b (both valid).
+hg_rel_newer() {
+  local a1 a2 a3 b1 b2 b3
+  IFS=. read -r a1 a2 a3 <<<"$1"; IFS=. read -r b1 b2 b3 <<<"$2"
+  [ "$a1" -gt "$b1" ] && return 0; [ "$a1" -lt "$b1" ] && return 1
+  [ "$a2" -gt "$b2" ] && return 0; [ "$a2" -lt "$b2" ] && return 1
+  [ "$a3" -gt "$b3" ]
+}
+
+# hg_rel_pick — stdin: tag names or `git ls-remote` lines; stdout: the highest
+# release vX.Y.Z as X.Y.Z (pre-releases and anything else ignored), or nothing.
+hg_rel_pick() {
+  LC_ALL=C awk '
+    { t = $NF; sub(/^refs\/tags\//, "", t); sub(/\^\{\}$/, "", t)
+      if (t !~ /^v(0|[1-9][0-9]?[0-9]?[0-9]?[0-9]?[0-9]?)\.(0|[1-9][0-9]?[0-9]?[0-9]?[0-9]?[0-9]?)\.(0|[1-9][0-9]?[0-9]?[0-9]?[0-9]?[0-9]?)$/) next
+      v = substr(t, 2); split(v, p, ".")
+      if (!have || p[1] + 0 > b[1] + 0 || (p[1] + 0 == b[1] + 0 && (p[2] + 0 > b[2] + 0 || (p[2] + 0 == b[2] + 0 && p[3] + 0 > b[3] + 0)))) {
+        have = 1; best = v; b[1] = p[1]; b[2] = p[2]; b[3] = p[3]
+      } }
+    END { if (have) print best }'
+}
+
+# The installed version, as X.Y.Z, or nothing. brew: the VERSION file; git:
+# the nearest release tag of the checked-out commit (a clone that follows
+# main counts as the release it is built on).
+installed_live() {
+  local v=""
+  case "$(install_method)" in
+    brew) v="$(sed -n 's/^version=//p' "$REPO/VERSION" | head -n1)"; v="${v#v}" ;;
+    git)  v="$(git -C "$REPO" tag --merged HEAD -l 'v*' 2>/dev/null | hg_rel_pick)" ;;
+  esac
+  hg_rel_valid "$v" && printf '%s\n' "$v"
+  return 0
+}
+
+# write_atomic <file> <line>
+write_atomic() {
+  local f="$1" tmp
+  mkdir -p "$(dirname "$f")" 2>/dev/null || return 1
+  tmp="$(mktemp "$f.XXXXXX" 2>/dev/null)" || return 1
+  if printf '%s\n' "$2" > "$tmp" && mv -f "$tmp" "$f"; then return 0; fi
+  rm -f "$tmp"; return 1
+}
+
+record_installed() {
+  local v
+  [ "$(install_method)" = git ] || return 0      # brew: the guard reads VERSION
+  v="$(installed_live)"
+  if [ -n "$v" ]; then write_atomic "$INSTALLED" "$v"; else rm -f "$INSTALLED"; fi
+}
+
+# read_record → R_VER, R_AT (empty when absent or malformed)
+read_record() {
+  local v="" t="" rest=""
+  R_VER=""; R_AT=""
+  [ -f "$RECORD" ] || return 0
+  read -r v t rest < "$RECORD" 2>/dev/null || true
+  hg_rel_valid "$v" || return 0
+  [[ "$t" =~ ^[1-9][0-9]{0,11}$ ]] || return 0
+  R_VER="$v"; R_AT="$t"
+}
+
+# the URL the lookup asks (see the header)
+lookup_url() {
+  local u
+  if [ -n "${HIVEGUARD_RELEASE_REMOTE:-}" ]; then
+    # the same shapes as an origin URL; anything else (an option, ssh, ext::…)
+    # is refused rather than handed to git
+    case "$HIVEGUARD_RELEASE_REMOTE" in
+      https://*|/*|file://*) printf '%s\n' "$HIVEGUARD_RELEASE_REMOTE"; return 0 ;;
+      *) echo "release-check: not checked: HIVEGUARD_RELEASE_REMOTE must be an https:// URL, an absolute path or a file:// URL" >&2
+         return 2 ;;
+    esac
+  fi
+  case "$(install_method)" in
+    brew) printf '%s\n' "$UPSTREAM" ;;
+    git)
+      u="$(git -C "$REPO" config --get remote.origin.url 2>/dev/null || true)"
+      case "$u" in
+        https://*|/*|file://*) printf '%s\n' "$u" ;;
+        *) printf '%s\n' "$UPSTREAM" ;;          # ssh and others: would send a key
+      esac ;;
+    *) return 1 ;;
+  esac
+}
+
+# ls_remote <url> <out file> — git ls-remote --tags, cut off after $TIMEOUT s
+# The lookup runs from `hiveguard scan` in any project folder, so it must not
+# read that folder's repository: a hostile clone's .git/config could rewrite
+# the URL (url.*.insteadOf → ext::<command>) or name an upload-pack program.
+# So: run from / with repository discovery stopped (no project config is
+# read), no system config, only https (and file:// for a local-path origin)
+# allowed, every other transport and remote helper refused, upload-pack
+# named on the command line. The user's own ~/.gitconfig is still read
+# (http.proxy, http.sslCAInfo); nobody but the user writes it.
+ls_remote() {
+  local url="$1" out="$2" pid wd rc file_ok=never allow=https
+  # file:// only when the URL itself is a local path, so an https URL can
+  # never be redirected to a local repository
+  case "$url" in /*|file://*) file_ok=always; allow=https:file ;; esac
+  ( cd / || exit 1
+    hg_git_env_scrub
+    # GIT_ALLOW_PROTOCOL outranks every protocol.*.allow in any config file
+    exec env GIT_CEILING_DIRECTORIES=/ GIT_CONFIG_NOSYSTEM=1 \
+      GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false SSH_ASKPASS=/usr/bin/false \
+      GIT_PROTOCOL_FROM_USER=0 GIT_ALLOW_PROTOCOL="$allow" \
+      git -c credential.helper= -c core.askPass=/usr/bin/false \
+        -c protocol.allow=never -c protocol.https.allow=always -c protocol.file.allow="$file_ok" \
+        -c protocol.ext.allow=never -c protocol.ssh.allow=never -c protocol.git.allow=never \
+        -c protocol.http.allow=never \
+        ls-remote --upload-pack=git-upload-pack --tags --refs -- "$url"
+  ) </dev/null >"$out" 2>/dev/null &
+  pid=$!
+  ( sleep "$TIMEOUT"; kill "$pid" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
+  wd=$!
+  wait "$pid"; rc=$?
+  kill "$wd" 2>/dev/null; wait "$wd" 2>/dev/null
+  return "$rc"
+}
+
+lookup() {
+  local auto="" now last url out v
+  [ "${1:-}" = --auto ] && auto=1
+  hg_list_download_on || return 0                # every download switched off
+  [ "$(install_method)" = unknown ] && [ -z "${HIVEGUARD_RELEASE_REMOTE:-}" ] && return 0
+  now="$(date +%s)"
+  if [ -n "$auto" ] && [ -f "$TRIED" ]; then
+    last=""; read -r last < "$TRIED" 2>/dev/null || true
+    # a malformed time (also a leading zero, which bash reads as octal: "08"
+    # fails) counts as never tried, so the file is simply rewritten below
+    case "$last" in
+      ''|*[!0-9]*|0*|?????????????*) ;;
+      *) [ $((now - last)) -ge 0 ] && [ $((now - last)) -lt "$INTERVAL" ] && return 0 ;;
+    esac
+  fi
+  record_installed || true
+  write_atomic "$TRIED" "$now" || true
+  url="$(lookup_url)"; case $? in 0) ;; 2) return 1 ;; *) return 0 ;; esac
+  out="$(mktemp "${TMPDIR:-/tmp}/hiveguard-release.XXXXXX")" || return 1
+  if ls_remote "$url" "$out"; then
+    v="$(hg_rel_pick < "$out")"
+  else
+    v=""
+  fi
+  rm -f "$out"
+  if [ -n "$v" ]; then
+    write_atomic "$RECORD" "$v $now"
+    return $?
+  fi
+  # failed: keep the previous record, unless it is too old to be trusted
+  read_record
+  if [ -n "$R_AT" ] && [ $((now - R_AT)) -gt $((STALE_DAYS * 86400)) ]; then rm -f "$RECORD"; fi
+  return 1
+}
+
+reminder_on() {
+  local v="${HIVEGUARD_UPDATE_REMINDER:-}"
+  [ -n "$v" ] || v="$(hg_list_config update_reminder)"
+  case "$v" in 0|off|OFF|Off|no|NO|No|false|FALSE|False) return 1 ;; esac
+  return 0
+}
+
+show() {
+  local inst now avail=false stale=false
+  inst="$(installed_live)"
+  # no answer from the install itself: what the guard reads
+  if [ -z "$inst" ] && [ -f "$INSTALLED" ]; then
+    read -r inst < "$INSTALLED" 2>/dev/null || true
+    hg_rel_valid "$inst" || inst=""
+  fi
+  read_record
+  now="$(date +%s)"
+  if [ -n "$R_AT" ] && { [ $((now - R_AT)) -gt $((STALE_DAYS * 86400)) ] || [ $((R_AT - now)) -gt 86400 ]; }; then
+    stale=true
+  fi
+  if [ -n "$inst" ] && [ -n "$R_VER" ] && [ "$stale" = false ] && hg_rel_newer "$R_VER" "$inst"; then
+    avail=true
+  fi
+  printf 'method=%s\n' "$(install_method)"
+  printf 'installed=%s\n' "$inst"
+  printf 'latest=%s\n' "$R_VER"
+  printf 'checked_epoch=%s\n' "$R_AT"
+  printf 'stale=%s\n' "$stale"
+  printf 'available=%s\n' "$avail"
+  if reminder_on; then printf 'reminder=on\n'; else printf 'reminder=off\n'; fi
+}
+
+case "${1:-}" in
+  lookup) shift; lookup "$@" ;;
+  record-installed) record_installed ;;
+  show) show ;;
+  pick) hg_rel_pick ;;
+  -h|--help) sed -n '2,/^set -uo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' ;;
+  *) echo "release-check: unknown command: ${1:-} (used by hiveguard itself)" >&2; exit 2 ;;
+esac
