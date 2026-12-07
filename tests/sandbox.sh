@@ -34,23 +34,39 @@ unset _hg_sb_self
 
 _hg_sb_die() { printf 'sandbox: %s\n' "$1" >&2; exit 1; }
 
-# _hg_sb_unsafe <path> <prefix> — prints the reason and returns 0 when <path>
-# must not be used (or removed) as a sandbox; returns 1 when it may.
-_hg_sb_unsafe() {
+# _hg_sb_reason <path> <prefix> — sets _HG_SB_WHY to the reason <path> must
+# not be used (or removed) as a sandbox, or to "" when it may. Called directly,
+# never inside $(…): zsh 5.9 in an EXIT trap reports status 0 for a command
+# substitution whose last command failed, so a status read through $(…)
+# cannot be trusted there.
+_hg_sb_reason() {
   local p="$1" pre="$2" o op
-  [ -n "$p" ] || { echo "the path is empty"; return 0; }
-  case "$p" in /*) ;; *) echo "not an absolute path: $p"; return 0 ;; esac
-  [ "$p" != / ] || { echo "it is the root folder"; return 0; }
-  [ -n "$pre" ] || { echo "no prefix is known"; return 0; }
-  case "${p##*/}" in "$pre".?*) ;; *) echo "its name does not start with $pre.: $p"; return 0 ;; esac
-  [ -n "$_HG_SB_REPO" ] || { echo "the repository root is unknown"; return 0; }
+  _HG_SB_WHY=""
+  [ -n "$p" ] || { _HG_SB_WHY="the path is empty"; return; }
+  case "$p" in /*) ;; *) _HG_SB_WHY="not an absolute path: $p"; return ;; esac
+  [ "$p" != / ] || { _HG_SB_WHY="it is the root folder"; return; }
+  [ -n "$pre" ] || { _HG_SB_WHY="no prefix is known"; return; }
+  case "${p##*/}" in "$pre".?*) ;; *) _HG_SB_WHY="its name does not start with $pre.: $p"; return ;; esac
+  [ -n "$_HG_SB_REPO" ] || { _HG_SB_WHY="the repository root is unknown"; return; }
   for o in "${HOME:-}" "$_HG_SB_HOME0" "$_HG_SB_CWD0" "$_HG_SB_REPO"; do
     [ -n "$o" ] || continue
-    [ "$p" != "$o" ] || { echo "it is HOME, the starting folder or the repository: $p"; return 0; }
-    op="$(cd -- "$o" 2>/dev/null && pwd -P)" || op=""
-    [ -z "$op" ] || [ "$p" != "$op" ] || { echo "it is HOME, the starting folder or the repository: $p"; return 0; }
+    [ "$p" != "$o" ] || { _HG_SB_WHY="it is HOME, the starting folder or the repository: $p"; return; }
+    op="$(cd -- "$o" 2>/dev/null && pwd -P)"   # empty when cd fails
+    [ -z "$op" ] || [ "$p" != "$op" ] || { _HG_SB_WHY="it is HOME, the starting folder or the repository: $p"; return; }
   done
-  return 1
+  _HG_SB_OK=1
+}
+
+# _hg_sb_unsafe <path> <prefix> — 0 = unsafe, always with a non-empty
+# _HG_SB_WHY; 1 = may be used. A check that ends with neither a reason nor its
+# all-clear is unsafe too ("internal error"): never delete on doubt.
+_hg_sb_unsafe() {
+  _HG_SB_WHY=""; _HG_SB_OK=""
+  _hg_sb_reason "$1" "$2"
+  [ -z "$_HG_SB_WHY" ] || return 0
+  [ "$_HG_SB_OK" != 1 ] || return 1
+  _HG_SB_WHY="internal error: the safety check ended without a verdict"
+  return 0
 }
 
 hg_sandbox() {  # prefix
@@ -68,16 +84,16 @@ hg_sandbox() {  # prefix
   [ -d "$raw" ] && [ ! -L "$raw" ] || _hg_sb_die "mktemp's answer is not a folder: $raw"
   phys="$(cd -- "$raw" && pwd -P)" || _hg_sb_die "the physical path of $raw could not be resolved"
   [ -n "$phys" ] || _hg_sb_die "the physical path of $raw is empty"
-  if why="$(_hg_sb_unsafe "$phys" "$pre")"; then _hg_sb_die "refusing $phys: $why"; fi
+  if _hg_sb_unsafe "$phys" "$pre"; then _hg_sb_die "refusing $phys: $_HG_SB_WHY"; fi
   _HG_SB_MADE="$phys"; _HG_SB_PRE="$pre"
   HG_SANDBOX="$phys"; HG_SANDBOX_RAW="$raw"
 }
 
 hg_sandbox_cleanup() {
-  local p="$_HG_SB_MADE" why now
+  local p="$_HG_SB_MADE" now
   [ -n "$p" ] || return 0                     # nothing was made
-  if why="$(_hg_sb_unsafe "$p" "$_HG_SB_PRE")"; then
-    printf 'sandbox: refusing to remove %s: %s\n' "$p" "$why" >&2; return 1
+  if _hg_sb_unsafe "$p" "$_HG_SB_PRE"; then
+    printf 'sandbox: refusing to remove %s: %s\n' "$p" "$_HG_SB_WHY" >&2; return 1
   fi
   if [ ! -e "$p" ] && [ ! -L "$p" ]; then _HG_SB_MADE=""; return 0; fi
   [ -d "$p" ] && [ ! -L "$p" ] || { printf 'sandbox: refusing to remove %s: no longer a folder\n' "$p" >&2; return 1; }

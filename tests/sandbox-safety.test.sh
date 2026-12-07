@@ -38,6 +38,15 @@ trap "hg_sandbox_cleanup" EXIT
 hg_sandbox hg-probe
 : > "$HG_SANDBOX/created-by-child"
 echo REACHED'
+# The same under zsh, set up the way strict-hook.test.zsh is.
+ZCHILD='emulate -L zsh
+setopt no_unset
+. "$1/sandbox.sh" || exit 1
+trap "hg_sandbox_cleanup" EXIT INT TERM
+hg_sandbox hg-probe
+: > "$HG_SANDBOX/created-by-child"
+echo REACHED'
+SH=bash; SHCHILD="$CHILD"   # run_case runs: $SH -c "$SHCHILD"
 
 N=0
 # run_case <label> <env assignment…> — runs the child in a fresh case folder.
@@ -48,7 +57,11 @@ run_case() {
   cd "$C" || exit 1
   printf '# case %s: %s — pwd: %s\n' "$N" "$label" "$(pwd)"
   BEFORE="$(ls -A "$C")"
-  OUT="$(env "$@" bash -c "$CHILD" child "$TESTS" 2>"$W/case-$N.err")"; RC=$?
+  if [ "$SH" = zsh ]; then
+    OUT="$(env "$@" zsh -f -c "$SHCHILD" child "$TESTS" 2>"$W/case-$N.err")"; RC=$?
+  else
+    OUT="$(env "$@" bash -c "$SHCHILD" child "$TESTS" 2>"$W/case-$N.err")"; RC=$?
+  fi
   ERR="$(cat "$W/case-$N.err")"
   AFTER="$(ls -A "$C" 2>/dev/null)"
   cd "$W" || exit 1
@@ -91,14 +104,41 @@ cd "$W" || exit 1
 check "cleanup of an unprefixed folder: refused" '[ "$RC" -ne 0 ] && [ -f "$C/other/canary" ]'
 
 # --- the good path: made under a given TMPDIR, removed by the trap ------------
-N=$((N + 1)); C="$W/case-$N"; mkdir -p "$C" "$W/tmpok" && : > "$C/canary" || exit 1
-cd "$C" || exit 1
-printf '# case %s: a working mktemp — pwd: %s\n' "$N" "$(pwd)"
-OUT="$(env TMPDIR="$W/tmpok" bash -c "$CHILD" child "$TESTS" 2>&1)"; RC=$?
-cd "$W" || exit 1
-check "working mktemp: the body runs" '[ "$RC" -eq 0 ] && [ "$OUT" = REACHED ]'
-check "working mktemp: the sandbox is removed at exit" '[ -z "$(ls -A "$W/tmpok")" ]'
-check "working mktemp: the current folder is untouched" '[ -f "$C/canary" ] && [ "$(ls -A "$C")" = canary ]'
+# good_run <shell> — a normal run: the body runs, the EXIT trap removes the
+# sandbox, stderr stays empty (no "sandbox:" refusal at exit).
+good_run() {
+  local sh="$1"
+  N=$((N + 1)); C="$W/case-$N"; mkdir -p "$C" "$W/tmpok-$sh" && : > "$C/canary" || exit 1
+  cd "$C" || exit 1
+  printf '# case %s: %s, a working mktemp — pwd: %s\n' "$N" "$sh" "$(pwd)"
+  if [ "$sh" = zsh ]; then
+    OUT="$(env TMPDIR="$W/tmpok-$sh" zsh -f -c "$ZCHILD" child "$TESTS" 2>"$W/case-$N.err")"; RC=$?
+  else
+    OUT="$(env TMPDIR="$W/tmpok-$sh" bash -c "$CHILD" child "$TESTS" 2>"$W/case-$N.err")"; RC=$?
+  fi
+  ERR="$(cat "$W/case-$N.err")"
+  cd "$W" || exit 1
+  check "$sh working mktemp: the body runs" '[ "$RC" -eq 0 ] && [ "$OUT" = REACHED ]'
+  check "$sh working mktemp: the sandbox is gone after exit" '[ -z "$(ls -A "$W/tmpok-$sh")" ]'
+  check "$sh working mktemp: stderr is empty" '[ -z "$ERR" ]'
+  check "$sh working mktemp: the current folder is untouched" '[ -f "$C/canary" ] && [ "$(ls -A "$C")" = canary ]'
+}
+good_run bash
+
+# --- zsh: strict-hook.test.zsh's setup, normal run and the canary cases -------
+if command -v zsh >/dev/null 2>&1; then
+  good_run zsh
+  SH=zsh; SHCHILD="$ZCHILD"
+  run_case "zsh: mktemp fails"               PATH="$W/stub-fail:$PATH"
+  run_case "zsh: mktemp prints nothing"      PATH="$W/stub-empty:$PATH"
+  run_case "zsh: TMPDIR is a missing folder" TMPDIR="$W/missing"
+  check "zsh: TMPDIR missing: the missing folder was not created" '[ ! -e "$W/missing" ]'
+  run_case "zsh: TMPDIR is a file"           TMPDIR="$W/a-file"
+  run_case "zsh: mktemp prints the current folder" PATH="$W/stub-cwd:$PATH"
+  SH=bash; SHCHILD="$CHILD"
+else
+  echo "skip zsh cases: zsh is not installed"
+fi
 
 printf '%s ok, failed=%s\n' "$OK" "$FAILED"
 exit "$FAILED"
