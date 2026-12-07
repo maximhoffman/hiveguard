@@ -1136,3 +1136,46 @@ connected while every new terminal loaded nothing. Fixed:
   writes the profile, --fix included (it never did).
 - Tests: install.test.sh C6–C21 and D1–D7 (doctor), status.test.sh
   shell_guard; the read-only-file test is skipped when run as root.
+
+### Update reminder and `hiveguard update` to a release (7 Dec 2026)
+
+Owner decisions, 7 Dec 2026:
+1. No auto-update. Updating together with the daily scan was considered and
+   rejected: hiveguard never changes its own code without being asked.
+2. The daily scan records the latest RELEASE in a small file
+   (`~/.hiveguard/latest-release`, one line `X.Y.Z <epoch>`). Each new
+   interactive terminal reads only that file (no network, no process) and
+   prints ONE line while the installed version is older, in every new
+   terminal, until updated. A setting turns the line off
+   (`update_reminder=0` in the config; `HIVEGUARD_UPDATE_REMINDER=0` for one
+   shell).
+3. `hiveguard status` (human line + additive `--json` key `update`) and
+   `hiveguard doctor` (a `!` note with the command; exit code unchanged;
+   "never checked" is fine) say the same.
+4. `hiveguard update` installs the latest release; the latest main stays
+   reachable through `hiveguard update --main`.
+
+Choices made in the build:
+- The lookup (bin/release-check) runs in the daily scan (not in `--probe`)
+  and in `hiveguard scan` (not with `--no-refresh`), at most once per 24 h:
+  one `git ls-remote --tags --refs` with a 15 s limit, no prompts, no
+  credential helper, no askpass, ssh in batch mode. It asks `origin` when that
+  is an https URL or a local path; otherwise (ssh origins, Homebrew) the
+  public https upstream, so no key is ever offered. `compromised_download=0`
+  switches it off too. A failure is silent, keeps the old record and never
+  changes the scan's exit code; a record older than 30 days is removed then.
+- The installed version: Homebrew's `VERSION` file; for a clone,
+  `~/.hiveguard/installed-version`, written by the installer, `update` and
+  each lookup (the highest `vX.Y.Z` tag merged into HEAD), so the terminal
+  needs no git.
+- Age limit 30 days, checked in the terminal with the shell's own clock
+  (zsh, bash 4.2+). bash 3.2 has no clock without a process: there the age
+  is not checked at load time, and the lookup removes a record that old.
+- `update` never moves backwards: a clone ahead of the release stays and
+  says so (hint `--main`). On a branch it fast-forwards to the tag; a
+  detached HEAD is checked out to the tag, still detached. Local changes or
+  commits the release lacks: refused with the existing "resolve it manually"
+  message.
+- Tests: tests/update-reminder.test.sh (guard in bash and zsh, lookup against
+  a local fixture repository, status, doctor, update against a fixture
+  upstream); install.test.sh C16 now runs `update --main`.

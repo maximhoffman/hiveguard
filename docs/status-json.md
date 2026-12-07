@@ -104,6 +104,11 @@ Types: `int` = JSON integer, `number` = JSON number, `epoch` = int Unix seconds.
 | `shell_guard` | object | no | The shell guard (checks installs typed in the terminal) and the login shell's profile. Same rules as the installer and `doctor` (`bin/shell-wire.sh`). |
 | `shell_guard.connected` | bool | no | A line in the profile files the login shell (`$SHELL`) reads, not commented out, sources `hiveguard-guard.sh` or its former name `bumblebee-guard.sh`, and that file exists. |
 | `shell_guard.profile` | string | yes | When connected, the file with that line; otherwise the file the installer would write (`~/.zshrc`, `~/.bash_profile` …); `null` for a shell other than zsh or bash. |
+| `update` | object | no | The update reminder: the installed release against the latest release the last lookup found (`bin/release-check show`; `status` itself never goes to the network). |
+| `update.installed` | string | yes | Installed release, `X.Y.Z`: the Homebrew `VERSION` file, else the highest `vX.Y.Z` tag contained in the clone's HEAD, else `~/.hiveguard/installed-version`; `null` when unknown. |
+| `update.latest` | string | yes | The latest release (`X.Y.Z`, no pre-releases) from `~/.hiveguard/latest-release` (`HIVEGUARD_LATEST_RELEASE`), written by the daily scan and `hiveguard scan` at most once per 24 h; `null` when never checked or the record is malformed. |
+| `update.checked_epoch` | epoch | yes | When that lookup succeeded; `null` with `latest`. |
+| `update.available` | bool | no | `latest` is strictly newer than `installed` and the record is at most 30 days old: the terminal line and the `doctor` note show (the reminder setting `update_reminder` only silences the terminal line). |
 | `app` | object | no | The companion menu bar app. |
 | `app.running` | bool | no | The app pid file (`HIVEGUARD_APP_PID`, default `~/.hiveguard/menubar.pid`) names a live process. |
 
@@ -139,6 +144,8 @@ reflected by the next `status` call, no rescan needed.
  "strict":{"enabled":true,"hook_sourced":true,"hook_hint":null,
    "blocked":[{"root":"/Users/mh/Projects/x/app","summary":"4 active vulnerabilities (1 critical)","crit_pkgs":1}],
    "paused":[]},
+ "shell_guard":{"connected":true,"profile":"/Users/mh/.zshrc"},
+ "update":{"installed":"1.11.0","latest":"1.12.0","checked_epoch":1796630400,"available":true},
  "app":{"running":true}}
 ```
 
@@ -149,3 +156,4 @@ reflected by the next `status` call, no rescan needed.
 | 1 | 2026-10 | initial |
 | 1 | 2026-10 | additive: `active[]`, `active_ids` — report action links (same schema per the compatibility rule) |
 | 1 | 2026-12 | additive: `shell_guard` (`connected`, `profile`) — is the shell guard connected to the shell profile |
+| 1 | 2026-12 | additive: `update` (`installed`, `latest`, `checked_epoch`, `available`) — the update reminder |
