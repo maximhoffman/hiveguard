@@ -252,6 +252,16 @@ https URL or a local path (otherwise, and under Homebrew, to the public
 time limit. A failure is silent and keeps the previous record; a record older than
 30 days is not used. `compromised_download=0` (every download off) also stops it.
 
+The line and `hiveguard update` can name different releases. If your clone's
+`origin` is a fork reached over ssh, the lookup asks the public upstream while
+`update` fetches the fork. If a release is tagged off the main line, `update`
+does not move a clone that is ahead of it. In both cases the line stays;
+`hiveguard update --main` or a manual `git checkout` is the way out. After a
+manual `git pull` the terminal line can lag behind `hiveguard status` for up to
+24 hours. The terminal reads the installed version from a file, which the
+installer, `hiveguard update` and the daily lookup refresh; run `./install.sh`
+to refresh it at once.
+
 To switch the line off, put `update_reminder=0` in `~/.hiveguard/config`; for one
 shell, `export HIVEGUARD_UPDATE_REMINDER=0` before the guard loads (it wins over
 the file; `=1` turns it on for that shell).

@@ -72,6 +72,10 @@ case "$cmd" in
     # Default: the latest release (the version the update reminder names).
     # --main: the latest state of the main branch (`git pull --ff-only`, the
     # behaviour before 7 Dec 2026). Other flags go to the installer.
+    # Always hiveguard's own clone ($REPO, from this script's path), never a
+    # repository named by the environment or found from the current folder.
+    unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+      GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_PREFIX
     upd_main=0; upd_args=()
     for a in "$@"; do
       case "$a" in
@@ -117,8 +121,14 @@ EOF
       if [ -z "$rel" ]; then
         echo "⚠ no release tag (vX.Y.Z) found in $REPO; for the latest main: hiveguard update --main" >&2; exit 1
       fi
-      rel_c="$(git -C "$REPO" rev-parse --verify --quiet "v$rel^{commit}")"
-      head_c="$(git -C "$REPO" rev-parse --verify --quiet HEAD)"
+      # refs/tags/… everywhere: a branch named like the tag is never taken
+      rel_ref="refs/tags/v$rel"
+      if ! rel_c="$(git -C "$REPO" rev-parse --verify --quiet "$rel_ref^{commit}")" || [ -z "$rel_c" ]; then
+        echo "⚠ the release tag v$rel does not point at a commit — nothing was changed; resolve it manually in $REPO" >&2; exit 1
+      fi
+      if ! head_c="$(git -C "$REPO" rev-parse --verify --quiet HEAD)" || [ -z "$head_c" ]; then
+        echo "⚠ the clone has no current commit — nothing was changed; resolve it manually in $REPO" >&2; exit 1
+      fi
       if [ "$rel_c" = "$head_c" ]; then
         echo "✓ already at release $rel"
       elif git -C "$REPO" merge-base --is-ancestor "$rel_c" "$head_c"; then
@@ -127,10 +137,10 @@ EOF
         echo "  for the latest main: hiveguard update --main"
       elif git -C "$REPO" merge-base --is-ancestor "$head_c" "$rel_c"; then
         if git -C "$REPO" symbolic-ref -q HEAD >/dev/null; then
-          git -C "$REPO" merge --ff-only --quiet "v$rel" \
+          git -C "$REPO" merge --ff-only --quiet "$rel_ref" \
             || { echo "⚠ could not fast-forward to release $rel — resolve it manually in $REPO" >&2; exit 1; }
         else
-          git -C "$REPO" checkout --quiet --detach "v$rel" \
+          git -C "$REPO" checkout --quiet --detach "$rel_c" \
             || { echo "⚠ could not check out release $rel — resolve it manually in $REPO" >&2; exit 1; }
         fi
         echo "✓ moved to release $rel"

@@ -1179,3 +1179,20 @@ Choices made in the build:
 - Tests: tests/update-reminder.test.sh (guard in bash and zsh, lookup against
   a local fixture repository, status, doctor, update against a fixture
   upstream); install.test.sh C16 now runs `update --main`.
+
+#### Fix wave after review (7 Dec 2026)
+
+- The lookup no longer reads the current folder's repository: a hostile
+  clone's `url.*.insteadOf` → `ext::<command>` ran that command under
+  `hiveguard scan`. It now runs from `/` with discovery stopped, no system
+  config, `GIT_ALLOW_PROTOCOL` = https (plus file only for a local-path
+  URL), and upload-pack named on the command line. `~/.gitconfig` is still
+  read (proxies, CA); the protocol pin refuses `ext::` from it too.
+  `release-check` and `update` unset GIT_DIR and friends; `update` always
+  works on hiveguard's own clone, by `refs/tags/vX.Y.Z`.
+- A `.tried` time with a leading zero no longer kills the lookup; the guard
+  reads `update_reminder` exactly as status/doctor do (CR, spaces, tabs).
+- Tests: hostile folder, global config and GIT_DIR (L11, U12), malformed
+  `.tried` (L4b), off-switch spellings (G4b), diverged clone, failing fetch,
+  tag on a tree, branch named like the tag (U8–U11). The shared test
+  sandbox now fails hard instead of falling back to the current folder.

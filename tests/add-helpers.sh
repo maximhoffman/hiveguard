@@ -75,13 +75,45 @@ _add_sq() {  # single-quote a string for sh
   printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
 
+# sb_is_ours <path> — 0 only for the sandbox made by add_sandbox (or a path
+# inside it): a physical path under the temp folder, named hg-add-test.*.
+# Everything that deletes in a test goes through this check first.
+sb_is_ours() {
+  [ -n "${1:-}" ] && [ -n "${_ADD_SB_ROOT:-}" ] && [ -n "${SB:-}" ] || return 1
+  case "$1" in *'/../'*|*'/..'|*'/./'*) return 1 ;; esac
+  case "$SB" in "$_ADD_SB_ROOT"/hg-add-test.?*) ;; *) return 1 ;; esac
+  case "$SB" in */*/*) ;; *) return 1 ;; esac
+  [ "$1" = "$SB" ] && return 0
+  case "$1" in "$SB"/?*) return 0 ;; esac
+  return 1
+}
+# sb_rm <path…> — rm -rf, refused (and the test stopped) outside the sandbox
+sb_rm() {
+  local p
+  for p in "$@"; do
+    sb_is_ours "$p" || { echo "sb_rm: refusing to delete '$p' (not inside the test sandbox)" >&2; exit 1; }
+    rm -rf "$p"
+  done
+}
+
 _add_cleanup() {
-  [ -n "${SB:-}" ] && [ -d "$SB" ] && rm -rf "$SB"
+  sb_is_ours "${SB:-}" && [ -d "$SB" ] && [ "$(cd "$SB" 2>/dev/null && pwd -P)" = "$SB" ] && rm -rf "$SB"
 }
 
 add_sandbox() {
-  local t p
-  SB="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/hg-add-test.XXXXXX")" && pwd -P)"
+  local t p root
+  # Fail hard rather than fall back to the current folder: a failed mktemp
+  # inside `cd "$(mktemp …)"` is `cd ""`, which stays where it is, and the
+  # cleanup would then delete the current folder.
+  root="${TMPDIR:-/tmp}"
+  [ -d "$root" ] || { echo "add_sandbox: the temp folder '$root' does not exist" >&2; exit 1; }
+  root="$(cd "$root" && pwd -P)" && [ -n "$root" ] && [ "$root" != / ] \
+    || { echo "add_sandbox: cannot resolve the temp folder" >&2; exit 1; }
+  t="$(mktemp -d "$root/hg-add-test.XXXXXX")" && [ -n "$t" ] && [ -d "$t" ] \
+    || { echo "add_sandbox: mktemp failed" >&2; exit 1; }
+  SB="$(cd "$t" && pwd -P)" && [ -n "$SB" ] || { echo "add_sandbox: cannot enter '$t'" >&2; exit 1; }
+  _ADD_SB_ROOT="$root"
+  sb_is_ours "$SB" || { echo "add_sandbox: '$SB' is not under '$root'; refusing" >&2; exit 1; }
   trap '_add_cleanup' EXIT
   mkdir -p "$SB/home/.hiveguard" "$SB/stubs" "$SB/sysbin" "$SB/sysbin-nojq" "$SB/work"
   cp -R "$HG_REPO/bin" "$SB/bin"

@@ -732,12 +732,16 @@ _hg_guard_update_note() {
   if [ -z "$off" ]; then
     cfg="${HIVEGUARD_CONFIG:-$st/config}"
     if [ -f "$cfg" ] && [ -r "$cfg" ]; then
+      # the same reading as hg_list_config (bin/add-catalogue.sh): one CR at
+      # the end of a line dropped, the last line wins, the value trimmed of
+      # spaces and tabs on both sides
       while IFS= read -r l || [ -n "$l" ]; do
+        l="${l%$'\r'}"
         case "$l" in update_reminder=*) off="${l#update_reminder=}" ;; esac
       done < "$cfg"
+      off="${off#"${off%%[! 	]*}"}"; off="${off%"${off##*[! 	]}"}"
     fi
   fi
-  off="${off%"${off##*[! 	]}"}"; off="${off%$'\r'}"
   case "$off" in 0|off|OFF|Off|no|NO|No|false|FALSE|False) return 0 ;; esac
   rec="${HIVEGUARD_LATEST_RELEASE:-$st/latest-release}"
   [ -f "$rec" ] && [ -r "$rec" ] || return 0

@@ -35,6 +35,12 @@
 # line off (HIVEGUARD_UPDATE_REMINDER=0 for one shell); status and doctor
 # still say it.
 set -uo pipefail
+# Every git call here works on hiveguard's own clone (`git -C "$REPO"`) or,
+# for the lookup, on no repository at all (see ls_remote): never on a
+# repository named by the caller's environment or found from the folder the
+# command runs in.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_PREFIX
 
 src="$0"; hops=0
 while [ -L "$src" ] && [ "$hops" -lt 10 ]; do
@@ -153,12 +159,30 @@ lookup_url() {
 }
 
 # ls_remote <url> <out file> — git ls-remote --tags, cut off after $TIMEOUT s
+# The lookup runs from `hiveguard scan` in any project folder, so it must not
+# read that folder's repository: a hostile clone's .git/config could rewrite
+# the URL (url.*.insteadOf → ext::<command>) or name an upload-pack program.
+# So: run from / with repository discovery stopped (no project config is
+# read), no system config, only https (and file:// for a local-path origin)
+# allowed, every other transport and remote helper refused, upload-pack
+# named on the command line. The user's own ~/.gitconfig is still read
+# (http.proxy, http.sslCAInfo); nobody but the user writes it.
 ls_remote() {
-  local url="$1" out="$2" pid wd rc
-  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false SSH_ASKPASS=/usr/bin/false \
-    GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=10" \
-    git -c credential.helper= -c core.askPass=/usr/bin/false \
-      ls-remote --tags --refs "$url" </dev/null >"$out" 2>/dev/null &
+  local url="$1" out="$2" pid wd rc file_ok=never allow=https
+  # file:// only when the URL itself is a local path, so an https URL can
+  # never be redirected to a local repository
+  case "$url" in /*|file://*) file_ok=always; allow=https:file ;; esac
+  ( cd / || exit 1
+    # GIT_ALLOW_PROTOCOL outranks every protocol.*.allow in any config file
+    exec env GIT_CEILING_DIRECTORIES=/ GIT_CONFIG_NOSYSTEM=1 \
+      GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false SSH_ASKPASS=/usr/bin/false \
+      GIT_PROTOCOL_FROM_USER=0 GIT_ALLOW_PROTOCOL="$allow" \
+      git -c credential.helper= -c core.askPass=/usr/bin/false \
+        -c protocol.allow=never -c protocol.https.allow=always -c protocol.file.allow="$file_ok" \
+        -c protocol.ext.allow=never -c protocol.ssh.allow=never -c protocol.git.allow=never \
+        -c protocol.http.allow=never \
+        ls-remote --upload-pack=git-upload-pack --tags --refs "$url"
+  ) </dev/null >"$out" 2>/dev/null &
   pid=$!
   ( sleep "$TIMEOUT"; kill "$pid" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
   wd=$!
@@ -174,8 +198,13 @@ lookup() {
   [ "$(install_method)" = unknown ] && [ -z "${HIVEGUARD_RELEASE_REMOTE:-}" ] && return 0
   now="$(date +%s)"
   if [ -n "$auto" ] && [ -f "$TRIED" ]; then
-    read -r last < "$TRIED" 2>/dev/null || true
-    case "$last" in ''|*[!0-9]*) ;; *) [ $((now - last)) -ge 0 ] && [ $((now - last)) -lt "$INTERVAL" ] && return 0 ;; esac
+    last=""; read -r last < "$TRIED" 2>/dev/null || true
+    # a malformed time (also a leading zero, which bash reads as octal: "08"
+    # fails) counts as never tried, so the file is simply rewritten below
+    case "$last" in
+      ''|*[!0-9]*|0*|?????????????*) ;;
+      *) [ $((now - last)) -ge 0 ] && [ $((now - last)) -lt "$INTERVAL" ] && return 0 ;;
+    esac
   fi
   record_installed || true
   write_atomic "$TRIED" "$now" || true

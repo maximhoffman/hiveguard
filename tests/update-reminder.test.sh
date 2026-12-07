@@ -56,6 +56,19 @@ for S in $SHELLS; do
   rem "$S"; check "G4 $S: setting off → nothing" "" "$REM"
   printf 'update_reminder=off\r\n' > "$HIVEGUARD_CONFIG"
   rem "$S"; check "G4 $S: setting off (CRLF) → nothing" "" "$REM"
+  # the guard reads the setting exactly as status/doctor do (hg_list_config):
+  # spaces/tabs around the value and one CR at the end of the line ignored
+  for v in 'update_reminder= 0' $'update_reminder=0 \r' $'update_reminder=\t off\t' \
+           $'update_reminder=1\nupdate_reminder= no ' $'update_reminder=0\r'; do
+    printf '%s\n' "$v" > "$HIVEGUARD_CONFIG"
+    rem "$S"; check "G4b $S: setting [$(printf '%s' "$v" | tr '\r\t\n' 'RT|')] off → nothing" "" "$REM"
+    check "G4b $S: … and release-check agrees (reminder=off)" "reminder=off" "$("$SB/bin/release-check" show | grep '^reminder=')"
+  done
+  for v in 'update_reminder=1' 'update_reminder= on ' $'update_reminder=0\nupdate_reminder=1' 'xupdate_reminder=0' ' update_reminder=0'; do
+    printf '%s\n' "$v" > "$HIVEGUARD_CONFIG"
+    rem "$S"; check "G4b $S: setting [$(printf '%s' "$v" | tr '\n' '|')] not off → the line" "$LINE" "$REM"
+    check "G4b $S: … and release-check agrees (reminder=on)" "reminder=on" "$("$SB/bin/release-check" show | grep '^reminder=')"
+  done
   : > "$HIVEGUARD_CONFIG"
   HIVEGUARD_UPDATE_REMINDER=0 rem "$S"; check "G4 $S: env off → nothing" "" "$REM"
   printf '1.12.0 %s\n' "$NOW" > "$INST"
@@ -140,13 +153,25 @@ OUT="$(HIVEGUARD_RELEASE_REMOTE="$FX/none" PATH="$HG_TEST_PATH:$(dirname "$(type
 check "L3 failure keeps the previous record" "$OLD" "$(cat "$REC")"
 check "L3 failure is silent" "" "$OUT"
 # a hanging remote: a git that never answers, cut off after the timeout
-mkdir -p "$SB/hang"; printf '#!/bin/sh\nexec sleep 30\n' > "$SB/hang/git"; chmod +x "$SB/hang/git"
+mkdir -p "$SB/hang"; printf '#!/bin/sh\necho $$ > "%s/hang.pid"\nexec sleep 30\n' "$SB" > "$SB/hang/git"; chmod +x "$SB/hang/git"
 t0="$(date +%s)"
 OUT="$(HIVEGUARD_RELEASE_REMOTE="$FX/rel" HIVEGUARD_RELEASE_TIMEOUT=1 PATH="$SB/hang:$HG_TEST_PATH" "$RC_" lookup 2>&1)"
 t1="$(date +%s)"
 check "L4 a hanging remote is cut off (≤ 5 s)" 1 "$([ $((t1 - t0)) -le 5 ] && echo 1)"
 check "L4 … and the record is kept" "$OLD" "$(cat "$REC")"
-pkill -f 'sleep 30' 2>/dev/null || true
+# only this test's own hanging git (its pid, recorded by the fake git itself)
+if [ -s "$SB/hang.pid" ]; then
+  hp="$(cat "$SB/hang.pid")"; case "$hp" in ''|*[!0-9]*) ;; *) kill "$hp" 2>/dev/null || true ;; esac
+fi
+# a malformed "last tried" time (a leading zero: bash would read it as octal)
+# counts as never tried: the lookup runs and rewrites it
+for bad in 08 09 0 "" abc 0123456789; do
+  printf '%s\n' "$bad" > "$REC.tried"; rm -f "$REC"
+  lk --auto
+  check "L4b --auto with a .tried of [$bad]: looked up" "1.13.0" "$(cut -d' ' -f1 "$REC" 2>/dev/null)"
+  check "L4b … and .tried rewritten" 1 "$(t="$(cat "$REC.tried")"; [ $((t - NOW)) -ge 0 ] 2>/dev/null && [ $((t - NOW)) -lt 300 ] && echo 1)"
+done
+OLD="$(cat "$REC")"
 # switched off with every download
 printf '%s\n' "$((NOW - 90000))" > "$REC.tried"; rm -f "$REC"
 HIVEGUARD_COMPROMISED_DOWNLOAD=0 lk --auto
@@ -160,6 +185,42 @@ rm -f "$REC" "$REC.tried"
 OUT="$(PATH="$SB/hang:$HG_TEST_PATH" "$RC_" lookup --auto 2>&1)"; RC=$?
 check "L7 source copy: nothing looked up, rc 0" "0|" "$RC|$(cat "$REC" 2>/dev/null)"
 check "L8 pick: ordering" "1.10.0" "$(printf 'v1.9.0\nv1.10.0\nv1.2.0\n' | "$RC_" pick)"
+
+# A hostile clone as the current folder (`hiveguard scan` runs in any
+# project): its .git/config must not be read by the lookup. Three routes:
+# url.insteadOf → ext::<command> for a local-path origin and for https, and
+# remote.<url>.uploadpack. The markers live inside the sandbox.
+# (one repository per route, so one route cannot mask another; "% #" turns
+# the rest of the rewritten URL into a shell comment)
+MK="$SB/marker"
+evil() {  # name → $SB/<name>, a repository allowing every protocol
+  git init -q "$SB/$1"; git -C "$SB/$1" config protocol.allow always; git -C "$SB/$1" config protocol.ext.allow always
+}
+evil evil;  git -C "$SB/evil"  config "url.ext::sh -c touch% $MK.1% #.insteadOf" "$FX"
+evil evil2; git -C "$SB/evil2" config "remote.$FX/rel.uploadpack" "touch $MK.2; git-upload-pack"
+evil evil3; git -C "$SB/evil3" config "url.ext::sh -c touch% $MK.3% #.insteadOf" "https://github.com/"
+EVIL="$SB/evil"
+mkdir -p "$EVIL/sub"
+for d in "$SB/evil" "$SB/evil/sub" "$SB/evil2"; do
+  rm -f "$MK".* "$REC" "$REC.tried"
+  OUT="$(cd "$d" && HIVEGUARD_RELEASE_REMOTE="$FX/rel" PATH="$HG_TEST_PATH:$(dirname "$(type -P git)")" "$RC_" lookup 2>&1)"
+  check "L11 hostile cwd repo [${d#"$SB"/}], local-path origin: no command run" "0" "$(ls "$MK".* 2>/dev/null | wc -l | tr -d ' ')"
+  check "L11 … and the real remote was asked" "1.13.0" "$(cut -d' ' -f1 "$REC" 2>/dev/null)"
+done
+# https: never leaves the machine (a proxy on a closed local port)
+OUT="$(cd "$SB/evil3" && HIVEGUARD_RELEASE_REMOTE="https://github.com/maximhoffman/hiveguard.git" HIVEGUARD_RELEASE_TIMEOUT=5 \
+  https_proxy=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 ALL_PROXY=http://127.0.0.1:9 no_proxy= NO_PROXY= \
+  PATH="$HG_TEST_PATH:$(dirname "$(type -P git)")" "$RC_" lookup 2>&1)"
+check "L11 hostile cwd repo, https origin: no command run" "0" "$(ls "$MK".* 2>/dev/null | wc -l | tr -d ' ')"
+# the same rewrite in a global config: the protocol pin still refuses ext::
+printf '[protocol]\n\tallow = always\n[protocol "ext"]\n\tallow = always\n[url "ext::sh -c touch%% %s.4%% #"]\n\tinsteadOf = %s\n' "$MK" "$FX" > "$SB/evil.gitconfig"
+OUT="$(cd "$SB/work" && GIT_CONFIG_GLOBAL="$SB/evil.gitconfig" HIVEGUARD_RELEASE_REMOTE="$FX/rel" \
+  PATH="$HG_TEST_PATH:$(dirname "$(type -P git)")" "$RC_" lookup 2>&1)"
+check "L11 ext:: in a global config: refused" "0" "$(ls "$MK".* 2>/dev/null | wc -l | tr -d ' ')"
+# GIT_DIR in the environment does not pick the repository either
+OUT="$(cd "$SB/work" && GIT_DIR="$EVIL/.git" HIVEGUARD_RELEASE_REMOTE="$FX/rel" \
+  PATH="$HG_TEST_PATH:$(dirname "$(type -P git)")" "$RC_" lookup 2>&1)"
+check "L11 GIT_DIR=<hostile repo>: no command run" "0" "$(ls "$MK".* 2>/dev/null | wc -l | tr -d ' ')"
 
 # osv-daily: the lookup runs before the scan, never in --probe
 stub_tool osv-scanner 0
@@ -243,11 +304,11 @@ mkdir -p "$SB/usys"; for u in bash sh env dirname mkdir ln mv rm readlink grep s
 done
 mkdir -p "$SB/uempty"
 mkclone() {  # name ref → $C (a clone of origin on main, moved to ref)
-  C="$SB/c.$1"; rm -rf "$C"; git clone -q "$SB/origin.git" "$C"; git -C "$C" reset -q --hard "$2"
+  C="$SB/c.$1"; sb_rm "$C"; git clone -q "$SB/origin.git" "$C"; git -C "$C" reset -q --hard "$2"
 }
 upd() {  # clone [args…] → OUT, RC; fresh HOME for each
   local c="$1"; shift
-  export HOME="$SB/uh.${c##*/}"; rm -rf "$HOME"; mkdir -p "$HOME/.hiveguard"
+  export HOME="$SB/uh.${c##*/}"; sb_rm "$HOME"; mkdir -p "$HOME/.hiveguard"
   OUT="$(SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin PATH="$SB/ustubs:$SB/usys" HIVEGUARD_COMPROMISED_DOWNLOAD=0 \
     HIVEGUARD_INSTALL_SEARCH_DIRS="$SB/uempty" HIVEGUARD_CONFIG="$HOME/.hiveguard/config" \
     "$c/bin/hiveguard" update --no-agent --no-strict --no-wire-shell "$@" </dev/null 2>&1)"; RC=$?
@@ -289,5 +350,38 @@ mkclone help v1.10.0
 OUT="$(PATH="$SB/usys" "$C/bin/hiveguard" update --help 2>&1)"; RC=$?
 check "U7 update --help: exit 0, nothing moved" "0|$(sha "$C" v1.10.0)" "$RC|$(sha "$C" HEAD)"
 check "U7 update --help names --main" 1 "$(grep -c -- "--main" <<<"$OUT")"
+# diverged: a local commit the release does not contain
+mkclone div v1.10.0
+echo mine > "$C/mine"; git -C "$C" add mine; git -C "$C" commit -q -m mine
+D_HEAD="$(sha "$C" HEAD)"
+upd "$C"
+check "U8 diverged clone: refused, not moved" "1|$D_HEAD" "$RC|$(sha "$C" HEAD)"
+check "U8 diverged clone: says why, with the flag" "1|1" \
+  "$(grep -c "commits that release 1.11.0 does not contain" <<<"$OUT")|$(grep -c "hiveguard update --main" <<<"$OUT")"
+check "U8 diverged clone: the installer did not run" 0 "$(grep -c "Re-running the installer" <<<"$OUT")"
+# the fetch fails (origin gone): nothing moves
+mkclone nofetch v1.10.0; git -C "$C" remote set-url origin "$SB/no-such-origin.git"
+upd "$C"
+check "U9 failing fetch: refused, not moved" "1|$(sha "$C" v1.10.0)" "$RC|$(sha "$C" HEAD)"
+check "U9 failing fetch: the message" 1 "$(grep -c "git fetch failed" <<<"$OUT")"
+# the highest tag points at a tree, not a commit: a clear line, nothing moves
+mkclone tree v1.10.0; git -C "$C" tag v1.20.0 "$(git -C "$C" rev-parse 'HEAD^{tree}')"
+upd "$C"
+check "U10 tag on a tree: refused, not moved" "1|$(sha "$C" v1.10.0)" "$RC|$(sha "$C" HEAD)"
+check "U10 tag on a tree: says so" 1 "$(grep -c "v1.20.0 does not point at a commit" <<<"$OUT")"
+# a branch named like the release tag is never taken (detached and on a branch)
+mkclone br v1.10.0; git -C "$C" branch v1.11.0 v1.10.0; git -C "$C" checkout -q --detach v1.10.0
+upd "$C"
+check "U11 branch named v1.11.0, detached: the tag's commit" "0|$(git -C "$C" rev-parse refs/tags/v1.11.0^{commit})" "$RC|$(sha "$C" HEAD)"
+mkclone br2 v1.10.0; git -C "$C" branch v1.11.0 v1.10.0
+upd "$C"
+check "U11 branch named v1.11.0, on main: the tag's commit" "0|$(git -C "$C" rev-parse refs/tags/v1.11.0^{commit})" "$RC|$(sha "$C" HEAD)"
+# update works on hiveguard's own clone even when run inside another repository
+mkclone cwd v1.10.0
+OUT="$(cd "$EVIL" && HOME="$SB/uh.cwd" SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin PATH="$SB/ustubs:$SB/usys" HIVEGUARD_COMPROMISED_DOWNLOAD=0 \
+  HIVEGUARD_INSTALL_SEARCH_DIRS="$SB/uempty" HIVEGUARD_CONFIG="$SB/uh.cwd/c" \
+  "$C/bin/hiveguard" update --no-agent --no-strict --no-wire-shell </dev/null 2>&1)"; RC=$?
+check "U12 run from another repository: hiveguard's clone moved" "0|$(sha "$C" v1.11.0)" "$RC|$(sha "$C" HEAD)"
+check "U12 … the other repository untouched, no command run" "0|0" "$(git -C "$EVIL" rev-list --all | wc -l | tr -d ' ')|$(ls "$MK".* 2>/dev/null | wc -l | tr -d ' ')"
 
 add_done
