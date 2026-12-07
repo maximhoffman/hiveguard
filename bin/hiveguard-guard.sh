@@ -145,26 +145,48 @@ _hg_guard_absent() {
 # _hg_guard_list <subcommand> <args…> — hiveguard's list, in bash. It is
 # told the reasons already shown and hands new ones back on fd 3.
 _hg_guard_list() {
-  local hg_new hg_rc hg_all hg_col
+  local hg_new hg_rc
+  if [ ! -x "$HG_GUARD_DIR/compromised-list" ]; then
+    _hg_guard_nchk "hiveguard's list reader is missing ($HG_GUARD_DIR/compromised-list)"
+    return 2
+  fi
+  { hg_new="$(HIVEGUARD_GUARD_SEEN="${HG_GUARD_SEEN-}" HIVEGUARD_GUARD_NOTES=3 "$HG_GUARD_DIR/compromised-list" "$@" 3>&1 1>&4 4>&-)"; hg_rc=$?; } 4>&1
+  [ -z "$hg_new" ] || HG_GUARD_SEEN="${HG_GUARD_SEEN-}$hg_new
+"
+  return "$hg_rc"
+}
+# _hg_guard_list_held <subcommand> <args…> — _hg_guard_list, but what the
+# reader says (its stderr) is kept in HG_GUARD_HELD for the caller to print
+# later (in colour when stderr is a terminal). One capture, no file, plain
+# marker lines: the notes (fd 3) as the reader writes them, then a line
+# `:hg-held:`, the held text, and a last line `:hg-rc=N:`. An answer that
+# does not parse (no marker, N not digits) fails closed: 97, with
+# HG_GUARD_HELD holding whatever was said; the caller stops the command.
+_hg_guard_list_held() {
+  local hg_new hg_rc hg_all hg_col hg_t hg_r nl='
+'
   HG_GUARD_HELD=""
   if [ ! -x "$HG_GUARD_DIR/compromised-list" ]; then
     _hg_guard_nchk "hiveguard's list reader is missing ($HG_GUARD_DIR/compromised-list)"
     return 2
   fi
-  if [ -n "${HG_GUARD_HOLD-}" ]; then
-    # held: what the reader says (stderr) is kept in HG_GUARD_HELD for the
-    # caller to print later, in colour when stderr is a terminal. One capture,
-    # no file: the notes (fd 3) come first, as the reader writes them, then
-    # \001 rc \001 and the held text, printed once the reader has ended.
-    if [ -t 2 ]; then hg_col=1; else hg_col="${HIVEGUARD_COLOR-}"; fi
-    { hg_all="$( { hg_new="$(HIVEGUARD_GUARD_SEEN="${HG_GUARD_SEEN-}" HIVEGUARD_GUARD_NOTES=3 HIVEGUARD_COLOR="$hg_col" "$HG_GUARD_DIR/compromised-list" "$@" 2>&1 3>&5 1>&4)"; printf '\001%s\001%s' "$?" "$hg_new"; } 5>&1)"; } 4>&1
-    hg_new="${hg_all%%$'\001'*}"; hg_all="${hg_all#*$'\001'}"
-    hg_rc="${hg_all%%$'\001'*}"; HG_GUARD_HELD="${hg_all#*$'\001'}"
-    case "$hg_rc" in ''|*[!0-9]*) hg_rc=2 ;; esac
-    hg_new="${hg_new%$'\n'}"
-  else
-    { hg_new="$(HIVEGUARD_GUARD_SEEN="${HG_GUARD_SEEN-}" HIVEGUARD_GUARD_NOTES=3 "$HG_GUARD_DIR/compromised-list" "$@" 3>&1 1>&4 4>&-)"; hg_rc=$?; } 4>&1
-  fi
+  if [ -t 2 ]; then hg_col=1; else hg_col="${HIVEGUARD_COLOR-}"; fi
+  { hg_all="$( { hg_t="$(HIVEGUARD_GUARD_SEEN="${HG_GUARD_SEEN-}" HIVEGUARD_GUARD_NOTES=3 HIVEGUARD_COLOR="$hg_col" "$HG_GUARD_DIR/compromised-list" "$@" 2>&1 3>&5 1>&4)"; hg_r=$?; printf '\n:hg-held:\n%s\n:hg-rc=%s:' "$hg_t" "$hg_r"; } 5>&1)"; } 4>&1
+  hg_rc="${hg_all##*"$nl"}"
+  hg_all="${hg_all%"$nl"*}"
+  case "$hg_all" in
+    *"${nl}:hg-held:${nl}"*)
+      hg_new="${hg_all%%"${nl}:hg-held:${nl}"*}"
+      HG_GUARD_HELD="${hg_all#*"${nl}:hg-held:${nl}"}" ;;
+    *) HG_GUARD_HELD="$hg_all"; return 97 ;;
+  esac
+  case "$hg_rc" in
+    :hg-rc=*:) hg_rc="${hg_rc#:hg-rc=}"; hg_rc="${hg_rc%:}" ;;
+    *) return 97 ;;
+  esac
+  case "$hg_rc" in ''|*[!0-9]*) return 97 ;; esac
+  # the notes: one per line; trailing newlines dropped, as $(…) does
+  while :; do case "$hg_new" in *"$nl") hg_new="${hg_new%"$nl"}" ;; *) break ;; esac; done
   [ -z "$hg_new" ] || HG_GUARD_SEEN="${HG_GUARD_SEEN-}$hg_new
 "
   return "$hg_rc"
@@ -844,9 +866,10 @@ _hg_guard_uv_stat() {
 # files are unchanged (then said as it needs to be); 1 for a full check. The
 # lines holding the key are found by one `grep -F` (a full cache is read by
 # grep, not line by line by the shell); the record is the one that STARTS
-# with it (the key of /a is also inside the key of /x/a).
+# with it (the key of /a is also inside the key of /x/a). $1 = held: the
+# line is kept in HG_GUARD_HELD instead of said.
 _hg_guard_uv_cached() {
-  local f="${HIVEGUARD_UV_LOCK_CACHE:-$HOME/.hiveguard/guard-uv-locks.tsv}" t=$'\t' n=$'\n' line rest sig code short p
+  local f="${HIVEGUARD_UV_LOCK_CACHE:-$HOME/.hiveguard/guard-uv-locks.tsv}" t=$'\t' n=$'\n' line rest sig code short p hold="${1-}"
   [ -n "$HG_UVL_KEY" ] && [ -f "$f" ] && [ -r "$f" ] || return 1
   line="$n$(command grep -F -e "$HG_UVL_KEY$t" -- "$f" 2>/dev/null)" || return 1
   case "$line" in *"$n$HG_UVL_KEY$t"*) ;; *) return 1 ;; esac
@@ -878,7 +901,12 @@ _hg_guard_uv_cached() {
       # said once per shell (info: the ordinary dim line; the rest: short)
       [ -n "$short" ] || return 1
       _hg_guard_seen "$short" && return 0
-      _hg_guard_dim "$short"
+      if [ -n "$hold" ]; then
+        # held (see _hg_guard_uv): the dim line kept for the caller
+        if [ -t 2 ]; then HG_GUARD_HELD=$'\033[2m'"hiveguard: $short"$'\033[0m'; else HG_GUARD_HELD="hiveguard: $short"; fi
+      else
+        _hg_guard_dim "$short"
+      fi
       HG_GUARD_SEEN="${HG_GUARD_SEEN-}$short
 " ;;
   esac
@@ -887,10 +915,16 @@ _hg_guard_uv_cached() {
 # _hg_guard_uv_lock — the uv.lock check, after _hg_guard_uv_lock_wants: from
 # the cache for `uv run`, else by bin/compromised-list. 10 listed (stop).
 _hg_guard_uv_lock() {
+  # $1 = held: what it says is kept in HG_GUARD_HELD (cache hit included)
+  HG_GUARD_HELD=""
   if [ "$HG_UVL_SUB" = run ] && [ -x "$HG_GUARD_DIR/compromised-list" ]; then
-    _hg_guard_uv_cached && return 0
+    _hg_guard_uv_cached "${1-}" && return 0
   fi
-  _hg_guard_list check-uv-lock "$HG_UVL_SUB" "$HG_UVL_D0" "$HG_UVL_FROZEN" "$HG_UVL_KEY" < /dev/null
+  if [ -n "${1-}" ]; then
+    _hg_guard_list_held check-uv-lock "$HG_UVL_SUB" "$HG_UVL_D0" "$HG_UVL_FROZEN" "$HG_UVL_KEY" < /dev/null
+  else
+    _hg_guard_list check-uv-lock "$HG_UVL_SUB" "$HG_UVL_D0" "$HG_UVL_FROZEN" "$HG_UVL_KEY" < /dev/null
+  fi
 }
 
 _hg_guard_uv() {
@@ -904,40 +938,50 @@ _hg_guard_uv() {
   # a script with its own dependencies (PEP 723, --script): they are not read
   [ -z "$HG_UVL_SCRIPT" ] || _hg_guard_dim "not checked: the script's own dependencies (uv installs them for the script; hiveguard does not read them)"
   [ -n "$names$lock" ] || { command "$prog" "$@"; return $?; }
+  if [ -z "$lock" ]; then
+    _hg_guard_list check-uv "$prog" "$@"; rc=$?
+    case "$rc" in
+      1) return 2 ;;
+      129|130|143) return "$rc" ;;      # interrupted: uv does not run
+    esac
+    command "$prog" "$@"; return $?
+  fi
   # Both checks (uv add, uv run --with): the names first, and a listed one
   # stops before the lock is read. What the names check says otherwise ("…
   # uv runs as typed") is held, and said only once the lock has not stopped
-  # the command, just before the lock's own line; a stop by the lock prints
-  # its block alone.
+  # the command, just before the lock's own line (held too, a cache hit
+  # included); a stop by the lock prints its block alone. An answer that
+  # cannot be read in held mode (97) stops the command.
   if [ -n "$names" ]; then
-    if [ -n "$lock" ]; then
-      HG_GUARD_HOLD=1 _hg_guard_list check-uv "$prog" "$@"; rc=$?
-      held="$HG_GUARD_HELD"; HG_GUARD_HELD=""
-      if [ "$rc" = 1 ]; then [ -z "$held" ] || printf '%s\n' "$held" >&2; return 2; fi
-    else
-      _hg_guard_list check-uv "$prog" "$@"; rc=$?
-      [ "$rc" = 1 ] && return 2
-    fi
-  fi
-  if [ -n "$lock" ]; then
-    if [ -n "$names" ]; then
-      HG_GUARD_HOLD=1 _hg_guard_uv_lock; rc=$?
-      case "$rc" in
-        10|129|130|143) ;;
-        *) [ -z "$held" ] || printf '%s\n' "$held" >&2 ;;
-      esac
-      [ -z "$HG_GUARD_HELD" ] || printf '%s\n' "$HG_GUARD_HELD" >&2
-      HG_GUARD_HELD=""
-    else
-      _hg_guard_uv_lock; rc=$?
-    fi
+    _hg_guard_list_held check-uv "$prog" "$@"; rc=$?
+    held="$HG_GUARD_HELD"; HG_GUARD_HELD=""
     case "$rc" in
-      10) return 2 ;;
-      0|2|3|4) ;;
-      129|130|143) return "$rc" ;;      # interrupted (hangup, Ctrl-C, kill): uv does not run
-      *) _hg_guard_nchk "the uv.lock check failed (exit $rc, no verdict); running unchecked" ;;
+      1) [ -z "$held" ] || printf '%s\n' "$held" >&2; return 2 ;;
+      129|130|143) return "$rc" ;;      # interrupted: uv does not run
+      97) [ -z "$held" ] || printf '%s\n' "$held" >&2
+          _hg_guard_warn "not checked: the answer of hiveguard's list reader could not be read; uv was not run (run it again, or check the whole tree first: hiveguard add uv …)"
+          return 2 ;;
     esac
+    _hg_guard_uv_lock held; rc=$?
+  else
+    _hg_guard_uv_lock; rc=$?
   fi
+  case "$rc" in
+    10|129|130|143|97) ;;
+    *) [ -z "$held" ] || printf '%s\n' "$held" >&2 ;;
+  esac
+  if [ -n "$names" ]; then
+    [ -z "$HG_GUARD_HELD" ] || printf '%s\n' "$HG_GUARD_HELD" >&2
+    HG_GUARD_HELD=""
+  fi
+  case "$rc" in
+    10) return 2 ;;
+    0|2|3|4) ;;
+    129|130|143) return "$rc" ;;      # interrupted (hangup, Ctrl-C, kill): uv does not run
+    97) _hg_guard_warn "not checked: the answer of hiveguard's list reader could not be read; uv was not run (run it again, or check the whole tree first: hiveguard add uv …)"
+        return 2 ;;
+    *) _hg_guard_nchk "the uv.lock check failed (exit $rc, no verdict); running unchecked" ;;
+  esac
   command "$prog" "$@"
 }
 

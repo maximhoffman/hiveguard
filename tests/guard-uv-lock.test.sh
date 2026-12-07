@@ -1033,6 +1033,34 @@ EOF
     check "$sh: clean lock, $c (strict): one green line, as uv sync --locked" \
       '[ "$RC|$UV" = "0|1" ] && has "✓ hiveguard: checked uv.lock (2 packages) against its list of compromised packages: none listed" && [ "$(lines "hiveguard")" = 1 ]'
   done
+  # uv run --with on a cache hit: the names line still comes first, then the cached lock line
+  rm -f "$CACHE"
+  gl $sh "$P" "uv run --with six x.py"
+  gl $sh "$P" "uv run --with six x.py"
+  check "$sh: uv run --with six, lock verdict from the cache: names line, then the lock line, then uv" \
+    '[ "$RC|$UV|$RD" = "0|1|1" ] && [ "$(printf "%s\n" "$OUT" | grep -n -e "partly checked: only the packages named" -e "uv.lock checked" -e "^\[run\]" | cut -d: -f1 | tr "\n" " ")" = "1 2 3 " ]'
+  # nothing stays held after a held check (bash: posix mode too)
+  for pre in "" "set -o posix;"; do
+    [ "$sh" = zsh ] && [ -n "$pre" ] && continue      # posix mode is bash's
+    gl $sh "$P" "$pre uv add six; uv sync"
+    check "$sh: ${pre:+posix mode: }uv add six, then uv sync: uv sync's own line is said" \
+      '[ "$RC|$UV" = "0|2" ] && has "(exactly this lock: uv sync --locked)" && [ "$(lines "uv.lock checked")" = 2 ]'
+  done
+  # an answer that cannot be read in held mode: fail closed (uv not run)
+  gl $sh "$P" '_hg_guard_list_held() { HG_GUARD_HELD="garbled"; return 97; }; uv add six'
+  check "$sh: held answer unreadable (names): stopped, said" '[ "$RC|$UV" = "2|0" ] && has "could not be read; uv was not run"'
+  gl $sh "$P" '_hg_guard_list_held() { HG_GUARD_HELD=""; [ "$1" = check-uv-lock ] && return 97; return 3; }; uv add six'
+  check "$sh: held answer unreadable (lock): stopped, said" '[ "$RC|$UV" = "2|0" ] && has "could not be read; uv was not run"'
+  # interrupted during the names check: uv does not run
+  gl $sh "$P" '_hg_guard_list_held() { HG_GUARD_HELD=""; return 130; }; uv add six'
+  check "$sh: uv add, names check interrupted: uv not run, the interrupt's code" "130|0" "$RC|$UV"
+  gl $sh "$OUTSIDE" '_hg_guard_list() { return 130; }; uv tool install six'
+  check "$sh: uv tool install (names only), interrupted: uv not run" "130|0" "$RC|$UV"
+  # no uv.lock yet: the add/remove wording
+  mkproj "$P" six@1.16.0; rm -f "$P/uv.lock"
+  gl $sh "$P" "uv remove six"
+  check "$sh: no uv.lock, uv remove: runs, the not-checked line in add/remove words" \
+    '[ "$RC|$UV" = "0|1" ] && has "to check first: run uv lock first, then this check covers it; uv runs as typed" && ! has "uv sync --locked"'
   # outside a project: nothing read, no process before uv
   gl $sh "$OUTSIDE" "uv remove six"
   check "$sh: outside a project, uv remove six: untouched, no process before uv" "0|1|0|0" "$RC|$UV|$RD|$ST"

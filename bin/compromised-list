@@ -1536,7 +1536,9 @@ check_uv_lock() {
     [ -n "$nolockd" ] || nolockd="$proj"
     sig="$(_uvl_stat "${FILES[@]}")"
     short="not checked (as before): no uv.lock in $(clean "$nolockd") yet"
-    _uvl_say "$sub" nolock "not checked: there is no uv.lock in $(clean "$nolockd") yet (uv creates it, then installs what it resolves); to check first: uv lock, then uv sync --locked; uv runs as typed" "$short"
+    x="uv lock, then uv sync --locked"
+    case "$sub" in add|remove) x="run uv lock first, then this check covers it" ;; esac
+    _uvl_say "$sub" nolock "not checked: there is no uv.lock in $(clean "$nolockd") yet (uv creates it, then installs what it resolves); to check first: $x; uv runs as typed" "$short"
     _uvl_put "$key" "$sig" nolock "$short" "${FILES[@]}"
     return 2
   fi
