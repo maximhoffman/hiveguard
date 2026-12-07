@@ -6,6 +6,8 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.12.1] - 2026-12-08
+
 ### Added
 - **`hiveguard status` shows the last manual check.** `hiveguard scan` now
   remembers its last run (folder, time, whether the scanner answered, how many
