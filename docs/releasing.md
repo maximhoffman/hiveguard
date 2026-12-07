@@ -68,6 +68,10 @@ A new key must be vouched for by the old one:
    transition (at least until most installs have taken a release that lists
    the new key), then drop it in a release signed with the new key.
 
+Retire a key only by deleting its line from `share/release-signers`; never use
+`valid-before` / `valid-after` for that: git checks them against the tag's own
+tagger date, which whoever makes the tag chooses.
+
 If the old key is lost or compromised there is no in-band way to rotate:
 installs that list only the old key refuse the new releases. Announce it, and
 users reinstall from a fresh clone (or run `hiveguard update --main` once,

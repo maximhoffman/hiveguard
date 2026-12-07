@@ -567,5 +567,51 @@ check "V11 doctor, no key: a note, no warning" "1|0" \
 vdoc "$SB/vc.good"
 check "V11 doctor, key present: an ok line, no note" "1|0" \
   "$(grep -cF "✓ release signatures: hiveguard update checks them" <<<"$DOC")|$(grep -cF "note: release signatures" <<<"$DOC")"
+# V12 git picks the verifier from the tag's last signature marker, not from
+# gpg.format: a PGP block must never reach the user's gpg. A fake gpg, first on
+# PATH and named in ~/.gitconfig, says GOODSIG/TRUST_FULLY and leaves a marker.
+FG="$SB/vstubs-gpg"; FGM="$SB/fake-gpg.ran"; mkdir -p "$FG"; cp "$SB/ustubs/"* "$FG/"
+printf '#!/bin/sh\n/usr/bin/touch "%s"\necho "[GNUPG:] NEWSIG"\necho "[GNUPG:] GOODSIG 0123456789ABCDEF hiveguard-release"\necho "[GNUPG:] VALIDSIG 0123456789ABCDEF0123456789ABCDEF01234567 2026-01-01 0 4 0 1 10 00 0123456789ABCDEF0123456789ABCDEF01234567"\necho "[GNUPG:] TRUST_FULLY 0 pgp"\nexit 0\n' "$FGM" > "$FG/gpg"
+chmod +x "$FG/gpg"
+PGPBLK='-----BEGIN PGP SIGNATURE-----
+
+iQEzBAABCAAdFiEEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+=AAAA
+-----END PGP SIGNATURE-----'
+GGC="[gpg]
+	program = $FG/gpg
+[gpg \"openpgp\"]
+	program = $FG/gpg"
+vrepoint() {  # repo tag-object-text → refs/tags/v1.11.0 points at it
+  git -C "$1" update-ref refs/tags/v1.11.0 "$(printf '%s\n' "$2" | git -C "$1" mktag)"
+}
+vorigin pgp
+vrepoint "$VU" "object $(git -C "$VU" rev-parse HEAD)
+type commit
+tag v1.11.0
+tagger t <t@example.invalid> 1765000000 +0000
+
+r11
+$PGPBLK"
+vpub pgp; vclone pgp
+UPD_STUBS="$FG" UPD_GITCONFIG="$GGC" upd "$C"
+check "V12 tag with a PGP signature, fake gpg says GOODSIG: refused, not moved, gpg never ran" "1|$V9|none|1" \
+  "$RC|$(sha "$C" HEAD)|$([ -e "$FGM" ] && echo ran || echo none)|$(grep -cF "$NOTSIGNED" <<<"$OUT")"
+# V12b a valid SSH signature by the release key, then a PGP block after it
+vorigin pgp2; stag "$VU" "$K/krel" v1.11.0 r11
+vrepoint "$VU" "$(git -C "$VU" cat-file tag v1.11.0)
+$PGPBLK"
+vpub pgp2; vclone pgp2
+UPD_STUBS="$FG" UPD_GITCONFIG="$GGC" upd "$C"
+check "V12b SSH block followed by a PGP block: refused, not moved, gpg never ran" "1|$V9|none|1" \
+  "$RC|$(sha "$C" HEAD)|$([ -e "$FGM" ] && echo ran || echo none)|$(grep -cF "$NOTSIGNED" <<<"$OUT")"
+# V13 the remote re-points a release tag the clone already has: the fetch
+# refuses to clobber it, update says so with git's own line, nothing moves
+vorigin clob; git -C "$VU" -c gpg.format=ssh -c user.signingkey="$K/krel.pub" tag -f -s v1.10.0 -m moved >/dev/null
+vpub clob; VO="$SB/vo.good.git"; vclone clob; git -C "$C" remote set-url origin "$SB/vo.clob.git"
+upd "$C"
+check "V13 remote re-pointed tag v1.10.0: exit 1, not moved" "1|$V9" "$RC|$(sha "$C" HEAD)"
+check "V13 … the message, and git's line naming the tag" "1|1" \
+  "$(grep -cF "git fetch failed (network, or a tag on the remote was changed)" <<<"$OUT")|$(grep -cE '^    .*v1\.10\.0.*clobber' <<<"$OUT")"
 
 add_done

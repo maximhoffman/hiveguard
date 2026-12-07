@@ -67,8 +67,12 @@ signers_have_key() { [ -f "$SIGNERS" ] && grep -Eq '^[[:space:]]*[^#[:space:]]' 
 # installed copy's file as it is now, never the fetched release's: a release
 # can never vouch for itself. Prints why and returns 1 otherwise. No key in
 # this copy yet: one line, return 0 (the check starts with the first signed
-# release). The -c values win over the user's and the clone's git config, so
-# neither can swap the signers file, the verifier program or the trust level.
+# release). git picks the verifier from the LAST "-----BEGIN … -----" marker in
+# the tag, not from gpg.format (which only chooses how to sign), so a PGP or
+# X.509 block would go to the user's gpg/gpgsm: the last marker must be the SSH
+# one, and every gpg/x509 program is /usr/bin/false. The -c values win over the
+# user's and the clone's git config, so neither can swap the signers file, a
+# verifier program or the trust level.
 verify_release() {
   local rel="$1" ref="$2" commit="$3" obj hdr kg tmp="" vout vrc h_obj h_type h_tag
   if ! signers_have_key; then
@@ -91,6 +95,14 @@ verify_release() {
     echo "⚠ the tag named v$rel was made as ${h_tag:-a tag with no name}, not as release v$rel — $report" >&2
     return 1
   fi
+  # only an SSH signature: the last signature marker decides which verifier runs
+  local last_mark
+  last_mark="$(git -C "$REPO" cat-file tag "$obj" 2>/dev/null | grep -E '^-----BEGIN [A-Z0-9 ]+-----' | tail -n1)"
+  if [ "$last_mark" != "-----BEGIN SSH SIGNATURE-----" ]; then
+    echo "⚠ release v$rel is not signed by hiveguard's release key — $report" >&2
+    echo "  (the tag carries ${last_mark:+a signature of another kind: $last_mark}${last_mark:-no signature})" >&2
+    return 1
+  fi
   # the system ssh-keygen (macOS: /usr/bin, SIP-protected), not whichever one
   # comes first on PATH: a shim there could answer "Good signature" for anything
   kg=/usr/bin/ssh-keygen; [ -x "$kg" ] || kg=ssh-keygen
@@ -101,6 +113,7 @@ verify_release() {
   fi
   vrc=0
   vout="$(git -C "$REPO" -c gpg.format=ssh -c gpg.ssh.program="$kg" \
+    -c gpg.program=/usr/bin/false -c gpg.openpgp.program=/usr/bin/false -c gpg.x509.program=/usr/bin/false \
     -c gpg.ssh.allowedSignersFile="$tmp" -c gpg.ssh.revocationFile=/dev/null \
     -c gpg.minTrustLevel=fully verify-tag "$obj" 2>&1)" || vrc=$?
   rm -f "$tmp"
@@ -185,8 +198,13 @@ EOF
       if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
         echo "⚠ the clone has local changes, so it was not moved — resolve it manually in $REPO" >&2; exit 1
       fi
-      if ! git -C "$REPO" fetch --quiet --tags; then
-        echo "⚠ git fetch failed (network?) — nothing was changed; resolve it manually in $REPO" >&2; exit 1
+      # git's own lines say which: e.g. "! [rejected] v1.11.0 -> v1.11.0
+      # (would clobber existing tag)" when the remote re-pointed a release tag
+      # (no --quiet: it hides that line; the output is shown only on failure)
+      if ! fetch_err="$(git -C "$REPO" fetch --tags 2>&1 >/dev/null)"; then
+        echo "⚠ git fetch failed (network, or a tag on the remote was changed) — nothing was changed; resolve it manually in $REPO" >&2
+        [ -n "$fetch_err" ] && printf '%s\n' "$fetch_err" | sed 's/^/    /' >&2
+        exit 1
       fi
       rel="$(git -C "$REPO" tag -l 'v*' | "$BIN/release-check" pick)"
       if [ -z "$rel" ]; then
