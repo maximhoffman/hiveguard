@@ -6,7 +6,24 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **`hiveguard status` shows the last manual check.** `hiveguard scan` now
+  remembers its last run (folder, time, whether the scanner answered, how many
+  folders had findings) in `~/.hiveguard/manual-scan.json`
+  (`HIVEGUARD_MANUAL_SCAN`), and `hiveguard status` prints it as its own line,
+  "Last manual check (hiveguard scan): …". It does not count as the daily scan
+  and does not change "Protection". `status --json` has a new key
+  `manual_scan` (schema stays 1; `null` when there is no record). A failure to
+  write the record never changes what `hiveguard scan` prints or its exit code.
+
 ### Fixed
+- **`hiveguard status` no longer reads as a contradiction after `hiveguard scan`.**
+  Before the first daily scan it said "No scan has completed yet" and
+  "Protection: NOT WORKING — … no scan yet", even right after a manual
+  `hiveguard scan`. It now says "No daily scan has completed yet", explains
+  that `hiveguard scan` checks one project and is not counted there, and names
+  `hiveguard daily <folder>…` / `hiveguard schedule`; the protection reason
+  reads "no daily scan yet".
 - **The installer and `hiveguard update` no longer fail at the daily-scan step.**
   Since the daily scan needs you to name the folders to scan, the step printed
   "name at least one folder to scan" on every install and update, followed by a

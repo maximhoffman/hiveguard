@@ -22,6 +22,7 @@
 #
 # Reads (env override → default):
 #   HIVEGUARD_RUN           → ~/.hiveguard/osv-run.json        # outcome of the last daily run
+#   HIVEGUARD_MANUAL_SCAN   → ~/.hiveguard/manual-scan.json    # last `hiveguard scan` (deps-audit)
 #   HIVEGUARD_ACKS          → ~/.hiveguard/osv-acks.json       # acknowledgements (v1 or v2)
 #   HIVEGUARD_REPORT_OPENED → ~/.hiveguard/osv-report-opened   # epoch the report was last opened
 #   HIVEGUARD_SCAN_PID      → ~/.hiveguard/osv-daily.pid       # pid of a scan in progress
@@ -50,6 +51,7 @@ BINDIR="$(cd "$(dirname "$src")" && pwd)"
 REPO="$(cd "$BINDIR/.." && pwd)"
 
 RUN="${HIVEGUARD_RUN:-$HOME/.hiveguard/osv-run.json}"
+MANUAL="${HIVEGUARD_MANUAL_SCAN:-$HOME/.hiveguard/manual-scan.json}"
 ACKS="${HIVEGUARD_ACKS:-$HOME/.hiveguard/osv-acks.json}"
 OPENED="${HIVEGUARD_REPORT_OPENED:-$HOME/.hiveguard/osv-report-opened}"
 SCAN_PID="${HIVEGUARD_SCAN_PID:-$HOME/.hiveguard/osv-daily.pid}"
@@ -196,6 +198,7 @@ MIGRATE='def to_v2:
 
 DOC="$(jq -nc \
   --rawfile run_raw "$(or_null "$RUN")" \
+  --rawfile manual_raw "$(or_null "$MANUAL")" \
   --rawfile acks_raw "$(or_null "$ACKS")" \
   --rawfile opened_raw "$(or_null "$OPENED")" \
   --rawfile markers_raw "$(or_null "$MARKERS")" \
@@ -258,6 +261,9 @@ DOC="$(jq -nc \
         last: (if $run == null then null
                else $run | { ok, rc, error, started_epoch, finished_epoch, stamp, target, counts } end)
       },
+      manual_scan: (($manual_raw | parse_obj) as $m
+                    | if $m == null then null
+                      else $m | { scope, target, started_epoch, finished_epoch, stamp, ok, rc, counts } end),
       attention: $attention,
       attention_ids: ([$attention[].ids_open | length] | add // 0),
       active: $active,
@@ -306,16 +312,27 @@ fi
 
 # -- human summary (derived from the same document) ----------------------------
 jq -r '
+  # control bytes (a folder name may hold any) never reach the terminal
+  def clean: tostring | gsub("[[:cntrl:]]"; "?");
   .scan.last as $l
-  | ( if $l == null then "No scan has completed yet"
+  | .manual_scan as $m
+  | ( if $l == null then "No daily scan has completed yet",
+        "  (`hiveguard scan` checks one project and is not counted here; run the daily scan now: hiveguard daily <folder>…, or set it up: hiveguard schedule)"
       elif $l.ok then "Last scan: \($l.stamp) — ok — \($l.counts.active.projects // 0) project(s) with problems, \($l.counts.active.crit // 0) critical"
       else "Last scan: \($l.stamp) — FAILED (rc=\($l.rc)) — \(($l.error // "") | split("\n") | map(select(length > 0)) | .[0] // "no output")"
+      end ),
+    ( if $m == null then empty
+      else "Last manual check (hiveguard scan): \(($m.target // "?") | clean) — \(($m.stamp // "?") | clean) — "
+           + ( if $m.ok == true then
+                 ( ($m.counts.with_findings // 0) as $n
+                   | if $n > 0 then "\($n | clean) folder(s) with problems" else "no known issues" end )
+               else "FAILED (rc=\(($m.rc // "?") | clean))" end )
       end ),
     ( if .attention_ids > 0 then "New findings: \(.attention_ids) advisory id(s) in \(.attention | length) package(s)"
       else "New findings: none" end ),
     ( [ (if .schedule.configured | not then "daily scan not scheduled"
          elif .schedule.loaded | not then "agent not loaded" else empty end),
-        (if $l == null then "no scan yet"
+        (if $l == null then "no daily scan yet"
          else (if $l.ok | not then "last scan failed" else empty end),
               (if $l.finished_epoch != null and (.now_epoch - $l.finished_epoch) > 129600
                then "last scan \(((.now_epoch - $l.finished_epoch) / 3600) | floor)h ago" else empty end)

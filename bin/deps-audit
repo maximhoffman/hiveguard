@@ -12,6 +12,12 @@
 #   deps-audit --no-refresh    # don't refresh hiveguard's list of compromised packages first
 #
 # Run it BEFORE and AFTER updating dependencies to compare what changed.
+#
+# Each run that reaches osv-scanner is remembered as the last manual check in
+# ~/.hiveguard/manual-scan.json (override: HIVEGUARD_MANUAL_SCAN), which
+# `hiveguard status` shows next to the daily scan. It is not a daily scan and
+# does not count for "Protection". Writing it never changes this command's
+# output or exit code.
 set -euo pipefail
 
 REFRESH=1; SCOPE="project"; TARGET="$PWD"
@@ -52,13 +58,18 @@ if [ -f "$here/osv-refusal.sh" ]; then
   . "$here/osv-refusal.sh" && HAVE_REFUSAL=1
 fi
 FAILED_RUNS=0
+# Every scanner run, for the record of the last manual check (bash 3.2: a
+# counter, never an empty-array expansion).
+N_RUNS=0; RUN_DIR=(); RUN_RC=(); STARTED=""
 ERRF="$(mktemp)"; trap 'rm -f "$ERRF"' EXIT
 run_osv() {  # $1 = dir
   local rc=0 code line
   echo; echo "🔎 osv-scanner: $1"
+  [ -n "$STARTED" ] || STARTED="$(date +%s)"
   # exit 1 = vulnerabilities found and 128 = no package sources: both answers.
   # Anything else is a failure: say it, never read it as "no known issues".
   osv-scanner scan --recursive "$1" 2>"$ERRF" || rc=$?
+  RUN_DIR[$N_RUNS]="$1"; RUN_RC[$N_RUNS]="$rc"; N_RUNS=$((N_RUNS + 1))
   case "$rc" in 0|1|128) return 0 ;; esac
   FAILED_RUNS=$((FAILED_RUNS + 1))
   if [ "$HAVE_REFUSAL" = 1 ] && hg_osv_refused "$ERRF"; then
@@ -75,6 +86,53 @@ run_osv() {  # $1 = dir
   echo "  ✖ osv-scanner failed ($code)${line:+: $line}"
 }
 
+# The last manual check, for `hiveguard status` (see the header). Only what
+# this script knows: the folders it scanned and the scanner's exit code for
+# each (it shows osv-scanner's table as is and counts no advisories).
+#   rc     = the first failing exit code, else 1 if any folder had findings,
+#            else 0 if any folder was checked, else 128 (no package sources)
+#   counts = folders checked / with findings (rc 1) / without package sources
+#            (rc 128); null when ok is false
+# JSON is built by jq from --arg values only; written to a temp file in the
+# same folder and moved into place. Any failure leaves things as they were.
+MANUAL="${HIVEGUARD_MANUAL_SCAN:-$HOME/.hiveguard/manual-scan.json}"
+record_manual_scan() {
+  local dir tmp target runs i finished stamp
+  [ "$N_RUNS" -gt 0 ] || return 0
+  command -v jq >/dev/null 2>&1 || return 0
+  if [ "$SCOPE" = "global" ]; then
+    target="global installs"
+  else
+    target="$(cd "$TARGET" && pwd)" || return 0
+  fi
+  runs="[]"; i=0
+  while [ "$i" -lt "$N_RUNS" ]; do
+    runs="$(jq -c --arg p "${RUN_DIR[$i]}" --argjson rc "${RUN_RC[$i]}" '. + [{path: $p, rc: $rc}]' <<<"$runs")" || return 0
+    i=$((i + 1))
+  done
+  finished="$(date +%s)"; stamp="$(date '+%Y-%m-%d %H:%M')"
+  dir="$(dirname "$MANUAL")"
+  mkdir -p "$dir" || return 0
+  tmp="$(mktemp "$dir/.manual-scan.json.XXXXXX")" || return 0
+  if jq -n --arg scope "$SCOPE" --arg target "$target" --argjson started "${STARTED:-$finished}" \
+       --argjson finished "$finished" --arg stamp "$stamp" --argjson failed "$FAILED_RUNS" \
+       --argjson runs "$runs" '
+       ($failed == 0) as $ok
+       | ( ([$runs[] | select(.rc != 0 and .rc != 1 and .rc != 128)][0].rc)
+           // (if any($runs[]; .rc == 1) then 1 elif any($runs[]; .rc == 0) then 0 else 128 end) ) as $rc
+       | { schema: 1, scope: $scope, target: $target,
+           started_epoch: $started, finished_epoch: $finished, stamp: $stamp,
+           ok: $ok, rc: $rc, folders: $runs,
+           counts: (if $ok then { folders: ($runs | length),
+                                  with_findings: ([$runs[] | select(.rc == 1)] | length),
+                                  no_sources: ([$runs[] | select(.rc == 128)] | length) }
+                    else null end) }' > "$tmp" && mv -f "$tmp" "$MANUAL"; then
+    return 0
+  fi
+  rm -f "$tmp"
+  return 0
+}
+
 if [ "$SCOPE" = "global" ]; then
   echo "== Global installs =="
   NPM_G="$(npm root -g 2>/dev/null || echo "$(brew --prefix 2>/dev/null || echo /opt/homebrew)/lib/node_modules")"
@@ -87,6 +145,10 @@ else
   echo "== Project: $TARGET =="
   run_osv "$TARGET"
 fi
+
+# A subshell with its output dropped: the record can never print, fail the
+# run or change its exit code.
+( record_manual_scan ) >/dev/null 2>&1 || true
 
 if [ "$FAILED_RUNS" -gt 0 ]; then
   echo; echo "✖ not checked: osv-scanner could not finish (see above)."
