@@ -37,9 +37,9 @@ command -v osv-scanner >/dev/null || { echo "FAIL osv-scanner not installed"; ex
 
 # Canonical temp root (see osv-coverage.test.sh), plus its raw /var spelling for
 # the symlinked-target case.
-RAW="$(mktemp -d)"
-T="$(cd "$RAW" && pwd -P)"
-trap 'rm -rf "$T"' EXIT
+. "$(dirname "${BASH_SOURCE[0]}")/sandbox.sh" || exit 1
+hg_sandbox hg-test; RAW="$HG_SANDBOX_RAW"; T="$HG_SANDBOX"
+trap 'hg_sandbox_cleanup' EXIT
 export HOME="$T/home"; mkdir -p "$HOME/.hiveguard"
 # hiveguard never downloads its list of compromised packages in a test.
 export HIVEGUARD_COMPROMISED_DOWNLOAD=0

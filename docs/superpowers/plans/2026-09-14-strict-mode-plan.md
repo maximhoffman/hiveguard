@@ -20,7 +20,8 @@ Conventions used throughout:
 - macOS gotcha baked into every test: `mktemp -d` returns a path under `/var/folders`,
   which is a symlink to `/private/var/folders`. Both the zsh hook (`${PWD:A}`) and
   `osv-daily` (`canon_path`) resolve symlinks, so tests must canonicalise their temp
-  root once: `T="$(cd "$(mktemp -d)" && pwd -P)"`.
+  root once, through `tests/sandbox.sh` (`hg_sandbox hg-<name>; T="$HG_SANDBOX"`;
+  a bare `cd "$(mktemp -d)"` turns a failed mktemp into the current folder).
 - bash 3.2 everywhere (no associative arrays, guard empty arrays under `set -u`), no
   `timeout` (poll with a `while` loop and `sleep 1`), BSD `date`/`awk`/`sed`.
 
@@ -307,7 +308,7 @@ Line 1 reuses the marker row's summary verbatim (`<summary> in <root>`). Red
 
 ```bash
 REPO=/Users/mh/Projects/Develop/hiveguard
-T="$(cd "$(mktemp -d)" && pwd -P)"; export HOME="$T/home"; mkdir -p "$HOME/.hiveguard"
+. "$REPO/tests/sandbox.sh" || exit 1; hg_sandbox hg-test; T="$HG_SANDBOX"; export HOME="$T/home"; mkdir -p "$HOME/.hiveguard"
 export HIVEGUARD_CONFIG="$HOME/.hiveguard/config"
 export HIVEGUARD_MARKERS="$HOME/.hiveguard/osv-markers.tsv"
 export HIVEGUARD_PAUSES="$HOME/.hiveguard/strict-pauses.tsv"

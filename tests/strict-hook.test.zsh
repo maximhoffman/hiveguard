@@ -22,8 +22,9 @@ typeset -g HGGUARD="$REPO/bin/hiveguard-guard.sh"
 # --- isolated scaffold -------------------------------------------------------
 # mktemp -d hands back a /var/folders path that is a symlink to /private/var; the
 # guard canonicalises $PWD with ${PWD:A}, so canonicalise the root once here too.
-typeset -g T="$(cd "$(mktemp -d)" && pwd -P)"
-trap 'rm -rf -- "$T"' EXIT INT TERM
+. "$REPO/tests/sandbox.sh" || exit 1
+hg_sandbox hg-test; typeset -g T="$HG_SANDBOX"
+trap 'hg_sandbox_cleanup' EXIT INT TERM
 
 export HOME="$T/home"
 # hiveguard never downloads its list of compromised packages in a test.

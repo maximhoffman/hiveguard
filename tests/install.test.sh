@@ -44,8 +44,8 @@ unset HIVEGUARD_COMPROMISED HIVEGUARD_TOOL_PATH HIVEGUARD_INSTALL_SEARCH_DIRS \
 # The shell step picks the profile by the login shell; the A tests use zsh.
 export SHELL=/bin/zsh
 
-T="$(cd "$(mktemp -d)" && pwd -P)"
-trap 'rm -rf "$T"' EXIT
+. "$(dirname "${BASH_SOURCE[0]}")/sandbox.sh" || exit 1
+hg_sandbox hg-test; T="$HG_SANDBOX"; trap 'hg_sandbox_cleanup' EXIT
 
 # system utilities only (macOS 15 ships /usr/bin/jq, so /usr/bin itself must
 # NOT be on PATH, or "jq missing" could never be simulated)
