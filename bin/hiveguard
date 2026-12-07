@@ -97,7 +97,7 @@ verify_release() {
   fi
   # only an SSH signature: the last signature marker decides which verifier runs
   local last_mark
-  last_mark="$(git -C "$REPO" cat-file tag "$obj" 2>/dev/null | grep -E '^-----BEGIN [A-Z0-9 ]+-----' | tail -n1)"
+  last_mark="$(git -C "$REPO" cat-file tag "$obj" 2>/dev/null | LC_ALL=C grep -E '^-----BEGIN [A-Z0-9 ]+-----' | tail -n1)"
   if [ "$last_mark" != "-----BEGIN SSH SIGNATURE-----" ]; then
     echo "⚠ release v$rel is not signed by hiveguard's release key — $report" >&2
     echo "  (the tag carries ${last_mark:+a signature of another kind: $last_mark}${last_mark:-no signature})" >&2
