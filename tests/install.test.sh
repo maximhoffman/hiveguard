@@ -1032,6 +1032,7 @@ run_k() {  # home cmd [flags…] → OUT, RC (no terminal)
 # K1. a git checkout: nothing in ~/bin, the guard line names the checkout's
 # file (no ~/bin link to source), no PATH line, the marker is written
 run_k "$T/k.git" "$HG/bin/hiveguard configure" --wire-shell
+K1OUT="$OUT"
 check "K1 configure exit 0" 0 "$RC"
 [ -e "$HOME/bin" ] && bad "K1 configure made ~/bin" || ok "K1 no ~/bin at all"
 hasnt "K1 no linking step" "Linking hiveguard" "$OUT"
@@ -1108,6 +1109,46 @@ has "K6 second run: guard already connected" "already connected in $HOME/.zshrc"
 has "K6 second run: schedule left as it is" "already scheduled at 10:00, left as it is" "$OUT"
 check "K6 second run: launchctl not called" "" "$(lctl)"
 check "K6 second run: still one block" 1 "$(count_begin "$HOME/.zshrc")"
+
+has "K6 closing line: hiveguard is on PATH under Homebrew" "Done. Try:  hiveguard add npm left-pad" "$OUT"
+check "K1 closing line names the checkout's command (no ~/bin link)" 1 \
+  "$(nocolor "$K1OUT" | grep -cF "Done. Try:  $HG/bin/hiveguard add npm left-pad --check-only")"
+
+run_kk() {  # keg home [flags…] → OUT, RC (no terminal; no daily scan)
+  local keg="$1"; export HOME="$2"; shift 2; mkdir -p "$HOME"
+  OUT="$(SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin PATH="$T/stubs.w:$T/sys" HIVEGUARD_COMPROMISED_DOWNLOAD=0 \
+    HIVEGUARD_INSTALL_SEARCH_DIRS="$T/empty" "$keg/bin/hiveguard" configure --no-agent --no-strict \
+    --no-agent-rules ${1+"$@"} </dev/null 2>&1)"; RC=$?
+}
+mkkeg() {  # libexec folder: a copy of the toolkit marked as a Homebrew install
+  mkdir -p "$1"; cp -R "$HG/bin" "$HG/share" "$HG/launchd" "$HG/install.sh" "$1/"
+  printf 'version=1.0.0\nmethod=brew\n' > "$1/VERSION"
+}
+# K9. a Cellar keg with no opt link: the versioned path is never written
+KP2="$T/kprefix2"; mkkeg "$KP2/Cellar/hiveguard/1.0.0/libexec"
+run_kk "$KP2/Cellar/hiveguard/1.0.0/libexec" "$T/k.noopt" --wire-shell
+check "K9 exit 0" 0 "$RC"
+[ -e "$HOME/.zshrc" ] && bad "K9 the profile was written ($(cat "$HOME/.zshrc"))" || ok "K9 nothing written"
+has "K9 says why" "does not exist, and the versioned one in" "$OUT"
+has "K9 the line to add uses the opt path" "source \"$KP2/opt/hiveguard/libexec/bin/hiveguard-guard.sh\"" "$OUT"
+hasnt "K9 no 'let hiveguard add them'" "hiveguard configure --wire-shell" "$OUT"
+hasnt "K9 no Cellar path offered" "source \"$KP2/Cellar" "$OUT"
+# K10. a Homebrew folder outside Cellar/opt: the line uses $(brew --prefix)
+mkkeg "$T/kodd/libexec"
+run_kk "$T/kodd/libexec" "$T/k.odd" --wire-shell
+check "K10 exit 0" 0 "$RC"
+[ -e "$HOME/.zshrc" ] && bad "K10 the profile was written" || ok "K10 nothing written"
+has "K10 the line to add uses brew --prefix" 'source "$(brew --prefix)/opt/hiveguard/libexec/bin/hiveguard-guard.sh"' "$OUT"
+has "K10 says why" "its stable path is unknown" "$OUT"
+# K11. Homebrew, the profile sources a git install's ~/bin link: connected,
+# with doctor's note to replace the line
+mkdir -p "$T/k.oldbin/bin"; ln -s "$HG/bin/hiveguard-guard.sh" "$T/k.oldbin/bin/hiveguard-guard.sh"
+printf 'source "$HOME/bin/hiveguard-guard.sh"\n' > "$T/k.oldbin/.zshrc"
+run_kk "$KL" "$T/k.oldbin"
+check "K11 exit 0" 0 "$RC"
+has "K11 says connected through the old ~/bin path" "through the old ~/bin path" "$OUT"
+has "K11 gives the replacement line" "replace that line with:  source \"$KGUARD\"" "$OUT"
+check_file "K11 the profile is unchanged" $'source "$HOME/bin/hiveguard-guard.sh"\n' "$HOME/.zshrc"
 
 # K7. doctor on the fake Homebrew install: no marker → ! line + remedy;
 # marker → no line. A git checkout never shows it.

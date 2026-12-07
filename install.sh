@@ -43,6 +43,9 @@
 # versioned Cellar one). Every successful run, in both modes, records the date
 # and version in ~/.hiveguard/configured (doctor reads it for a Homebrew
 # install); a failure to write it never fails the run.
+# HIVEGUARD_INSTALL_CONFIGURE is internal: the dispatcher sets it for
+# `hiveguard configure` (and to 0 for `hiveguard update`). Do not set it
+# yourself; run `hiveguard configure` instead.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")" && pwd)"
@@ -89,34 +92,54 @@ hg_wire_setup
 # guard where it is: a Homebrew install's stable opt path (derived from this
 # script's Cellar or opt path, the same rule as bin/agent-rules.sh), else the
 # ~/bin link when an earlier install made it, else the checkout's own file.
-configure_guard_path() {
-  local prefix=""
+# A Homebrew install never writes its versioned Cellar path (it disappears
+# after `brew upgrade` and cleanup): when the opt path cannot be derived or
+# its guard file is not there, nothing is written (WIRE_NOWRITE = why) and
+# the line to add by hand uses the opt path (or `$(brew --prefix)/opt/…`).
+# Sets GUARD (the file to check), WIRE_NOWRITE and, for a real path other
+# than the ~/bin link, HG_WIRE_LINES (no PATH line: nothing is in ~/bin).
+WIRE_NOWRITE=""
+configure_guard() {
+  local prefix="" line_path
   if [ "$INSTALL_METHOD" = brew ]; then
     case "$REPO" in
       */Cellar/hiveguard/*/libexec) prefix="${REPO%%/Cellar/hiveguard/*}" ;;
       */opt/hiveguard/libexec) prefix="${REPO%/opt/hiveguard/libexec}" ;;
     esac
     if [ -n "$prefix" ] && [ -e "$prefix/opt/hiveguard/libexec/bin/hiveguard-guard.sh" ]; then
-      printf '%s' "$prefix/opt/hiveguard/libexec/bin/hiveguard-guard.sh"; return 0
+      GUARD="$prefix/opt/hiveguard/libexec/bin/hiveguard-guard.sh"
+    else
+      GUARD="$REPO/bin/hiveguard-guard.sh"   # only for the status check
+      if [ -n "$prefix" ]; then
+        line_path="$prefix/opt/hiveguard/libexec/bin/hiveguard-guard.sh"
+        WIRE_NOWRITE="Homebrew's stable path to the guard ($line_path) does not exist, and the versioned one in $REPO disappears after brew upgrade, so nothing was written."
+      else
+        # shellcheck disable=SC2016  # written literally: the profile runs brew --prefix
+        line_path='$(brew --prefix)/opt/hiveguard/libexec/bin/hiveguard-guard.sh'
+        WIRE_NOWRITE="hiveguard's Homebrew folder ($REPO) is not under a Cellar or opt folder, so its stable path is unknown and nothing was written."
+      fi
+      case "$HG_WIRE_FILE" in
+        */.profile) HG_WIRE_LINES="[ -n \"\${BASH_VERSION:-}\" ] && . \"$line_path\"" ;;
+        *) HG_WIRE_LINES="source \"$line_path\"" ;;
+      esac
+      return 0
     fi
   elif [ -e "$BIN/hiveguard-guard.sh" ]; then
-    printf '%s' "$BIN/hiveguard-guard.sh"; return 0
+    GUARD="$BIN/hiveguard-guard.sh"; return 0      # the standard lines
+  else
+    GUARD="$REPO/bin/hiveguard-guard.sh"
   fi
-  printf '%s' "$REPO/bin/hiveguard-guard.sh"
+  case "$HG_WIRE_FILE" in
+    */.profile) HG_WIRE_LINES="[ -n \"\${BASH_VERSION:-}\" ] && . \"$GUARD\"" ;;
+    *) HG_WIRE_LINES="source \"$GUARD\"" ;;
+  esac
+  case "$GUARD" in
+    *'"'*|*'$'*|*'`'*|*'\'*|*$'\n'*)
+      WIRE_NOWRITE="hiveguard's folder ($GUARD) contains a character that a shell reads specially (\", \$, \`, \\ or a line break), so nothing was written; add a line that sources it yourself." ;;
+  esac
 }
 GUARD="$BIN/hiveguard-guard.sh"
-WIRE_UNSAFE=0
-if [ "$CONFIGURE" -eq 1 ]; then
-  GUARD="$(configure_guard_path)"
-  if [ "$GUARD" != "$BIN/hiveguard-guard.sh" ]; then
-    # A real path, written literally; no PATH line (the command is not in ~/bin).
-    case "$HG_WIRE_FILE" in
-      */.profile) HG_WIRE_LINES="[ -n \"\${BASH_VERSION:-}\" ] && . \"$GUARD\"" ;;
-      *) HG_WIRE_LINES="source \"$GUARD\"" ;;
-    esac
-    case "$GUARD" in *'"'*|*'$'*|*'`'*|*'\'*|*$'\n'*) WIRE_UNSAFE=1 ;; esac
-  fi
-fi
+[ "$CONFIGURE" -eq 1 ] && configure_guard
 # The list's folder and state readers (hg_list_dir, hg_list_state,
 # hg_list_age) and the bounded run (run_bounded) for the download step.
 # shellcheck source=bin/add-catalogue.sh
@@ -162,7 +185,7 @@ wire_loud_warning() {
   while IFS= read -r l; do printf '!!      %s\n' "$l"; done <<EOF
 $HG_WIRE_LINES
 EOF
-  if [ "${HG_WIRE_STATE:-}" = none ]; then
+  if [ "${HG_WIRE_STATE:-}" = none ] && [ -z "$WIRE_NOWRITE" ]; then
     if [ "$CONFIGURE" -eq 1 ]; then
       printf '!!\n!!  Or let hiveguard add them:  hiveguard configure --wire-shell\n'
     else
@@ -362,12 +385,23 @@ hg_wire_status "$GUARD"
 case "$HG_WIRE_STATE" in
   connected)
     WIRE_RESULT=connected
+    if [ "$CONFIGURE" -eq 1 ] && [ "$INSTALL_METHOD" = brew ] \
+       && case "$HG_WIRE_REAL" in "$BIN"/*) true ;; *) false ;; esac; then
+      # the same note as doctor: a git install's ~/bin link, under Homebrew
+      ok "already connected in $HG_WIRE_IN, through the old ~/bin path of a git install"
+      echo "     when convenient, replace that line with:  $HG_WIRE_LINES"
+    else
     case "$HG_WIRE_PATH" in
       *bumblebee-guard.sh)
         ok "already connected in $HG_WIRE_IN under the guard's former file name (it loads the new guard)"
-        echo "     when convenient, replace that line with:  source \"$GUARD\"" ;;
+        if [ "$CONFIGURE" -eq 1 ] && [ "$INSTALL_METHOD" = brew ]; then
+          echo "     when convenient, replace that line with:  $HG_WIRE_LINES"
+        else
+          echo "     when convenient, replace that line with:  source \"$GUARD\""
+        fi ;;
       *) ok "already connected in $HG_WIRE_IN" ;;
-    esac ;;
+    esac
+    fi ;;
   missing)
     WIRE_RESULT="$HG_WIRE_IN sources $HG_WIRE_PATH, which does not exist: every new terminal reports it and nothing is checked. Fix or remove that line." ;;
   foreign)
@@ -401,8 +435,8 @@ if [ "$HG_WIRE_STATE" = none ]; then
   wire_answer=0
   if grep -qxF "$HG_WIRE_BEGIN" "$HG_WIRE_FILE" 2>/dev/null; then
     WIRE_RESULT="$HG_WIRE_FILE has hiveguard's block, but no line in it sources the guard; the installer does not add a second block."
-  elif [ "$WIRE_UNSAFE" -eq 1 ]; then
-    WIRE_RESULT="hiveguard's folder ($GUARD) contains a character that a shell reads specially (\", \$, \`, \\ or a line break), so nothing was written; add a line that sources it yourself."
+  elif [ -n "$WIRE_NOWRITE" ]; then
+    WIRE_RESULT="$WIRE_NOWRITE"
   elif [ -n "$WANT_WIRE" ]; then
     wire_answer="$WANT_WIRE"
     [ "$WANT_WIRE" -eq 1 ] || WIRE_RESULT="You chose --no-wire-shell, so nothing was written."
@@ -724,4 +758,10 @@ if ! write_configured; then
   warn "could not record the setup in $HOME/.hiveguard/configured; hiveguard doctor may keep suggesting: hiveguard configure"
 fi
 
-echo; say "Done. Try:  hiveguard add npm left-pad --check-only   (or: hvg brew)"
+# A git checkout configured without the ~/bin links has no `hiveguard` on PATH
+# from this install: the closing hint names the checkout's own command.
+if [ "$CONFIGURE" -eq 1 ] && [ "$INSTALL_METHOD" = git ] && [ ! -e "$BIN/hiveguard" ]; then
+  echo; say "Done. Try:  $REPO/bin/hiveguard add npm left-pad --check-only"
+else
+  echo; say "Done. Try:  hiveguard add npm left-pad --check-only   (or: hvg brew)"
+fi
