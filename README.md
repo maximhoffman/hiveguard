@@ -1358,8 +1358,9 @@ your shell's profile files, either file name, the named file must exist; ✖ wit
 lines to add when not — `--fix` never writes the profile),
 hiveguard's list of compromised packages (the folder, your files' form, the download's
 age and last error, `jq`, and a canary: a built-in test list that must give exactly one
-hit), strict mode (enabled but the
-hook not sourced is flagged as broken), and the prerequisites. Each line is ✓ (healthy)
+hit; a dataset that was never downloaded while downloading is on is ✖, since installs
+are not compared with it; with downloading switched off it is only a note), strict mode
+(enabled but the hook not sourced is flagged as broken), and the prerequisites. Each line is ✓ (healthy)
 / ! (worth noting) / ✖ (broken).
 
 `--fix` only ever performs **safe, reversible** repairs: it removes obsolete `~/bin`

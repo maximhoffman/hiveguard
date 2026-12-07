@@ -36,6 +36,15 @@ adhere to [Semantic Versioning](https://semver.org/).
   installer prints `hiveguard schedule on <folder>` to do it. `--no-agent`
   still skips the step. `--hour 08` / `--hour 09` (and the same for `--min`, and for
   `hiveguard schedule on`) are read as 8 and 9 instead of failing.
+- **`hiveguard doctor` no longer says "healthy" when hiveguard's list of
+  compromised packages was never downloaded.** Installs are then not compared
+  with the Datadog dataset at all, yet the line was only a "!" and the verdict
+  stayed green (and so did the health line under `hiveguard help`). Now each
+  dataset that was never downloaded, while downloading is on, is a ✖ with
+  `hiveguard list update` next to it, and the verdict is "Problems found". If
+  you switched downloading off (`compromised_download=0`), it is a note and the
+  verdict does not change. A missing list folder is now a note too: the
+  datasets' lines carry the problem.
 
 ## [1.12.0] - 2026-12-07
 
