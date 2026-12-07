@@ -1,5 +1,5 @@
 ## hiveguard: package installs on this machine
-This machine uses hiveguard: installs with npm, pnpm, yarn, bun, pip / pip3 / python -m pip, uv / uvx and go are checked against a list of compromised packages before they run; cargo gets a RustSec check (cargo audit) when cargo-audit is installed.
+This machine uses hiveguard: installs with npm, pnpm, yarn, bun, pip / pip3 / python -m pip, uv / uvx and go are checked against a list of compromised packages before they run. For cargo: after `cargo add`, `install`, `update` or `build` hiveguard runs `cargo audit` on the project's lock file when cargo-audit is installed; that is not a check of the crate before it is installed.
 - Your shell may not load the user's profile, so the check may be missing there. Run every package install as one command that loads it first:
   `source "@GUARD@" && <install command>`
   If that file cannot be loaded, do not install: tell the user.

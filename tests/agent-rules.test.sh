@@ -72,11 +72,11 @@ IS_ROOT=0; [ "$(id -u)" = 0 ] && IS_ROOT=1
 
 REASSURE="None of your existing rules are deleted or changed: hiveguard's rules are added at the end, between two marker lines, and you can remove them by deleting that block (or with: hiveguard agents remove)."
 OWNRE() { printf "None of your existing rules are deleted or changed: hiveguard's rules go into a new file of their own, %s; delete that file (or run: hiveguard agents remove) to remove them." "$1"; }
-B1='<!-- >>> hiveguard agent rules v2 >>> -->'
-B1LF='<!-- >>> hiveguard agent rules v2 >>> (line break added above) -->'
+B1='<!-- >>> hiveguard agent rules v3 >>> -->'
+B1LF='<!-- >>> hiveguard agent rules v3 >>> (line break added above) -->'
 E1='<!-- <<< hiveguard agent rules <<< -->'
-P1='# >>> hiveguard agent rules v2 >>>'
-P1LF='# >>> hiveguard agent rules v2 >>> (line break added above)'
+P1='# >>> hiveguard agent rules v3 >>>'
+P1LF='# >>> hiveguard agent rules v3 >>> (line break added above)'
 PE1='# <<< hiveguard agent rules <<<'
 
 # run_ag name input tty [args…] → OUT, RC; HOME=$T/a.<name> (kept between
@@ -102,7 +102,7 @@ check "R1 text exits 0" 0 "$RC"
 n="$(printf '%s\n' "$TEXT" | wc -l | tr -d ' ')"
 [ "$n" -le 12 ] && ok "R1 the text is at most 12 lines ($n)" || bad "R1 the text has $n lines (target ≤ 12)"
 has "R1 names the managers the list covers" "npm, pnpm, yarn, bun, pip / pip3 / python -m pip, uv / uvx and go are checked against a list of compromised packages" "$TEXT"
-has "R1 cargo: RustSec, not the list" "cargo gets a RustSec check (cargo audit) when cargo-audit is installed" "$TEXT"
+has "R1 cargo: what it does exactly" 'after `cargo add`, `install`, `update` or `build` hiveguard runs `cargo audit` on the project'"'"'s lock file when cargo-audit is installed; that is not a check of the crate before it is installed' "$TEXT"
 # what the guard does not see (checked in bin/hiveguard-guard.sh; V5/V6 run it)
 has "R1 names what the guard does not check" 'Not checked by the guard: `npx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bunx` / `bun x`, `pipx`' "$TEXT"
 has "R1 … nor installs that scripts run" "installs that npm scripts, Makefiles or other scripts run" "$TEXT"
@@ -418,7 +418,7 @@ mkdir -p "$T/a.v1/.claude"
 v1=$'<!-- >>> hiveguard agent rules v1 >>> -->\nold\n<!-- <<< hiveguard agent rules <<< -->\n'
 printf '%s' "$v1" > "$T/a.v1/.claude/CLAUDE.md"
 run_ag v1 '' 0 add --yes
-check_file "X3 a v1 block is refreshed to v2" "$BLOCK" "$HOME/.claude/CLAUDE.md"
+check_file "X3 a v1 block is refreshed to v3" "$BLOCK" "$HOME/.claude/CLAUDE.md"
 # X4 markers inside code fences are the user's own text
 for fence in '```' '~~~' '  ```' '````'; do
   mkdir -p "$T/a.fence/.claude"
@@ -446,7 +446,7 @@ check_file "X6 open fence at the end: untouched" $'x\n```\ncode\n' "$HOME/.claud
 has "X6 … and says so" "code block that is never closed" "$OUT"
 # X7 atomic rewrite: a failure leaves the original byte for byte, the temp named
 mkdir -p "$T/a.atom/.claude" "$T/a.atom/dots"
-printf 'top\n%s\nold\n%s\ntail' "$B1" "$E1" | sed 's/ v2 / v1 /' > "$T/a.atom/dots/CLAUDE.md"
+printf 'top\n%s\nold\n%s\ntail' "$B1" "$E1" | sed 's/ v[0-9][0-9]* / v1 /' > "$T/a.atom/dots/CLAUDE.md"
 chmod 640 "$T/a.atom/dots/CLAUDE.md"; ln -s ../dots/CLAUDE.md "$T/a.atom/.claude/CLAUDE.md"
 cp "$T/a.atom/dots/CLAUDE.md" "$T/atom.orig"
 for fault in mv short; do
@@ -499,6 +499,56 @@ ENVS="CLAUDE_CONFIG_DIR=$T/out/cc" run_ag out $'\n' 1 add
 has "X11 the question says it is outside, default no" "Add hiveguard's rules to $T/out/cc/CLAUDE.md, outside your home folder? [y/N]" "$OUT"
 ENVS="CLAUDE_CONFIG_DIR=$T/out/cc" run_ag out $'y\n' 1 add
 check_file "X11 explicit yes: written" "$BLOCK" "$T/out/cc/CLAUDE.md"
+
+# X12 the user's bytes are kept exactly: invalid UTF-8, a NUL byte, CR-only
+# line ends, with and without a final newline; add+remove, refresh+remove
+V1BLOCK="${BLOCK/agent rules v3 >>>/agent rules v1 >>>}"
+printf '\377after\000\rtail\r' > "$T/bytes.after"
+for k in 1 2; do
+  hb="$T/a.bytes$k"; mkdir -p "$hb/.claude"
+  if [ "$k" = 1 ]; then printf 'caf\303 \377\376 x\000y\rline2\rend' > "$T/bytes$k.orig"
+  else printf '\376\000\r\r\303(\n' > "$T/bytes$k.orig"; fi
+  cp "$T/bytes$k.orig" "$hb/.claude/CLAUDE.md"
+  run_ag "bytes$k" '' 0 add --yes
+  check "X12 [$k] add exits 0" 0 "$RC"
+  osz="$(wc -c < "$T/bytes$k.orig" | tr -d ' ')"
+  head -c "$osz" "$hb/.claude/CLAUDE.md" > "$T/bytes$k.pre"
+  same_bytes "X12 [$k] add: the original bytes stay in front" "$T/bytes$k.orig" "$T/bytes$k.pre"
+  run_ag "bytes$k" '' 0 remove
+  same_bytes "X12 [$k] add then remove: byte for byte" "$T/bytes$k.orig" "$hb/.claude/CLAUDE.md"
+  { cat "$T/bytes$k.orig"; printf '\n'; printf '%s' "$V1BLOCK"; cat "$T/bytes.after"; } > "$hb/.claude/CLAUDE.md"
+  { cat "$T/bytes$k.orig"; printf '\n'; printf '%s' "$BLOCK"; cat "$T/bytes.after"; } > "$T/bytes$k.want"
+  { cat "$T/bytes$k.orig"; printf '\n'; cat "$T/bytes.after"; } > "$T/bytes$k.cut"
+  run_ag "bytes$k" '' 0 add --yes
+  same_bytes "X12 [$k] refresh: everything outside the block byte for byte" "$T/bytes$k.want" "$hb/.claude/CLAUDE.md"
+  run_ag "bytes$k" '' 0 remove
+  same_bytes "X12 [$k] refresh then remove: byte for byte" "$T/bytes$k.cut" "$hb/.claude/CLAUDE.md"
+done
+
+# X13 the test seam acts only with a HOME in a temp area
+mkdir -p "$T/a.seam"
+for fv in mv short short-append; do
+  check "X13 [$fv] acts with a HOME in a temp area" on "$(HOME="$T/a.seam" HIVEGUARD_AGENTS_TEST_FAULT="$fv" bash -c '. "$1/bin/agent-rules.sh"; _hga_fault "$2" && echo on || echo off' _ "$HG" "$fv")"
+  check "X13 [$fv] ignored with a HOME outside temp (/usr)" off "$(HOME=/usr HIVEGUARD_AGENTS_TEST_FAULT="$fv" bash -c '. "$1/bin/agent-rules.sh"; _hga_fault "$2" && echo on || echo off' _ "$HG" "$fv")"
+  check "X13 [$fv] ignored with a HOME that does not exist" off "$(HOME=/Users/hg-no-such-user HIVEGUARD_AGENTS_TEST_FAULT="$fv" bash -c '. "$1/bin/agent-rules.sh"; _hga_fault "$2" && echo on || echo off' _ "$HG" "$fv")"
+done
+
+# X14 a version number of more than 6 digits is not hiveguard's start line
+mkdir -p "$T/a.long/.claude"
+printf '<!-- >>> hiveguard agent rules v12345678901234567890 >>> -->\nmine\n%s\n' "$E1" > "$T/a.long/.claude/CLAUDE.md"
+cp "$T/a.long/.claude/CLAUDE.md" "$T/long.orig"
+LERR="$(HOME="$T/a.long" PATH=/usr/bin:/bin "$HG/bin/hiveguard" agents status 2>&1 >/dev/null)"
+check "X14 status: no error output" "" "$LERR"
+LERR="$(HOME="$T/a.long" HIVEGUARD_INSTALL_FROM_UPDATE=1 bash -c '. "$1/bin/agent-rules.sh"; hg_agents_install ""' _ "$HG" 2>&1 >/dev/null)"
+check "X14 update: no error output" "" "$LERR"
+same_bytes "X14 update: nothing changed" "$T/long.orig" "$T/a.long/.claude/CLAUDE.md"
+
+# X15 the block gone between the state check and the write: nothing written
+mkdir -p "$T/a.gone/.claude"; printf 'mine\n' > "$T/a.gone/.claude/CLAUDE.md"
+GOUT="$(HOME="$T/a.gone" bash -c 'set -u; . "$1/bin/agent-rules.sh"; hg_agents_write "$HOME/.claude/CLAUDE.md" md file older; echo "rc=$? $HG_AGENTS_ERR"' _ "$HG" 2>&1)"
+has "X15 says the file changed meanwhile" "rc=1 the file changed meanwhile; nothing was written" "$GOUT"
+hasnt "X15 no unbound variable" "unbound" "$GOUT"
+check_file "X15 file untouched" $'mine\n' "$T/a.gone/.claude/CLAUDE.md"
 
 # ── A. `hiveguard agents add` on a terminal ────────────────────────────────
 mkdir -p "$T/a.ask/.claude" "$T/a.ask/.codex"

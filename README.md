@@ -252,7 +252,9 @@ hiveguard agents remove       # remove hiveguard's block (nothing else is touche
 The block keeps your file byte for byte (a missing final newline or CRLF lines are
 handled, a symlink is written through, the file keeps its permissions) and is never
 added twice. A rewrite goes through a copy next to the file that is moved over it, so a
-failure leaves your file unchanged (the copy's path is printed); an append that stops
+failure leaves your file unchanged (the copy's path is printed). Replacing the file
+keeps its content byte for byte, its permissions and a symlink, but not ACLs, extended
+attributes or hard links (the new file is a different one). An append that stops
 part way names the exact lines to delete. Marker lines inside a fenced code block (an
 example you quote) do not count; two blocks, a start line without an end line, or a file
 ending in an unclosed code fence: nothing is touched, and the run says so. hiveguard

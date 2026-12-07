@@ -36,7 +36,7 @@
 #     Aider (~/.aider.conf.yml), Continue (~/.continue)
 #
 # The block: a start line carrying the text's version, the text, an end line.
-# Markdown: <!-- >>> hiveguard agent rules v2 >>> --> … <!-- <<< hiveguard
+# Markdown: <!-- >>> hiveguard agent rules v3 >>> --> … <!-- <<< hiveguard
 # agent rules <<< -->. A start line ending in "(line break added above)"
 # records that the file lacked a final newline and one was added, so remove
 # gives back the exact original bytes. Only the bytes between (and including)
@@ -68,7 +68,7 @@
 # HIVEGUARD_AGENTS_TEST_FAULT (mv | short | short-append) is a test seam that
 # makes one step fail on purpose. Do not set it yourself.
 
-HG_AGENTS_VERSION=2
+HG_AGENTS_VERSION=3
 HG_AGENTS_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HG_AGENTS_REASSURE="None of your existing rules are deleted or changed: hiveguard's rules are added at the end, between two marker lines, and you can remove them by deleting that block (or with: hiveguard agents remove)."
 HG_AGENTS_HONEST="These rules are a request to the agent, not an enforcement: the shell guard is the protection."
@@ -87,7 +87,15 @@ _hga_reassure_own() {
   printf "None of your existing rules are deleted or changed: hiveguard's rules go into a new file of their own, %s; delete that file (or run: hiveguard agents remove) to remove them." "$1"
 }
 
-_hga_fault() { [ "${HIVEGUARD_AGENTS_TEST_FAULT:-}" = "$1" ]; }
+# The test seam acts only when HOME resolves into a temp area (as the test
+# suite's sandbox does); set by accident anywhere else, it is ignored.
+_hga_fault() {
+  [ -n "${HIVEGUARD_AGENTS_TEST_FAULT:-}" ] && [ "$HIVEGUARD_AGENTS_TEST_FAULT" = "$1" ] || return 1
+  local hp
+  hp="$(cd -P "${HOME:-/nonexistent}" 2>/dev/null && pwd -P)" || return 1
+  case "$hp" in /tmp/?*|/private/tmp/?*|/var/folders/?*|/private/var/folders/?*) return 0 ;; esac
+  return 1
+}
 _hga_size() { wc -c < "$1" 2>/dev/null | tr -d ' '; }
 # GNU first: GNU `stat -f` means the file system and would print nonsense.
 _hga_mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1" 2>/dev/null; }
@@ -246,8 +254,17 @@ hg_agents_block() { _hga_begin "$1" "${2:-0}"; hg_agents_text; _hga_end "$1"; }
 #   <start> <end> <lf> <version>
 # Markers inside fenced code blocks do not count; a CRLF line counts.
 _hga_find() {
-  awk '
-    function isb(t) { return t ~ /^<!-- >>> hiveguard agent rules( v[0-9]+)? >>>/ || t ~ /^# >>> hiveguard agent rules( v[0-9]+)? >>>/ }
+  LC_ALL=C awk '
+    # a start line: no version, or v and 1 to 6 digits (a longer number is
+    # not hiveguard'\''s line: it stays the user'\''s text)
+    function isb(t,   r) {
+      if (substr(t, 1, 30) == "<!-- >>> hiveguard agent rules") r = substr(t, 31)
+      else if (substr(t, 1, 27) == "# >>> hiveguard agent rules") r = substr(t, 28)
+      else return 0
+      if (r ~ /^ >>>/) return 1
+      if (r !~ /^ v[0-9]+ >>>/) return 0
+      return (index(r, " >>>") - 3) <= 6
+    }
     function ise(t) { return t == "<!-- <<< hiveguard agent rules <<< -->" || t == "# <<< hiveguard agent rules <<<" }
     function run(u, c,   k) { k = 0; while (substr(u, k + 1, 1) == c) k++; return k }
     function begin(t) {
@@ -361,7 +378,7 @@ hg_agents_state() {
   set -- $pos; b="$1"; e="$2"; lf="$3"; v="$4"
   if [ "$v" -gt "$HG_AGENTS_VERSION" ]; then echo newer
   elif [ "$v" -lt "$HG_AGENTS_VERSION" ]; then echo older
-  elif [ "$(awk -v b="$b" -v e="$e" 'NR >= b && NR <= e' "$f"; printf x)" = "$(hg_agents_block "$style" "$lf"; printf x)" ]; then echo current
+  elif [ "$(LC_ALL=C awk -v b="$b" -v e="$e" 'NR >= b && NR <= e' "$f"; printf x)" = "$(hg_agents_block "$style" "$lf"; printf x)" ]; then echo current
   else echo edited; fi
 }
 
@@ -395,31 +412,43 @@ _hga_commit() {
   return 0
 }
 
+# The first $2 - 1 lines of file $1, byte for byte (nothing for $2 = 1:
+# `head -n 0` is refused by some heads).
+_hga_lines_before() {
+  [ "$2" -gt 1 ] || return 0
+  LC_ALL=C head -n "$(($2 - 1))" "$1"
+}
+
 # A temporary file next to REAL (prints its path).
 _hga_tmp_beside() { mktemp "$(dirname "$1")/.hiveguard-agents.XXXXXX" 2>/dev/null; }
 
 # _hga_rewrite REAL STYLE B E LF MODE — the file REAL with lines B–E (the
 # block) replaced: MODE new → the current block; MODE cut → nothing (and a
 # line break hiveguard added taken back). Atomic; see _hga_commit.
+# The parts are cut with byte-exact tools (head -n, tail -n +N, head -c under
+# LC_ALL=C: NUL bytes and invalid UTF-8 pass unchanged), and the expected size
+# is worked out separately: the original size minus the block's bytes (from
+# tail), plus the new block's bytes.
 _hga_rewrite() {
-  local real="$1" style="$2" b="$3" e="$4" lf="$5" how="$6" tmp hs ts ns want total
+  local real="$1" style="$2" b="$3" e="$4" lf="$5" how="$6" tmp from after bs ns want total
   tmp="$(_hga_tmp_beside "$real")" || { HG_AGENTS_ERR="no temporary copy could be made in $(dirname "$real")"; return 1; }
   total="$(_hga_size "$real")"
-  hs="$(awk -v b="$b" 'NR < b' "$real" | wc -c | tr -d ' ')"
-  ts="$(tail -n +"$((e + 1))" "$real" | wc -c | tr -d ' ')"
+  from="$(LC_ALL=C tail -n +"$b" "$real" | wc -c | tr -d ' ')"
+  after="$(LC_ALL=C tail -n +"$((e + 1))" "$real" | wc -c | tr -d ' ')"
+  bs=$((from - after))
   if [ "$how" = new ]; then
     ns="$(hg_agents_block "$style" "$lf" | wc -c | tr -d ' ')"
-    want=$((hs + ns + ts))
-    { awk -v b="$b" 'NR < b' "$real" && hg_agents_block "$style" "$lf" && tail -n +"$((e + 1))" "$real"; } > "$tmp" 2>/dev/null \
+    want=$((total - bs + ns))
+    { _hga_lines_before "$real" "$b" && hg_agents_block "$style" "$lf" && LC_ALL=C tail -n +"$((e + 1))" "$real"; } > "$tmp" 2>/dev/null \
       || { HG_AGENTS_ERR="the copy could not be prepared; hiveguard's prepared copy is left at $tmp"; return 1; }
   else
-    if [ "$lf" = 1 ] && [ "$ts" = 0 ] && [ "$hs" -gt 0 ]; then
-      want=$((hs - 1))
-      awk -v b="$b" 'NR < b' "$real" | head -c "$want" > "$tmp" 2>/dev/null \
+    if [ "$lf" = 1 ] && [ "$after" = 0 ] && [ "$b" -gt 1 ]; then
+      want=$((total - bs - 1))   # and the line break hiveguard added
+      _hga_lines_before "$real" "$b" | LC_ALL=C head -c "$want" > "$tmp" 2>/dev/null \
         || { HG_AGENTS_ERR="the copy could not be prepared; hiveguard's prepared copy is left at $tmp"; return 1; }
     else
-      want=$((hs + ts))
-      { awk -v b="$b" 'NR < b' "$real" && tail -n +"$((e + 1))" "$real"; } > "$tmp" 2>/dev/null \
+      want=$((total - bs))
+      { _hga_lines_before "$real" "$b" && LC_ALL=C tail -n +"$((e + 1))" "$real"; } > "$tmp" 2>/dev/null \
         || { HG_AGENTS_ERR="the copy could not be prepared; hiveguard's prepared copy is left at $tmp"; return 1; }
     fi
   fi
@@ -451,7 +480,9 @@ hg_agents_write() {
       HG_AGENTS_DID=created ;;
     missing)
       [ -w "$real" ] || { HG_AGENTS_ERR="it is not writable"; return 1; }
-      if [ -s "$real" ] && [ -n "$(tail -c1 "$real" 2>/dev/null)" ]; then lead=1; fi
+      # no final line break (a last byte that is NUL counts too: count lines,
+      # do not compare the byte as a string)
+      if [ -s "$real" ] && [ "$(tail -c1 "$real" 2>/dev/null | wc -l | tr -d ' ')" = 0 ]; then lead=1; fi
       tmp="$(mktemp "${TMPDIR:-/tmp}/hiveguard-agents.XXXXXX" 2>/dev/null)" || { HG_AGENTS_ERR="no temporary file could be made"; return 1; }
       { if [ "$lead" = 1 ]; then printf '\n'; fi; hg_agents_block "$style" "$lead"; } > "$tmp" 2>/dev/null \
         || { rm -f "$tmp"; HG_AGENTS_ERR="the block could not be prepared; nothing was changed"; return 1; }
@@ -474,7 +505,10 @@ hg_agents_write() {
       [ -w "$real" ] || { HG_AGENTS_ERR="it is not writable"; return 1; }
       pos="$(_hga_find "$real")"
       # shellcheck disable=SC2086
-      set -- $pos; b="$1"; e="$2"; lf="$3"
+      set -- $pos; b="${1:-}"; e="${2:-}"; lf="${3:-}"
+      case "$b:$e:$lf" in
+        *[!0-9:]*|:*|*::*|*:) HG_AGENTS_ERR="the file changed meanwhile; nothing was written"; return 1 ;;
+      esac
       _hga_rewrite "$real" "$style" "$b" "$e" "$lf" new || return 1
       HG_AGENTS_DID=refreshed ;;
     *) HG_AGENTS_ERR="its state is $st"; return 1 ;;

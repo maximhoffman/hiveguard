@@ -1213,3 +1213,19 @@ Fix wave after the Opus review (7 Dec 2026), text and markers now v2:
   `cargo audit` when cargo-audit is installed; the text now says so.
 - Test temp folder: mktemp checked, must resolve under a temp area, trap set
   only after that (MUST-FIX 5). Tests: 319 checks.
+
+Second fix wave after the Sonnet re-review (7 Dec 2026), text and markers v3:
+- The user's bytes around the block are cut with head -n / tail -n +N /
+  head -c under LC_ALL=C (awk could alter NUL bytes or invalid UTF-8); the
+  expected size is the original size minus the block's bytes plus the new
+  block's, worked out separately from the copy. Tested with invalid UTF-8,
+  a NUL byte, CR-only line ends, with and without a final newline.
+- HIVEGUARD_AGENTS_TEST_FAULT acts only when HOME resolves into a temp area.
+- A start line's version is 1 to 6 digits; a longer number is user text.
+- A block gone between the state check and the write: "the file changed
+  meanwhile; nothing was written".
+- Text line 2 says exactly what happens for cargo: `cargo audit` on the
+  project's lock file after add/install/update/build, when cargo-audit is
+  installed; not a check of the crate before it is installed.
+- README: replacing the file keeps content, permissions and a symlink, not
+  ACLs, extended attributes or hard links. Tests: 344 checks.
