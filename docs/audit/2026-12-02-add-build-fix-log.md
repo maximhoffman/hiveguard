@@ -1278,3 +1278,54 @@ someone's project and typing `uv run main.py`.
   forms, unrecognised forms, entries by name, workspaces, the re-resolving
   list, symlinks, code identity, a crash, a full cache, GNU stat on macOS,
   global value options, pyproject forms, inline metadata).
+
+### uv.lock check, second fix wave (7 Dec 2026)
+
+Principle from the re-review: whatever the code does not positively
+recognise is "could not be read" or "partly checked", never green, never
+cached; refuse more rather than parse more TOML.
+
+- Lock reader (add-compare.sh) is an allowlist: headers `[[package]]`,
+  `[package.*]`, `[[package.*]]`, `[manifest*]`, `[options*]`; top-level
+  keys version, revision, requires-python, resolution-markers,
+  supported-markers, required-markers, conflicts, package. Any other header
+  or key, a quoted or escaped header or key, `"""` / `'''` anywhere, a key
+  line in no known form: unreadable. Multi-line values are skipped by
+  bracket depth. The repo fixtures and a uv 0.13-shaped lock read clean.
+- Workspace: one shared normaliser for every pyproject read; any workspace
+  spelling under tool.uv other than the plain table → both locks, partly.
+- Out-of-date lock: file times dropped. The names the project's, the root's
+  and the members' pyproject.toml declare are compared with the lock's; a
+  missing name is checked by name (listed with every version: stop) and
+  gives "partly". Unreadable declarations (dynamic, other forms): partly.
+  Skipped with --frozen / --locked.
+- Config: uv.toml up the tree, `[tool.uv]`, the user's (XDG_CONFIG_HOME)
+  and system (/etc/uv, XDG_CONFIG_DIRS) uv.toml are read; a resolver key →
+  partly. All of them are in the signature; the user and system folders
+  are in the cache key. `--config-file` / `UV_CONFIG_FILE` → partly, never
+  cached. `--no-config` is ignored (more checked).
+- Signature: the code files first (a "no project" verdict also expires on
+  upgrade); the folders at every level of nested member globs and the
+  members' pyproject.toml.
+- Versions compared in PEP 440 form on both sides for PyPI (the catalogue
+  rule for pypi is now `pep503 pep440`); a lock version that cannot be put
+  in that form → "versions not checkable", partly.
+- `--script` / PEP 723 scripts: one dim "not checked: the script's own
+  dependencies" line. Exit 129/130/143 from the check is returned; uv does
+  not run. UV_WORKING_DIRECTORY read like --directory, partly. The cache key
+  is TAB-separated (5 parts), cleared if a part holds a TAB or newline.
+- Performance: the reader's per-line bracket count was a character loop
+  (242 ms for a 3,000-package lock); a regex count for lines with no
+  literal string or escape brought it to 73 ms (48 ms before the wave). The
+  guard's split of the cached record was a quadratic `${rest#…}` loop in
+  bash (43 ms cached); one IFS split brought it to 20 ms.
+- Times after the wave (bench 5, same setup), bash / zsh: 300 packages,
+  first run 311 / 162 ms (bash noisy: 266 in an earlier run), cached 19 /
+  15 ms; 3,000 packages, first run 335 / 355 ms, cached 21 / 19 ms; `uv
+  sync` 172–349 / 167–346 ms; outside a project 8.6 / 7.1 ms against 6.6 /
+  7.7 ms plain. The full check costs more than after wave 1 (PEP 440 form
+  of every version on both sides, the declared-names pass, the config walk).
+- Known gap: a changed constraint for a name the lock already holds is not
+  detected (names only).
+- Tests: tests/guard-uv-lock.test.sh, 311 checks per shell (622 over bash
+  and zsh).

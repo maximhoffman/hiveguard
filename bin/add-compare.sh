@@ -183,10 +183,13 @@ _hg_cmp_raw() {
       # `version = N` line is required: without it the file is not a
       # uv.lock. TOML's freedom is read where it does not change the
       # meaning (indentation, a comment or spaces in a table header, an
-      # inline `package = [ … ]`); any other header or top-level key that
-      # names `package` makes the file unreadable, never skipped.
+      # inline `package = [ … ]`). The rest is an ALLOWLIST: only the table
+      # headers uv writes ([[package]], [package.*], [[package.*]],
+      # [manifest*], [options*]) and its top-level keys are read; any other
+      # header or top-level key, a quoted or escaped header or key, or a
+      # multi-line string makes the file unreadable, never skipped.
       LC_ALL=C awk '
-        BEGIN { KEYRE = "^[A-Za-z0-9_\"" sprintf("%c", 39) " .-]+=" }
+        BEGIN { Q = sprintf("%c", 39) }
         function fail(m) { if (why == "") why = m }
         function done() {
           if (!inb) return
@@ -216,8 +219,18 @@ _hg_cmp_raw() {
             else if (c == "]" || c == "}") DEPTH--
             out = out c
           }
-          if (q != "") fail("a string in the inline package list is not closed on its line")
+          if (q != "") fail("a string is not closed on its line")
           return out
+        }
+        # opens(s): DEPTH += the brackets s leaves open, as strip counts them;
+        # without a literal string or an escape (the lines uv writes), by
+        # regex instead of a character loop (5x faster on a large lock)
+        function opens(s,   u) {
+          if (index(s, Q) || index(s, "\\")) { strip(s); return }
+          u = s; gsub(/"[^"]*"/, "", u)
+          if (index(u, "\"")) { fail("a string is not closed on its line"); return }
+          sub(/#.*/, "", u)
+          DEPTH += gsub(/[[{]/, "", u); DEPTH -= gsub(/[]}]/, "", u)
         }
         function tokz(s,   i, j, n, c, w, q) {
           NT = 0; split("", T); n = length(s); i = 1
@@ -293,26 +306,44 @@ _hg_cmp_raw() {
           }
           if (why == "" && p <= NT) fail("text after the inline package list")
         }
+        # A multi-line string anywhere: uv never writes one, and its text could
+        # be read here as keys and headers.
+        index($0, "\"\"\"") || index($0, Q Q Q) { fail("it holds a multi-line string, which uv does not write"); next }
         inl {
           buf = buf "\n" strip($0)
           if (DEPTH <= 0) { inl = 0; inline(buf) }
           next
         }
+        # the continuation lines of a multi-line value (resolution-markers,
+        # wheels, dependencies, …): part of the key above, never keys
+        cont { DEPTH = 0; opens($0); cdepth += DEPTH; if (cdepth <= 0) cont = 0; next }
         { t = $0; sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t) }
+        t == "" || substr(t, 1, 1) == "#" { next }
         t ~ /^\[/ {
           h = t
           if (match(h, /\][ \t]*#/)) h = substr(h, 1, RSTART)
+          if (index(h, "\\") || index(h, "\"") || index(h, Q)) { fail("a table header is quoted or escaped, which uv does not write"); next }
           gsub(/[ \t]+/, "", h)
           tbl = 1
           if (h == "[[package]]") opn()
-          else if (h ~ /^\[package(\.[a-z][a-z0-9-]*)+\]$/ || h ~ /^\[\[package(\.[a-z][a-z0-9-]*)+\]\]$/) sb = 1
-          else if (tolower(h) ~ /package/) fail("a table header naming package is not in the expected form")
-          else done()
+          else if (h ~ /^\[package(\.[A-Za-z0-9_-]+)+\]$/ || h ~ /^\[\[package(\.[A-Za-z0-9_-]+)+\]\]$/) sb = 1
+          else if (h ~ /^\[(manifest|options)(\.[A-Za-z0-9_-]+)*\]$/ || h ~ /^\[\[(manifest|options)(\.[A-Za-z0-9_-]+)+\]\]$/) done()
+          else fail("a table header uv does not write")
           next
         }
+        # a key line: a bare, possibly dotted key; anything else is refused
+        t !~ /^[A-Za-z0-9_-]+([ \t]*\.[ \t]*[A-Za-z0-9_-]+)*[ \t]*=/ { fail("a line that is not a key uv writes"); next }
+        {
+          k = substr(t, 1, index(t, "=") - 1); gsub(/[ \t]+/, "", k)
+          if (!(tbl == 0 && k == "package")) {
+            DEPTH = 0; opens(substr(t, index(t, "=") + 1))
+            if (DEPTH > 0) { cont = 1; cdepth = DEPTH }
+          }
+        }
         !tbl {
-          if (t ~ /^version = [0-9]+$/) { hv = 1; next }
-          if (t ~ KEYRE && tolower(substr(t, 1, index(t, "="))) ~ /package/) {
+          if (k !~ /^(version|revision|requires-python|resolution-markers|supported-markers|required-markers|conflicts|package)$/) { fail("a top-level key uv does not write"); next }
+          if (k == "version") { if (t ~ /^version = [0-9]+$/) hv = 1; else fail("the lockfile version line is not in the expected form"); next }
+          if (k == "package") {
             if (t ~ /^package[ \t]*=[ \t]*\[/) {
               s = t; sub(/^package[ \t]*=[ \t]*/, "", s)
               DEPTH = 0; buf = strip(s)
@@ -321,6 +352,7 @@ _hg_cmp_raw() {
           }
           next
         }
+        inb && !sb && k ~ /^(name|version|source)\./ { fail("a package entry has a dotted key"); next }
         inb && !sb && t ~ /^name[ \t]*=/ {
           if (t ~ /^name = "[A-Za-z0-9._-]+"$/) { name = t; sub(/^name = "/, "", name); sub(/"$/, "", name) }
           else fail("a package name is not in the expected form")
@@ -342,6 +374,7 @@ _hg_cmp_raw() {
         }
         END {
           if (inl) fail("the inline package list is not closed")
+          if (cont) fail("a list or table is not closed")
           done()
           if (why == "" && !hv) why = "it has no lockfile version line"
           if (why != "") { print why > "/dev/stderr"; exit 1 }

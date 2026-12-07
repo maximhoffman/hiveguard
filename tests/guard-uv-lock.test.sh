@@ -15,7 +15,12 @@ ZSH="$(type -P zsh 2>/dev/null || true)"
 LIST="$SB/list"; mkdir -p "$LIST"
 export HIVEGUARD_COMPROMISED="$LIST"
 CACHE="$HOME/.hiveguard/guard-uv-locks.tsv"
-unset HIVEGUARD_UV_LOCK_CACHE UV_PROJECT UV_NO_SYNC UV_FROZEN UV_LOCKED
+TDIR="$(cd "$(dirname "$0")" && pwd -P)"
+BS="$(printf '\134')"      # a backslash, for TOML escapes in headers, keys and strings
+unset HIVEGUARD_UV_LOCK_CACHE UV_PROJECT UV_NO_SYNC UV_FROZEN UV_LOCKED UV_CONFIG_FILE UV_WORKING_DIRECTORY XDG_CONFIG_DIRS UV_NO_CONFIG
+# uv's user config: in the sandbox, never the real ~/.config
+export XDG_CONFIG_HOME="$SB/xdg"; mkdir -p "$XDG_CONFIG_HOME"
+case "$HOME" in "$SB"/*) ;; *) echo "FAIL HOME is not in the sandbox"; exit 1 ;; esac
 
 entry() { jq -cn --arg e "$1" --arg p "$2" '{ecosystem: $e, package: $p, versions: $ARGS.positional}' --args "${@:3}"; }
 own() { local f="$1"; shift; jq -n '{entries: $ARGS.positional | map(fromjson)}' --args "$@" > "$LIST/$f"; }
@@ -99,7 +104,8 @@ has() { case "$OUT" in *"$1"*) return 0 ;; *) return 1 ;; esac; }
 lines() { printf '%s\n' "$OUT" | grep -c -F -- "$1"; }
 
 P="$SB/proj"; W="$SB/ws"; OUTSIDE="$SB/outside"; mkdir -p "$OUTSIDE"
-for sh in bash zsh; do
+# HG_TEST_SHELLS="bash" or "zsh": one shell per run (each run then stays short)
+for sh in ${HG_TEST_SHELLS:-bash zsh}; do
   [ "$sh" = zsh ] && [ -z "$ZSH" ] && { echo "skip zsh (not installed)"; continue; }
   rm -f "$CACHE"
 
@@ -162,26 +168,58 @@ for sh in bash zsh; do
   gl $sh "$P" "uv sync; uv sync"
   check "$sh: uv sync twice: the check ran twice (never served from the cache)" "2|2|2" "$UV|$RD|$(lines "✓ hiveguard: checked uv.lock")"
 
-  # --- stale lock, no lock ----------------------------------------------------------
+  # --- a lock that does not match pyproject.toml, no lock (second review MUST 3) ------
+  # never by file times: a fresh clone writes both files in the same second
   rm -f "$CACHE"
-  touch -t 202601010002 "$P/pyproject.toml"
+  printf '[project]\nname = "proj"\nversion = "0.1.0"\ndependencies = [\n  "six>=1",\n  "requests[socks] >= 2 ; python_version > \0473\047",\n]\n' > "$P/pyproject.toml"
+  touch -t 202601010001 "$P/pyproject.toml" "$P/uv.lock"
   gl $sh "$P" "uv run x.py"
-  check "$sh: pyproject.toml newer than uv.lock: runs" "0|1" "$RC|$UV"
-  check "$sh: … the partly-checked line" 'has "⚠ hiveguard: partly checked: uv.lock (2 packages) was checked against its list of compromised packages, none listed (3 entries for pypi: 1 own file, the Datadog dataset not downloaded); pyproject.toml is newer than uv.lock: uv may re-resolve the lock before it installs, and what that adds was NOT checked (to check it first: uv lock, then uv sync); uv runs as typed"'
+  check "$sh: pyproject.toml declares a name the lock lacks (same second): runs" "0|1" "$RC|$UV"
+  check "$sh: … the partly-checked line" 'has "⚠ hiveguard: partly checked: uv.lock (2 packages) was checked against its list of compromised packages, none listed (3 entries for pypi: 1 own file, the Datadog dataset not downloaded); the lock does not match pyproject.toml (requests is not in it): uv will re-lock before it installs, and what that adds was NOT checked (to check it first: uv lock, then uv sync); uv runs as typed" && ! has "✓"'
   printf '%s\n' "$OUT" > "$SB/out-stale-$sh.txt"
+  check "$sh: … not cached as clean" '! grep -q "	clean	" "$CACHE" 2>/dev/null'
   for c in "uv run --frozen x.py" "uv run --locked x.py" "uv sync --frozen"; do
     gl $sh "$P" "$c"
-    check "$sh: stale, $c: no caveat" '[ "$RC" = 0 ] && ! has "partly"'
+    check "$sh: does not match, $c: no caveat (uv uses the lock as is, or fails)" '[ "$RC" = 0 ] && ! has "partly"'
   done
   UV_FROZEN=1 gl $sh "$P" "uv run x.py"
-  check "$sh: stale, UV_FROZEN=1: no caveat, silent" "0|1|[run][x.py]" "$RC|$UV|$OUT"
-  # a workspace member's pyproject.toml newer than the lock
+  check "$sh: does not match, UV_FROZEN=1: no caveat, silent" "0|1|[run][x.py]" "$RC|$UV|$OUT"
+  for pp in 'dependencies = ["Bad_All>=0.1"]' 'optional-dependencies = { x = ["bad-all"] }' \
+            '[project.optional-dependencies]\nx = ["six", "bad-all ==0.3.0"]' \
+            '[dependency-groups]\ndev = [{ include-group = "t" }, "bad.all"]\nt = []' '[tool.uv]\ndev-dependencies = ["bad-all"]'; do
+    mkproj "$P" six@1.16.0
+    case "$pp" in '['*) printf '[project]\nname = "proj"\nversion = "0.1.0"\n\n'"$pp"'\n' ;; *) printf '[project]\nname = "proj"\nversion = "0.1.0"\n'"$pp"'\n' ;; esac > "$P/pyproject.toml"
+    touch -t 202601010001 "$P/pyproject.toml" "$P/uv.lock"
+    gl $sh "$P" "uv sync"
+    case "$pp" in
+      optional-dependencies*) check "$sh: '$pp' (an inline form): the declared names are not read: partly, never green" \
+                                '[ "$RC" = 0 ] && has "partly checked" && has "pyproject.toml" && ! has "✓"' ;;
+      *) check "$sh: '$pp': a declared name missing from the lock, every version listed: stopped" "2|0" "$RC|$UV" ;;
+    esac
+  done
+  mkproj "$P" six@1.16.0
+  printf '[project]\nname = "proj"\nversion = "0.1.0"\ndependencies = ["six"]\n' > "$P/pyproject.toml"
+  gl $sh "$P" "uv sync"
+  check "$sh: every declared name is in the lock: green" '[ "$RC" = 0 ] && has "✓"'
+  for pp in 'dependencies = """six"""' 'dependencies = ["six", 3]' 'dynamic = ["dependencies"]' "dependencies = [\"six${BS}u0020\"]" '"dependencies" = ["six"]'; do
+    printf '[project]\nname = "proj"\nversion = "0.1.0"\n%s\n' "$pp" > "$P/pyproject.toml"
+    gl $sh "$P" "uv sync"
+    check "$sh: '$pp': the declared names cannot be read confidently: partly, never green" \
+      '[ "$RC" = 0 ] && [ "$UV" = 1 ] && has "partly checked" && ! has "✓"'
+  done
+  mkproj "$P" six@1.16.0
+  printf '[project]\nname = "proj"\nversion = "0.1.0"\ndependencies = ["evil-py"]\n' > "$P/pyproject.toml"
+  gl $sh "$P" "uv sync"
+  check "$sh: a missing name with some versions listed: partly, the versions named" \
+    '[ "$RC" = 0 ] && has "the lock does not match pyproject.toml" && has "some versions of evil-py are on the list"'
+  # a workspace member declares a name the root lock lacks
   mkproj "$W" six@1.0.0 m@member
   printf '[tool.uv.workspace]\nmembers = ["packages/*"]\n' >> "$W/pyproject.toml"
-  mkdir -p "$W/packages/m"; printf '[project]\nname = "m"\n' > "$W/packages/m/pyproject.toml"
-  touch -t 202601010000 "$W/pyproject.toml"; touch -t 202601010001 "$W/uv.lock"; touch -t 202601010002 "$W/packages/m/pyproject.toml"
+  mkdir -p "$W/packages/m"; printf '[project]\nname = "m"\ndependencies = ["bad-all"]\n' > "$W/packages/m/pyproject.toml"
+  touch -t 202601010001 "$W/pyproject.toml" "$W/uv.lock" "$W/packages/m/pyproject.toml"
   gl $sh "$W" "uv run x.py"
-  check "$sh: a member's pyproject.toml newer than the lock: the caveat" 'has "pyproject.toml is newer than uv.lock"'
+  check "$sh: a member declares a listed name the lock lacks: stopped" "2|0" "$RC|$UV"
+  mkproj "$P" six@1.16.0
   rm -f "$P/uv.lock"
   gl $sh "$P" "uv run x.py"
   check "$sh: no uv.lock: runs" "0|1" "$RC|$UV"
@@ -533,6 +571,252 @@ for sh in bash zsh; do
     gl $sh "$P" "$c"
     check "$sh: $c (a PEP 723 block): no lock check" "0|0" "$RC|$RD"
   done
+
+  # === second review ========================================================================
+  # --- MUST 1: the reader accepts only what uv writes ------------------------------------------
+  rm -f "$CACHE"
+  for form in "[[\"pack${BS}u0061ge\"]]" '[[distribution]]' '[tool]' '[[package.metadata."x"]]' "[package.${BS}u0061]" '[options.x."y"]'; do
+    mkproj "$P"; { printf "$hdr"; printf '%s\n' "$form"; printf "$bad"; } > "$P/uv.lock"
+    gl $sh "$P" "uv sync --frozen"
+    check "$sh: header '$form': not one uv writes: could not be read, uv runs" \
+      '[ "$RC" = 0 ] && [ "$UV" = 1 ] && has "not checked: uv.lock in $P could not be read" && ! has "✓"'
+  done
+  for top in "\"pack${BS}u0061ge\""' = [ { name = "bad-all", version = "0.3.0", source = { registry = "https://pypi.org/simple" } } ]' \
+             'foo = 1' 'distribution = []' '"version" = 1' "pack${BS}u0061ge = []"; do
+    { printf 'version = 1\nrevision = 3\n'; printf '%s\n' "$top"; } > "$P/uv.lock"
+    gl $sh "$P" "uv sync --frozen"
+    check "$sh: top-level '$top': not a key uv writes: could not be read" \
+      '[ "$RC" = 0 ] && [ "$UV" = 1 ] && has "could not be read" && ! has "✓"'
+  done
+  for q in '"""' "'''"; do
+    { printf "$hdr"; printf '[[package]]\nname = "six"\nversion = "1.16.0"\nsource = { registry = "https://pypi.org/simple" }\nx = %s\n' "$q"
+      printf '[[package]]\nname = "six"\nversion = "1.17.0"\nsource = { registry = "https://pypi.org/simple" }\n[package.metadata]\n%s\n' "$q"
+      printf "$bad"; } > "$P/uv.lock"
+    gl $sh "$P" "uv sync --frozen"
+    check "$sh: a $q string in the lock: could not be read (never the text inside it as entries)" \
+      '[ "$RC" = 0 ] && [ "$UV" = 1 ] && has "could not be read" && ! has "✓"'
+  done
+  { printf "$hdr"; printf '[[package]]\n"name" = "bad-all"\nversion = "0.3.0"\nsource = { registry = "https://pypi.org/simple" }\n'; } > "$P/uv.lock"
+  gl $sh "$P" "uv sync --frozen"
+  check "$sh: a quoted key in a package entry: could not be read" '[ "$RC" = 0 ] && has "could not be read" && ! has "✓"'
+  # a realistic lock as uv 0.13 writes it: reads clean, every entry counted
+  cat > "$P/uv.lock" <<'EOF'
+version = 1
+revision = 3
+requires-python = ">=3.10"
+resolution-markers = [
+    "python_full_version >= '3.12'",
+    "python_full_version < '3.12'",
+]
+
+[options]
+exclude-newer = "2026-11-01T00:00:00Z"
+
+[manifest]
+members = [
+    "proj",
+]
+constraints = [{ name = "six", specifier = ">=1" }]
+
+[[package]]
+name = "numpy"
+version = "2.2.6"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version < '3.12'",
+]
+sdist = { url = "https://files.example/numpy-2.2.6.tar.gz", hash = "sha256:00", size = 20348 }
+wheels = [
+    { url = "https://files.example/numpy-2.2.6-cp310-none.whl", hash = "sha256:01", size = 21258 },
+    { url = "https://files.example/numpy-2.2.6-cp311-none.whl", hash = "sha256:02", size = 21259 },
+]
+
+[[package]]
+name = "numpy"
+version = "2.3.5"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.12'",
+]
+sdist = { url = "https://files.example/numpy-2.3.5.tar.gz", hash = "sha256:03", size = 20400 }
+
+[[package]]
+name = "proj"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
+
+[package.optional-dependencies]
+fast = [
+    { name = "six" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "six" },
+]
+
+[package.metadata]
+provides-extras = ["fast"]
+
+[[package.metadata.requires-dist]]
+name = "six"
+
+[package.metadata.requires-dev]
+dev = [{ name = "six", specifier = ">=1" }]
+
+[[package]]
+name = "six"
+version = "1.17.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.example/six-1.17.0.tar.gz", hash = "sha256:04", size = 34031 }
+wheels = [
+    { url = "https://files.example/six-1.17.0-py2.py3-none-any.whl", hash = "sha256:05", size = 11050 },
+]
+EOF
+  printf '[project]\nname = "proj"\nversion = "0.1.0"\ndependencies = ["numpy"]\n[project.optional-dependencies]\nfast = ["six"]\n[dependency-groups]\ndev = ["six>=1"]\n' > "$P/pyproject.toml"
+  gl $sh "$P" "uv sync"
+  check "$sh: a realistic uv 0.13 lock: reads clean, 3 packages" '[ "$RC" = 0 ] && has "✓ hiveguard: checked uv.lock (3 packages)"'
+  for f in "$TDIR"/fixtures/add-tree/uv-*.lock.toml "$TDIR"/fixtures/origin/uv-*.lock.toml; do
+    rm -rf "$SB/fx"; mkdir -p "$SB/fx"; cp "$f" "$SB/fx/uv.lock"; printf '[project]\nname = "fx"\n' > "$SB/fx/pyproject.toml"
+    gl $sh "$SB/fx" "uv sync --frozen"
+    check "$sh: fixture ${f##*/} still reads (no could-not-be-read)" '[ "$RC" = 0 ] && [ "$RD" = 1 ] && ! has "could not be read"'
+  done
+  sed 's/^version = "1.17.0"$/version = "0.3.0"/; s/^name = "six"$/name = "bad-all"/' "$P/uv.lock" > "$P/uv.lock.n" && mv "$P/uv.lock.n" "$P/uv.lock"
+  gl $sh "$P" "uv sync --frozen"
+  check "$sh: … the same lock with one listed entry: stopped" "2|0" "$RC|$UV"
+
+  # --- MUST 2: any other spelling of the workspace: both locks, partly -------------------------
+  for wsf in '[tool.uv."workspace"]\nmembers = ["packages/*"]' '[tool.uv.workspace]\n"members" = ["packages/*"]' \
+             '[tool]\nuv = { workspace = { members = ["packages/*"] } }' 'tool = { uv = { workspace = { members = ["packages/*"] } } }' \
+             '[tool.uv]\nworkspace = { members = ["packages/*"] }' 'tool.uv.workspace.members = ["packages/*"]' \
+             "[tool.uv.\047workspace\047]\nmembers = [\"packages/*\"]"; do
+    rm -rf "$W"; mkdir -p "$W/packages/m"
+    printf "$wsf\n\n[project]\nname = \"root\"\nversion = \"0.1.0\"\n" > "$W/pyproject.toml"
+    printf '[project]\nname = "m"\nversion = "0.1.0"\n' > "$W/packages/m/pyproject.toml"
+    uvlock "$W/uv.lock" m@member bad-all@0.3.0; uvlock "$W/packages/m/uv.lock" six@1.16.0
+    gl $sh "$W/packages/m" "uv run x.py"
+    check "$sh: workspace as '$wsf', a member's stray clean lock, the root's listed: stopped" "2|0" "$RC|$UV"
+    uvlock "$W/uv.lock" m@member six@1.16.0
+    gl $sh "$W/packages/m" "uv sync"
+    check "$sh: … both clean: partly (membership unclear), never green" \
+      '[ "$RC" = 0 ] && [ "$UV" = 1 ] && has "partly checked" && has "workspace" && ! has "✓"'
+  done
+
+  # --- MUST 4: resolver settings in uv's config files: partly, never cached ----------------------
+  mkproj "$P" six@1.16.0
+  cfg_case() {  # <label> <setup> <command> — a resolver key in a config file
+    rm -f "$CACHE" "$P/uv.toml" "$SB/uv.toml" "$SB/c.toml"; rm -rf "$XDG_CONFIG_HOME/uv"
+    printf '[project]\nname = "proj"\nversion = "0.1.0"\n' > "$P/pyproject.toml"
+    eval "$2"
+    gl $sh "$P" "$3"
+    check "$sh: $1: partly (uv may re-resolve), uv runs, not cached" \
+      '[ "$RC" = 0 ] && [ "$UV" = 1 ] && has "partly checked" && has "uv may re-resolve" && ! has "✓" && ! grep -q "	clean	" "$CACHE" 2>/dev/null'
+  }
+  cfg_case "a project uv.toml with index-url" 'printf "index-url = \"https://x.example\"\n" > "$P/uv.toml"' "uv sync"
+  cfg_case "a uv.toml in a parent folder with prerelease" 'printf "prerelease = \"allow\"\n" > "$SB/uv.toml"' "uv run x.py"
+  cfg_case "[tool.uv] upgrade = true" 'printf "[tool.uv]\nupgrade = true\n" >> "$P/pyproject.toml"' "uv sync"
+  cfg_case "[[tool.uv.index]]" 'printf "[[tool.uv.index]]\nurl = \"https://x.example\"\n" >> "$P/pyproject.toml"' "uv run x.py"
+  cfg_case "[tool.uv.sources]" 'printf "[tool.uv.sources]\nsix = { git = \"https://x.example/six\" }\n" >> "$P/pyproject.toml"' "uv sync"
+  cfg_case "[tool] uv = { resolution = … }" 'printf "[tool]\nuv = { resolution = \"lowest\" }\n" >> "$P/pyproject.toml"' "uv sync"
+  cfg_case "the user's uv.toml with exclude-newer" 'mkdir -p "$XDG_CONFIG_HOME/uv"; printf "exclude-newer = \"2026-01-01\"\n" > "$XDG_CONFIG_HOME/uv/uv.toml"' "uv run x.py"
+  cfg_case "--config-file with find-links" 'printf "find-links = [\"./w\"]\n" > "$SB/c.toml"' "uv --config-file $SB/c.toml sync"
+  cfg_case "UV_CONFIG_FILE with no-sources" 'printf "no-sources = true\n" > "$SB/c.toml"' "UV_CONFIG_FILE=$SB/c.toml uv sync"
+  cfg_case "a uv.toml with a quoted resolver key" 'printf "\"index-url\" = \"https://x.example\"\n" > "$P/uv.toml"' "uv sync"
+  cfg_case "a uv.toml with [pip] index-url" 'printf "[pip]\nindex-url = \"https://x.example\"\n" > "$P/uv.toml"' "uv sync"
+  cfg_case "a uv.toml with a \"\"\" string" 'printf "cache-dir = \"\"\"x\"\"\"\n" > "$P/uv.toml"' "uv sync"
+  rm -f "$CACHE" "$P/uv.toml" "$SB/uv.toml" "$SB/c.toml"; rm -rf "$XDG_CONFIG_HOME/uv"
+  printf 'cache-dir = "/tmp/x"\nnative-tls = true\n' > "$P/uv.toml"
+  gl $sh "$P" "uv sync"
+  check "$sh: a uv.toml without resolver keys: green" '[ "$RC" = 0 ] && has "✓"'
+  rm -f "$P/uv.toml"; gl $sh "$P" "uv run x.py; uv run x.py"
+  check "$sh: clean, cached" "0|1" "$RC|$RD"
+  printf 'native-tls = true\n' > "$P/uv.toml"; gl $sh "$P" "uv run x.py"
+  check "$sh: a uv.toml added: the cached verdict expires" "1" "$RD"
+  mkdir -p "$XDG_CONFIG_HOME/uv"; printf 'native-tls = true\n' > "$XDG_CONFIG_HOME/uv/uv.toml"; gl $sh "$P" "uv run x.py"
+  check "$sh: the user's uv.toml added: the cached verdict expires" "1" "$RD"
+  rm -f "$P/uv.toml"; rm -rf "$XDG_CONFIG_HOME/uv"
+  gl $sh "$P" "uv run x.py"; printf 'resolution = "lowest"\n' > "$SB/c.toml"
+  gl $sh "$P" "uv --config-file $SB/c.toml run x.py"
+  check "$sh: a cached clean verdict is not used with --config-file" '[ "$RD" = 1 ] && has "uv may re-resolve"'
+  rm -f "$SB/c.toml"
+
+  # --- SHOULD 1: a cached "no project" expires with the checking code ----------------------------
+  rm -f "$CACHE"; rm -rf "$SB/tools"; mkdir -p "$SB/tools"; printf '[tool.ruff]\nline-length = 100\n' > "$SB/tools/pyproject.toml"
+  gl $sh "$SB/tools" "uv run x.py; uv run x.py"
+  check "$sh: not a uv project: checked once, then cached" "0|1" "$RC|$RD"
+  printf '\n' >> "$SB/binw/compromised-list"
+  gl $sh "$SB/tools" "uv run x.py"
+  check "$sh: … the checking code changed: the cached no-project verdict expires" "1" "$RD"
+
+  # --- SHOULD 2: PEP 440 spellings of a version on both sides -----------------------------------
+  own z.json "$(entry PyPI rc-pkg 0.3.0rc1)" "$(entry PyPI up-pkg 0.3.0RC1)"
+  for e in evil-py@v1.0 evil-py@01.00 evil-py@1.0.0.0 rc-pkg@0.3.0RC1 rc-pkg@0.3.0-rc.1 rc-pkg@0.3.0c1 rc-pkg@v0.3.0.rc01 up-pkg@0.3.0rc1 up-pkg@0.03.0-c1; do
+    mkproj "$P" "$e"
+    gl $sh "$P" "uv sync --frozen"
+    check "$sh: lock ${e/@/ } against the list's spelling: the same PEP 440 version, stopped" "2|0" "$RC|$UV"
+  done
+  for e in evil-py@1.0.post1 rc-pkg@0.3.0 rc-pkg@0.3.0rc2; do
+    mkproj "$P" "$e"
+    gl $sh "$P" "uv sync --frozen"
+    check "$sh: lock ${e/@/ }: another version, green" '[ "$RC" = 0 ] && has "✓"'
+  done
+  mkproj "$P" evil-py@1.0.foo
+  gl $sh "$P" "uv sync --frozen"
+  check "$sh: a version that is not PEP 440: not checkable by version, partly" \
+    '[ "$RC" = 0 ] && [ "$UV" = 1 ] && has "not checkable by version" && has "evil-py 1.0.foo" && ! has "✓"'
+  rm -f "$LIST/z.json"
+
+  # --- SHOULD 3: a new member under a nested glob, or in a folder that already existed ------------
+  rm -rf "$W"; mkdir -p "$W/packages/a/sub" "$W/packages/e"
+  printf '[project]\nname = "root"\nversion = "0.1.0"\n\n[tool.uv.workspace]\nmembers = ["packages/*/sub", "packages/*"]\n' > "$W/pyproject.toml"
+  printf '[project]\nname = "a"\nversion = "0.1.0"\n' > "$W/packages/a/sub/pyproject.toml"
+  uvlock "$W/uv.lock" six@1.16.0
+  printf '[[package]]\nname = "a"\nversion = "0.1.0"\nsource = { editable = "packages/a/sub" }\n' >> "$W/uv.lock"
+  rm -f "$CACHE"; gl $sh "$W" "uv run x.py; uv run x.py"
+  check "$sh: nested glob workspace, clean: checked once" "0|1|" "$RC|$RD|$(printf '%s' "$OUT" | grep hiveguard)"
+  mkdir -p "$W/packages/b/sub"; printf '[project]\nname = "b"\nversion = "0.1.0"\n' > "$W/packages/b/sub/pyproject.toml"
+  gl $sh "$W" "uv run x.py"
+  check "$sh: a new member two levels down: the cached verdict expires, said" '[ "$RD" = 1 ] && has "$W/packages/b/sub" && has "partly"'
+  rm -rf "$W/packages/b"; gl $sh "$W" "uv run x.py"
+  printf '[project]\nname = "e"\nversion = "0.1.0"\n' > "$W/packages/e/pyproject.toml"
+  gl $sh "$W" "uv run x.py"
+  check "$sh: a pyproject.toml added to a folder that already existed: expires, said" '[ "$RD" = 1 ] && has "$W/packages/e" && has "partly"'
+
+  # --- SHOULD 4: a script's own dependencies: one dim line ---------------------------------------
+  mkproj "$P" bad-all@0.3.0
+  printf '# /// script\n# dependencies = ["requests"]\n# ///\nprint(1)\n' > "$P/inline.py"
+  for c in "uv run inline.py" "uv run --script x.py" "uv run -s x.py" "uv sync --script inline.py"; do
+    gl $sh "$P" "$c"
+    check "$sh: $c: no lock check, one dim line about the script's own dependencies" \
+      '[ "$RC" = 0 ] && [ "$RD" = 0 ] && [ "$UV" = 1 ] && has "not checked: the script'"'"'s own dependencies" && ! has "⚠"'
+  done
+
+  # --- SHOULD 5: interrupted check: uv does not run ----------------------------------------------
+  for code in 129 130 143; do
+    rm -rf "$SB/bini"; cp -R "$SB/bin" "$SB/bini"
+    printf '#!/bin/sh\nexit %s\n' "$code" > "$SB/bini/compromised-list"; chmod +x "$SB/bini/compromised-list"
+    G0="$GUARD"; GUARD="$SB/bini/hiveguard-guard.sh"
+    gl $sh "$P" "uv sync"
+    check "$sh: the check ends with $code (a signal): that code, uv not run" "$code|0" "$RC|$UV"
+    GUARD="$G0"
+  done
+
+  # --- SHOULD 6: UV_WORKING_DIRECTORY like --directory ------------------------------------------
+  mkproj "$P" bad-all@0.3.0
+  UV_WORKING_DIRECTORY="$P" gl $sh "$OUTSIDE" "uv run x.py"
+  check "$sh: UV_WORKING_DIRECTORY names the listed project: stopped" "2|0" "$RC|$UV"
+  mkproj "$P" six@1.16.0
+  UV_WORKING_DIRECTORY="$P" gl $sh "$OUTSIDE" "uv sync"
+  check "$sh: … a clean one: partly (UV_WORKING_DIRECTORY named), not green" \
+    '[ "$RC" = 0 ] && has "UV_WORKING_DIRECTORY" && has "partly" && ! has "✓"'
+
+  # --- SHOULD 7: the cache key's parts are TAB-separated ---------------------------------------
+  rm -f "$CACHE"; gl $sh "$P" "uv run x.py"
+  check "$sh: the cache key: folder TAB frozen TAB list" 'grep -q "^$P	0	$LIST	" "$CACHE"'
 done
 
 # --- inside hiveguard add: stand aside ----------------------------------------------------
