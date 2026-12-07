@@ -127,15 +127,20 @@ The installer symlinks `hiveguard` (plus the short alias `hvg`) into `~/bin`, ba
 any pre-existing file of the same name, writes reports/logs to `~/.hiveguard/`, and
 removes obsolete links from older installs (the standalone `safe-add` / `deps-audit` /
 `osv-daily` / `brew-changelog` commands and the retired `hg` alias — everything is a
-`hiveguard` subcommand now). It also schedules the daily scan at 10:00 unless you opt
-out:
+`hiveguard` subcommand now). It then offers to schedule the daily scan at 10:00: it
+asks which folders to scan, suggesting `~/Projects` when that folder exists (Enter =
+yes, `n` = no, or type other folders separated by spaces). A scan that is already
+scheduled is left as it is and not asked about. If you answer `n`, `hiveguard update`
+remembers it and does not ask again (a fresh `./install.sh` asks again). Without a
+terminal nothing is scheduled; the installer prints the command to do it.
 
 ```bash
-./install.sh --no-agent      # don't schedule the daily scan
-./install.sh --hour 9        # schedule the daily scan at 09:00 instead of 10:00
+./install.sh --no-agent      # skip the daily-scan question entirely
+./install.sh --hour 9        # if you say yes, scan at 09:00 instead of 10:00
 ```
 
-You can always change or remove the schedule afterwards with `hiveguard schedule`.
+You can always turn it on, change or remove the schedule afterwards with
+`hiveguard schedule` (e.g. `hiveguard schedule on ~/Projects`).
 
 **Connecting the shell guard (and `~/bin` on your `PATH`).** The shell guard checks
 installs typed in the terminal, but only once your shell profile loads it, and the
@@ -319,7 +324,9 @@ hiveguard update
 - **Homebrew install** → runs `brew upgrade hiveguard`.
 - **Source install** → moves the clone to the **latest release** (the highest
   `vX.Y.Z` tag, no pre-releases), then re-runs `install.sh` (refreshing the
-  symlinks, the launchd agent and the list of compromised packages). On a branch it fast-forwards to the release
+  symlinks and the list of compromised packages; a daily scan that is already
+  scheduled is left as it is, and if none is, it asks once unless you said no
+  before). On a branch it fast-forwards to the release
   tag; with a detached HEAD it checks the release out, still detached. It only
   ever moves forward: a clone already ahead of the latest release (it follows
   `main`) stays where it is and says so. Local changes, or commits the release

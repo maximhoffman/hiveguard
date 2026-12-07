@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # hiveguard installer — symlinks the CLI tools into ~/bin, checks prerequisites,
-# and (optionally) schedules the daily OSV scan via launchd.
+# and offers to schedule the daily OSV scan via launchd.
 #
 #   ./install.sh              # interactive install
-#   ./install.sh --no-agent   # skip the launchd daily-scan agent
-#   ./install.sh --hour 9     # schedule the daily scan at 09:00 (default 10:00)
+#   ./install.sh --no-agent   # skip the daily-scan step (no question, nothing scheduled)
+#   ./install.sh --hour 9     # if you say yes to the daily scan, run it at 09:00 (default 10:00)
 #   ./install.sh --strict     # enable strict mode (terminal guard) non-interactively
 #   ./install.sh --no-strict  # leave strict mode off non-interactively (skip the prompt)
 #   ./install.sh --wire-shell     # connect the shell guard to your shell profile, no prompt
@@ -27,6 +27,13 @@
 # Without a terminal, and under `hiveguard update`, it writes nothing unless
 # --wire-shell is given. Whenever the guard ends up not connected, the last
 # thing printed is a warning with the lines to add.
+#
+# The daily scan needs the folders to scan, so it is never scheduled silently.
+# A daily scan that is already scheduled is left exactly as it is. Otherwise,
+# on a terminal, the installer asks once (suggesting ~/Projects when it exists;
+# Enter = yes, n = no, or type other folders). A "no" is remembered, and
+# `hiveguard update` then does not ask again; a fresh install always asks.
+# Without a terminal nothing is scheduled; the command to do it is printed.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")" && pwd)"
@@ -385,17 +392,98 @@ else
 fi
 
 # ── 4. daily launchd agent ──────────────────────────────────────────────────
-# Scheduling lives in the `hiveguard schedule` command now (it also lets the
-# user pick the time and folders, and adds boot/wake catch-up). Delegate to it
-# with the home-folder default; the plist template is kept as documentation.
-if [ "$WANT_AGENT" -eq 1 ]; then
-  say "Scheduling daily OSV scan at $(printf '%02d:%02d' "$HOUR" "$MIN")"
-  "$REPO/bin/hiveguard" schedule on --hour "$HOUR" --min "$MIN" \
-    && ok "launchd agent scheduled (change it with: hiveguard schedule)"
-  UID_="$(id -u)"
-  echo "     test now:  launchctl kickstart -k gui/$UID_/com.hiveguard.osv-daily"
-else
+# Scheduling lives in the `hiveguard schedule` command (time, folders, boot/wake
+# catch-up); it needs at least one folder, so the installer asks for them:
+# - already scheduled: left exactly as it is (no launchctl call), one line;
+# - on a terminal: asks once (suggesting ~/Projects when it exists); "n" is
+#   remembered in ~/.hiveguard/schedule-declined, and `hiveguard update` then
+#   does not ask again (a fresh install always asks);
+# - without a terminal: never schedules, prints the command to turn it on.
+# Never fails the install.
+SCHED_PLIST="$HOME/Library/LaunchAgents/com.hiveguard.osv-daily.plist"
+SCHED_DECLINED="$HOME/.hiveguard/schedule-declined"
+
+sched_off_hint() {
+  echo "     the daily scan is off; turn it on any time:  hiveguard schedule on <folder>"
+}
+
+# sched_ask — the question; schedules on a valid answer. Enter with a
+# suggestion = yes; n/no = no (remembered); typed folders = those folders
+# (a leading ~ is expanded; one that is not an existing folder schedules
+# nothing). End of input = no answer: nothing scheduled, nothing remembered.
+sched_ask() {
+  local suggest="" reply f d bad="" dirs=()
+  [ -d "$HOME/Projects" ] && suggest="$HOME/Projects"
+  if [ -n "$suggest" ]; then
+    printf '%s' "Scan your projects every day at $SCHED_AT? Folder: ~/Projects — Enter = yes, n = no, or type other folders (separated by spaces): "
+  else
+    printf '%s' "Scan your projects every day at $SCHED_AT? Type the folders to scan (separated by spaces), Enter = skip: "
+  fi
+  if ! IFS= read -r reply; then
+    echo; warn "no answer was read (end of input), so nothing was scheduled"
+    sched_off_hint; return 0
+  fi
+  reply="${reply%$'\r'}"
+  case "$reply" in
+    [nN]|[nN][oO]) reply=n ;;
+  esac
+  if [ "$reply" = n ] || { [ -z "${reply//[[:space:]]/}" ] && [ -z "$suggest" ]; }; then
+    mkdir -p "$HOME/.hiveguard" 2>/dev/null && date '+%Y-%m-%d' > "$SCHED_DECLINED" 2>/dev/null || true
+    ok "daily scan not scheduled (hiveguard update will not ask again)"
+    sched_off_hint; return 0
+  fi
+  if [ -z "${reply//[[:space:]]/}" ]; then
+    dirs=("$suggest")
+  else
+    set -f
+    for f in $reply; do
+      case "$f" in
+        "~") f="$HOME" ;;
+        "~/"*) f="$HOME/${f#\~/}" ;;
+      esac
+      if [ -d "$f" ] && d="$(cd "$f" 2>/dev/null && pwd)"; then
+        dirs+=("$d")
+      else
+        bad="${bad:+$bad, }$f"
+      fi
+    done
+    set +f
+    if [ -n "$bad" ]; then
+      warn "not a folder: $bad — nothing was scheduled"
+      sched_off_hint; return 0
+    fi
+  fi
+  if "$REPO/bin/hiveguard" schedule on --hour "$HOUR" --min "$MIN" "${dirs[@]+"${dirs[@]}"}"; then
+    rm -f "$SCHED_DECLINED" 2>/dev/null || true
+    ok "daily scan scheduled (change it with: hiveguard schedule)"
+    echo "     test now:  launchctl kickstart -k gui/$(id -u)/com.hiveguard.osv-daily"
+  else
+    warn "the daily scan could not be scheduled (see above)"
+    sched_off_hint
+  fi
+}
+
+if [ "$WANT_AGENT" -eq 0 ]; then
   say "Skipping launchd agent (--no-agent)"
+else
+  SCHED_AT="$(printf '%02d:%02d' "$HOUR" "$MIN" 2>/dev/null)" || SCHED_AT="$HOUR:$MIN"
+  say "Daily OSV scan"
+  if [ -f "$SCHED_PLIST" ]; then
+    sched_h="$(sed -n 's/.*<key>Hour<\/key><integer>\([0-9]*\)<\/integer>.*/\1/p' "$SCHED_PLIST" 2>/dev/null | head -n1)" || sched_h=""
+    sched_m="$(sed -n 's/.*<key>Minute<\/key><integer>\([0-9]*\)<\/integer>.*/\1/p' "$SCHED_PLIST" 2>/dev/null | head -n1)" || sched_m=""
+    if [ -n "$sched_h" ] && [ -n "$sched_m" ]; then
+      ok "already scheduled at $(printf '%02d:%02d' "$((10#$sched_h))" "$((10#$sched_m))"), left as it is (change it with: hiveguard schedule)"
+    else
+      ok "already scheduled, left as it is (change it with: hiveguard schedule)"
+    fi
+  elif [ "${HIVEGUARD_INSTALL_FROM_UPDATE:-0}" = 1 ] && [ -f "$SCHED_DECLINED" ]; then
+    sched_off_hint
+  elif { [ -t 0 ] && [ -t 1 ]; } || [ "${HIVEGUARD_INSTALL_ASSUME_TTY:-0}" = 1 ]; then
+    # HIVEGUARD_INSTALL_ASSUME_TTY=1: the test seam described at the shell step.
+    sched_ask
+  else
+    sched_off_hint
+  fi
 fi
 
 # ── 5. hiveguard's list of compromised packages ─────────────────────────────

@@ -10,14 +10,18 @@
 #      (a stub curl; success, already fresh, failures, the skip flag, a
 #      hanging download cut off, the order with the not-connected warning,
 #      and `hiveguard update`).
+#   S. the daily-scan step: already scheduled (untouched), the question on a
+#      terminal (Enter, n, typed folders, a bad folder, end of input), the
+#      remembered "no" under `hiveguard update`, and no terminal.
 #   B. `hiveguard --version` from a source copy with no .git and no VERSION
 #      file prints a plain line and exits 0 (no git error text).
 #
 # HOME is a throwaway folder and PATH is a hand-built folder of symlinks to the
 # few system utilities the installer needs plus stubs, so the real ~/bin,
 # ~/.zshrc, ~/.hiveguard and launchd are never touched and no real package
-# manager can run. The installer always runs with --no-agent --no-strict and
-# stdin from /dev/null. No network. bash 3.2 compatible.
+# manager can run. The installer runs with --no-agent --no-strict and stdin
+# from /dev/null, except in S, which runs the daily-scan step with a stub
+# launchctl first on PATH (no real launchctl is reachable). No network. bash 3.2 compatible.
 set -uo pipefail          # deliberately not -e: a failed check must not abort
 
 HG="$(cd "$(dirname "$0")/.." && pwd)"
@@ -826,6 +830,155 @@ for v in 08 0123456789 123456789012345678901234567890; do
   check "E14 fetched=$v: --auto fetches again" 2 "$(( $(curl_calls) - n0 ))"
 done
 fi
+
+# ── S. the daily-scan step (runs WITHOUT --no-agent) ────────────────────────
+# launchctl bootout/bootstrap act on the per-user launchd domain, so a fake
+# HOME would not stop a real call from replacing the owner's real agent. A stub
+# launchctl that only records its arguments is first on PATH, and the system
+# folder holds no launchctl (nor plutil), so no real one can be reached.
+mkdir -p "$T/stubs.s"
+for s in brew jq osv-scanner gh; do mk_stub "$T/stubs.s" "$s"; done
+LCTL_LOG="$T/launchctl.log"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\nexit 0\n' "$LCTL_LOG" > "$T/stubs.s/launchctl"
+chmod +x "$T/stubs.s/launchctl"
+check "S0 launchctl resolves to the stub" "$T/stubs.s/launchctl" \
+  "$(PATH="$T/stubs.s:$T/stubs.upd:$T/sys" command -v launchctl)"
+[ ! -e "$T/sys/launchctl" ] && [ ! -e "$T/stubs.upd/launchctl" ] \
+  && ok "S0 no real launchctl on the test PATH" || bad "S0 a real launchctl is on the test PATH"
+SQ="Scan your projects every day at"
+OFFLINE="hiveguard schedule on <folder>"
+SFLAGS="--no-strict --no-wire-shell --no-agent-rules --no-list-update"
+run_s() {  # name input tty [flags…] → OUT, RC; HOME kept per name; launchctl log reset
+  local name="$1" input="$2" tty="$3"; shift 3
+  export HOME="$T/s.$name"; mkdir -p "$HOME"; : > "$LCTL_LOG"
+  # shellcheck disable=SC2086
+  OUT="$(printf '%s' "$input" | SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin PATH="$T/stubs.s:$T/sys" \
+    HIVEGUARD_COMPROMISED_DOWNLOAD=0 HIVEGUARD_INSTALL_SEARCH_DIRS="$T/empty" \
+    HIVEGUARD_INSTALL_ASSUME_TTY="$tty" "$HG/install.sh" $SFLAGS ${1+"$@"} 2>&1)"; RC=$?
+}
+run_s_upd() {  # name input tty → OUT, RC (hiveguard update from the copy, stub git)
+  local name="$1" input="$2" tty="$3"
+  export HOME="$T/s.$name"; mkdir -p "$HOME"; : > "$LCTL_LOG"
+  # shellcheck disable=SC2086
+  OUT="$(printf '%s' "$input" | SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin PATH="$T/stubs.s:$T/stubs.upd:$T/sys" \
+    HIVEGUARD_COMPROMISED_DOWNLOAD=0 HIVEGUARD_INSTALL_SEARCH_DIRS="$T/empty" \
+    HIVEGUARD_INSTALL_ASSUME_TTY="$tty" "$T/upd/bin/hiveguard" update --main $SFLAGS 2>&1)"; RC=$?
+}
+splist() { printf '%s' "$HOME/Library/LaunchAgents/com.hiveguard.osv-daily.plist"; }
+lctl() { cat "$LCTL_LOG" 2>/dev/null; }
+
+# S1. already scheduled: untouched, launchctl not called, no question
+mkdir -p "$T/s.have/Library/LaunchAgents" "$T/s.have/Projects"
+SP_OLD=$'<plist><dict><key>StartCalendarInterval</key>\n  <dict><key>Hour</key><integer>9</integer><key>Minute</key><integer>30</integer></dict>\n</dict></plist>\n'
+printf '%s' "$SP_OLD" > "$T/s.have/Library/LaunchAgents/com.hiveguard.osv-daily.plist"
+run_s have $'\n' 1
+check "S1 exit 0" 0 "$RC"
+check_file "S1 the existing plist is byte for byte unchanged" "$SP_OLD" "$(splist)"
+check "S1 launchctl not called" "" "$(lctl)"
+hasnt "S1 no question" "$SQ" "$OUT"
+has "S1 says it is already scheduled, with its time" "already scheduled at 09:30" "$OUT"
+has "S1 says how to change it" "hiveguard schedule" "$OUT"
+hasnt "S1 no 'name at least one folder' error" "name at least one folder" "$OUT"
+hasnt "S1 no kickstart hint" "test now" "$OUT"
+
+# S2. terminal, ~/Projects exists, Enter → ~/Projects scheduled at 10:00
+mkdir -p "$T/s.enter/Projects"
+run_s enter $'\n' 1
+check "S2 exit 0" 0 "$RC"
+has "S2 asks" "$SQ 10:00? Folder: ~/Projects" "$OUT"
+[ -f "$(splist)" ] && ok "S2 plist written" || bad "S2 no plist"
+has "S2 plist scans ~/Projects" "<string>$HOME/Projects</string>" "$(cat "$(splist)" 2>/dev/null)"
+has "S2 plist at 10:00" "<key>Hour</key><integer>10</integer><key>Minute</key><integer>0</integer>" "$(cat "$(splist)" 2>/dev/null)"
+has "S2 the launchctl stub loaded it" "bootstrap gui/" "$(lctl)"
+has "S2 ok line" "daily scan scheduled" "$OUT"
+has "S2 kickstart hint after scheduling" "test now:" "$OUT"
+[ -e "$HOME/.hiveguard/schedule-declined" ] && bad "S2 decline marker written" || ok "S2 no decline marker"
+
+# S3. terminal, answer n → marker, nothing scheduled
+mkdir -p "$T/s.no/Projects"
+run_s no $'n\n' 1
+check "S3 exit 0" 0 "$RC"
+has "S3 asks" "$SQ" "$OUT"
+[ -f "$HOME/.hiveguard/schedule-declined" ] && ok "S3 decline marker written" || bad "S3 no decline marker"
+[ -e "$(splist)" ] && bad "S3 plist written" || ok "S3 no plist"
+check "S3 launchctl not called" "" "$(lctl)"
+has "S3 prints the command to turn it on" "$OFFLINE" "$OUT"
+hasnt "S3 no kickstart hint" "test now" "$OUT"
+run_s no $'NO\n' 1
+[ -e "$(splist)" ] && bad "S3 'NO' scheduled" || ok "S3 'NO' (any case) is no"
+
+# S4. update after a no: no question, nothing scheduled, the command printed
+run_s_upd no $'\n' 1
+check "S4 update exit 0" 0 "$RC"
+hasnt "S4 update does not ask after a no" "$SQ" "$OUT"
+[ -e "$(splist)" ] && bad "S4 update scheduled" || ok "S4 update: no plist"
+check "S4 launchctl not called" "" "$(lctl)"
+has "S4 prints the command to turn it on" "$OFFLINE" "$OUT"
+has "S4 the installer did run" "Updated." "$OUT"
+
+# S5. a fresh install after a no still asks; yes clears the marker
+run_s no $'\n' 1
+check "S5 exit 0" 0 "$RC"
+has "S5 fresh install asks despite the marker" "$SQ" "$OUT"
+[ -f "$(splist)" ] && ok "S5 scheduled" || bad "S5 not scheduled"
+[ -e "$HOME/.hiveguard/schedule-declined" ] && bad "S5 marker kept" || ok "S5 marker removed"
+
+# S6. no terminal → nothing scheduled, the command printed
+mkdir -p "$T/s.nontty/Projects"
+run_s nontty $'\n' 0
+check "S6 exit 0" 0 "$RC"
+hasnt "S6 no question" "$SQ" "$OUT"
+[ -e "$(splist)" ] && bad "S6 plist written" || ok "S6 no plist"
+check "S6 launchctl not called" "" "$(lctl)"
+has "S6 prints the command to turn it on" "$OFFLINE" "$OUT"
+[ -e "$HOME/.hiveguard/schedule-declined" ] && bad "S6 marker written" || ok "S6 no marker"
+
+# S7. a typed folder that does not exist → nothing scheduled, no marker
+mkdir -p "$T/s.bad/Projects"
+run_s bad $'~/Projects /no/such/folder\n' 1
+check "S7 exit 0" 0 "$RC"
+has "S7 names the bad folder" "not a folder: /no/such/folder" "$OUT"
+[ -e "$(splist)" ] && bad "S7 plist written" || ok "S7 no plist"
+check "S7 launchctl not called" "" "$(lctl)"
+[ -e "$HOME/.hiveguard/schedule-declined" ] && bad "S7 marker written" || ok "S7 no marker"
+has "S7 prints the command to turn it on" "$OFFLINE" "$OUT"
+
+# S8. typed folders (with ~) and --hour/--min
+mkdir -p "$T/s.typed/a" "$T/s.typed/b"
+run_s typed $'~/a ~/b\n' 1 --hour 9 --min 5
+check "S8 exit 0" 0 "$RC"
+has "S8 no ~/Projects: asks to type folders" "$SQ 09:05? Type the folders" "$OUT"
+SPC="$(cat "$(splist)" 2>/dev/null)"
+has "S8 plist scans ~/a" "<string>$HOME/a</string>" "$SPC"
+has "S8 plist scans ~/b" "<string>$HOME/b</string>" "$SPC"
+has "S8 plist at 09:05" "<key>Hour</key><integer>9</integer><key>Minute</key><integer>5</integer>" "$SPC"
+
+# S9. no suggestion, Enter → skip (remembered)
+run_s skip $'\n' 1
+check "S9 exit 0" 0 "$RC"
+[ -e "$(splist)" ] && bad "S9 plist written" || ok "S9 no plist"
+[ -f "$HOME/.hiveguard/schedule-declined" ] && ok "S9 marker written" || bad "S9 no marker"
+
+# S10. update with nothing scheduled and no earlier no: asks, Enter schedules
+mkdir -p "$T/s.upd2/Projects"
+run_s_upd upd2 $'\n' 1
+check "S10 update exit 0" 0 "$RC"
+has "S10 update asks" "$SQ" "$OUT"
+[ -f "$(splist)" ] && ok "S10 update scheduled ~/Projects" || bad "S10 update did not schedule"
+has "S10 the launchctl stub loaded it" "bootstrap gui/" "$(lctl)"
+
+# S11. end of input → nothing scheduled, nothing remembered
+mkdir -p "$T/s.eof/Projects"
+run_s eof '' 1
+check "S11 exit 0" 0 "$RC"
+[ -e "$(splist)" ] && bad "S11 plist written" || ok "S11 no plist"
+[ -e "$HOME/.hiveguard/schedule-declined" ] && bad "S11 marker written" || ok "S11 no marker"
+
+# S12. --no-agent: the step is skipped as before
+mkdir -p "$T/s.noagent/Projects"
+run_s noagent $'\n' 1 --no-agent
+hasnt "S12 --no-agent: no question" "$SQ" "$OUT"
+[ -e "$(splist)" ] && bad "S12 plist written" || ok "S12 no plist"
 
 # ── B. hiveguard --version without git and without VERSION ───────────────────
 mkdir -p "$T/src"; cp -R "$HG/bin" "$T/src/bin"
