@@ -166,6 +166,19 @@ hg_wire_status "$BINDIR/hiveguard-guard.sh"
 guard_connected=false; guard_profile="$HG_WIRE_FILE"
 if [ "$HG_WIRE_STATE" = connected ]; then guard_connected=true; guard_profile="$HG_WIRE_IN"; fi
 
+# The update reminder: the installed release, the latest one the last lookup
+# found, and whether the terminal line would show (bin/release-check show,
+# read-only, no network).
+upd_installed=""; upd_latest=""; upd_checked=""; upd_available=false
+while IFS='=' read -r _k _v; do
+  case "$_k" in
+    installed) upd_installed="$_v" ;;
+    latest) upd_latest="$_v" ;;
+    checked_epoch) upd_checked="$_v" ;;
+    available) [ "$_v" = true ] && upd_available=true ;;
+  esac
+done < <("$BINDIR/release-check" show 2>/dev/null || true)
+
 # -- assemble (one jq) ---------------------------------------------------------
 # Ack store migration: MIGRATE copied verbatim from bin/osv-ack (v1 → v2).
 MIGRATE='def to_v2:
@@ -196,6 +209,8 @@ DOC="$(jq -nc \
   --argjson strict_enabled "$strict_enabled" --argjson hook_sourced "$hook_sourced" \
   --arg hook_hint "$hook_hint" \
   --argjson guard_connected "$guard_connected" --arg guard_profile "$guard_profile" \
+  --arg upd_installed "$upd_installed" --arg upd_latest "$upd_latest" \
+  --arg upd_checked "$upd_checked" --argjson upd_available "$upd_available" \
   "$MIGRATE"'
   def parse_obj: (try fromjson catch null) | if type == "object" then . else null end;
   def lines: split("\n") | map(select(length > 0));
@@ -274,6 +289,12 @@ DOC="$(jq -nc \
         connected: $guard_connected,
         profile: (if $guard_profile == "" then null else $guard_profile end)
       },
+      update: {
+        installed: (if $upd_installed == "" then null else $upd_installed end),
+        latest: (if $upd_latest == "" then null else $upd_latest end),
+        checked_epoch: ($upd_checked | intornull),
+        available: $upd_available
+      },
       app: { running: ($app_pid != "") }
     }
 ')"
@@ -301,5 +322,10 @@ jq -r '
          end) ] as $r
       | if ($r | length) == 0 then "Protection: ok" else "Protection: NOT WORKING — \($r | join("; "))" end ),
     ( if .strict.enabled then "Strict mode: on, \(.strict.paused | length) paused" else "Strict mode: off" end ),
-    ( if .scan.running then "Scan running: yes (pid \(.scan.pid))" else empty end )
+    ( if .scan.running then "Scan running: yes (pid \(.scan.pid))" else empty end ),
+    ( .update as $u
+      | if $u.available then "Update: version \($u.latest) is out, you have \($u.installed) — update: \(if .hiveguard.method == "brew" then "brew upgrade hiveguard" else "hiveguard update" end)"
+        elif $u.installed == null then empty
+        elif $u.latest == null then "Version: \($u.installed) (latest release not checked yet)"
+        else "Version: \($u.installed) (latest release \($u.latest), checked \($u.checked_epoch | strflocaltime("%Y-%m-%d")))" end )
 ' <<<"$DOC"
