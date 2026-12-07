@@ -31,6 +31,7 @@ export HIVEGUARD_CONFIG="$HOME/.hiveguard/config"           HIVEGUARD_MARKERS="$
 export HIVEGUARD_PAUSES="$HOME/.hiveguard/strict-pauses.tsv" HIVEGUARD_COVERAGE="$HOME/.hiveguard/osv-coverage.tsv"
 export HIVEGUARD_STRICT_ATTEMPTS="$HOME/.hiveguard/strict-attempts.tsv"
 export HIVEGUARD_STATE="$HOME/.hiveguard/osv-last-scan.json" HIVEGUARD_ACKS="$HOME/.hiveguard/osv-acks.json"
+export HIVEGUARD_MANUAL_SCAN="$HOME/.hiveguard/manual-scan.json"   # absent until the manual-check section
 export HIVEGUARD_RUN="$HOME/.hiveguard/osv-run.json"         HIVEGUARD_SCAN_PID="$HOME/.hiveguard/osv-daily.pid"
 export HIVEGUARD_REPORT_OPENED="$HOME/.hiveguard/osv-report-opened" HIVEGUARD_APP_PID="$HOME/.hiveguard/menubar.pid"
 export HIVEGUARD_SCHED_PLIST="$T/sched.plist"                # a file under $T, never the real plist
@@ -91,7 +92,7 @@ check "status --json exits 0" 0 "$rc"
 check "output is valid JSON" true "$(jq -e 'type=="object"' <<<"$S" 2>/dev/null || echo false)"
 check "compact (one line)" 1 "$(printf '%s\n' "$S" | wc -l | tr -d ' ')"
 check "top-level keys (schema 1)" \
-  "active active_ids app attention attention_ids hiveguard now_epoch report scan schedule schema shell_guard strict update" \
+  "active active_ids app attention attention_ids hiveguard manual_scan now_epoch report scan schedule schema shell_guard strict update" \
   "$(jq -r 'keys|join(" ")' <<<"$S")"
 # shell_guard (additive): this sandbox HOME has no profile, so not connected;
 # the profile is the file the login shell reads.
@@ -272,8 +273,18 @@ cp "$T/r0.bak" "$HIVEGUARD_RUN"
 mv "$HIVEGUARD_RUN" "$T/r.bak"
 check "no run file → null last, no attention" "null 0 0" "$(st | jq -r '.scan.last, .attention_ids, (.attention|length)' | row)"
 check "no run file → active [] 0" "[] 0" "$(st | jq -c '.active, .active_ids' | row)"
-check "plain: never scanned" "No scan has completed yet" "$("$HV" status | head -n1)"
-check "plain: never scanned → protection" "Protection: NOT WORKING — no scan yet" "$("$HV" status | sed -n 3p)"
+check "plain: never scanned" "No daily scan has completed yet" "$("$HV" status | head -n1)"
+check "plain: never scanned → hint names hiveguard scan, daily, schedule" "1 1 1" \
+  "$("$HV" status | sed -n 2p | awk '{print (index($0,"`hiveguard scan` checks one project")>0), (index($0,"hiveguard daily <folder>")>0), (index($0,"hiveguard schedule")>0)}')"
+check "plain: never scanned → protection" "Protection: NOT WORKING — no daily scan yet" "$("$HV" status | grep '^Protection:')"
+# a manual check does not stand in for the daily scan
+printf '{"schema":1,"scope":"project","target":"%s","started_epoch":%s,"finished_epoch":%s,"stamp":"m","ok":true,"rc":0,"folders":[],"counts":{"folders":1,"with_findings":0,"no_sources":0}}\n' \
+  "$T/proj/app" "$NOW" "$NOW" > "$HIVEGUARD_MANUAL_SCAN"
+check "plain: manual check without daily scan → protection unchanged" "Protection: NOT WORKING — no daily scan yet" \
+  "$("$HV" status | grep '^Protection:')"
+check "plain: manual check without daily scan → still no daily scan" "No daily scan has completed yet" "$("$HV" status | head -n1)"
+check "json: manual check leaves scan.last null" "null true" "$(st | jq -c '.scan.last, .manual_scan.ok' | row)"
+rm -f "$HIVEGUARD_MANUAL_SCAN"
 printf '{broken' > "$HIVEGUARD_RUN"
 check "unparsable run file → null last" "null 0" "$(st | jq -r '.scan.last, .attention_ids' | row)"
 check "unparsable run file → active [] 0" "[] 0" "$(st | jq -c '.active, .active_ids' | row)"
@@ -286,6 +297,79 @@ check "json: failed scan counts null" "false 128 null" "$(st | jq -r '.scan.last
 jq '.error=null' "$T/f.json" > "$HIVEGUARD_RUN"
 check "plain: failed scan without error text" "Last scan: x — FAILED (rc=128) — no output" "$("$HV" status | head -n1)"
 cp "$T/r0.bak" "$HIVEGUARD_RUN"
+
+# --- the last manual check (hiveguard scan → manual-scan.json) ---------------
+check "manual_scan: absent file → null, key present" "null true" \
+  "$(st | jq -c '.manual_scan, has("manual_scan")' | row)"
+check "manual_scan: absent → no human line" 0 "$("$HV" status | grep -c '^Last manual check')"
+P0="$("$HV" status)"
+cat > "$HIVEGUARD_MANUAL_SCAN" <<EOF
+{"schema":1,"scope":"project","target":"$T/proj/app","started_epoch":$((NOW-60)),"finished_epoch":$((NOW-50)),"stamp":"2026-12-08 09:15",
+ "ok":true,"rc":1,"folders":[{"path":"$T/proj/app","rc":1}],"counts":{"folders":1,"with_findings":1,"no_sources":0},"extra":"ignored"}
+EOF
+M="$(st)"
+check "manual_scan keys" "counts finished_epoch ok rc scope stamp started_epoch target" "$(jq -r '.manual_scan|keys|join(" ")' <<<"$M")"
+check "manual_scan values" "project $T/proj/app $((NOW-60)) $((NOW-50)) true 1 1 1 0" \
+  "$(jq -r '.manual_scan | .scope, .target, .started_epoch, .finished_epoch, .ok, .rc, .counts.folders, .counts.with_findings, .counts.no_sources' <<<"$M" | row)"
+check "manual_scan: schema still 1" 1 "$(jq -r '.schema' <<<"$M")"
+check "manual_scan: daily scan.last untouched" "x true" "$(jq -r '.scan.last.stamp, .scan.last.ok' <<<"$M" | row)"
+P1="$("$HV" status)"
+check "plain: manual line" "Last manual check (hiveguard scan): $T/proj/app — 2026-12-08 09:15 — 1 folder(s) with problems" \
+  "$(grep '^Last manual check' <<<"$P1")"
+check "plain: manual line right after the daily line" "Last manual check" "$(sed -n 2p <<<"$P1" | cut -c1-17)"
+check "plain: protection line unaffected by a manual check" "$(grep '^Protection:' <<<"$P0")" "$(grep '^Protection:' <<<"$P1")"
+check "plain: other lines unaffected by a manual check" "$P0" "$(grep -v '^Last manual check' <<<"$P1")"
+jq '.counts.with_findings=0 | .rc=0' "$HIVEGUARD_MANUAL_SCAN" > "$T/m.json"; cp "$T/m.json" "$HIVEGUARD_MANUAL_SCAN"
+check "plain: manual line, nothing found" "Last manual check (hiveguard scan): $T/proj/app — 2026-12-08 09:15 — no known issues" \
+  "$("$HV" status | grep '^Last manual check')"
+jq '.ok=false | .rc=2 | .counts=null' "$HIVEGUARD_MANUAL_SCAN" > "$T/m.json"; cp "$T/m.json" "$HIVEGUARD_MANUAL_SCAN"
+check "plain: manual line, failed" "Last manual check (hiveguard scan): $T/proj/app — 2026-12-08 09:15 — FAILED (rc=2)" \
+  "$("$HV" status | grep '^Last manual check')"
+check "json: failed manual check" "false 2 null" "$(st | jq -r '.manual_scan | .ok, .rc, .counts' | row)"
+check "plain: failed manual check does not touch protection" "$(grep '^Protection:' <<<"$P0")" "$("$HV" status | grep '^Protection:')"
+jq -n --arg t "$T/a$(printf '\033')[31mred$(printf '\a')" \
+  '{scope:"project",target:$t,started_epoch:1,finished_epoch:2,stamp:"s",ok:true,rc:0,counts:{folders:1,with_findings:0,no_sources:0}}' > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: control-byte fixture is a valid record" project "$(st | jq -r '.manual_scan.scope')"
+check "plain: control bytes in the target are replaced" "Last manual check (hiveguard scan): $T/a?[31mred? — s — no known issues" \
+  "$("$HV" status | grep '^Last manual check')"
+# a damaged record (missing or mistyped field) reads as no record
+VALID='{"scope":"global","target":"global installs","started_epoch":10,"finished_epoch":20,"stamp":"s","ok":true,"rc":0,"counts":{"folders":2,"with_findings":0,"no_sources":1}}'
+printf '%s\n' "$VALID" > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: valid global record kept" "global|global installs|10|20|s|true|0|2|0|1" \
+  "$(st | jq -r '.manual_scan | .scope, .target, .started_epoch, .finished_epoch, .stamp, .ok, .rc, .counts.folders, .counts.with_findings, .counts.no_sources' | paste -sd'|' -)"
+jq -n '{scope:"global",target:"global installs"}' > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: missing subfields → null" null "$(st | jq -c '.manual_scan')"
+check "plain: missing subfields → no human line" 0 "$("$HV" status | grep -c '^Last manual check')"
+jq '.rc="2"' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: string rc → null" null "$(st | jq -c '.manual_scan')"
+check "plain: string rc → no human line" 0 "$("$HV" status | grep -c '^Last manual check')"
+jq '.scope="other"' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: unknown scope → null" null "$(st | jq -c '.manual_scan')"
+jq '.started_epoch=10.5' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: float epoch → null" null "$(st | jq -c '.manual_scan')"
+jq '.ok="true"' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: string ok → null" null "$(st | jq -c '.manual_scan')"
+jq 'del(.counts.no_sources)' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: counts missing a key → counts null, rest present" "global true 0 null 8" \
+  "$(st | jq -r '.manual_scan | .scope, .ok, .rc, .counts, (keys|length)' | row)"
+check "plain: counts missing a key → line still shown" "Last manual check (hiveguard scan): global installs — s — no known issues" \
+  "$("$HV" status | grep '^Last manual check')"
+jq 'del(.counts.no_sources) | .rc=1' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
+check "plain: counts unknown but rc=1 → problems found, never 'no known issues'" "Last manual check (hiveguard scan): global installs — s — problems found" \
+  "$("$HV" status | grep '^Last manual check')"
+jq '.counts="x"' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: counts not an object → counts null" "true null" "$(st | jq -r '.manual_scan | .ok, .counts' | row)"
+jq '.ok=false | .rc=2' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: failed check drops counts" "false null" "$(st | jq -r '.manual_scan | .ok, .counts' | row)"
+jq '.extra="x" | .counts.more=1' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: extra keys not passed through" "counts finished_epoch ok rc scope stamp started_epoch target|folders no_sources with_findings" \
+  "$(st | jq -r '.manual_scan | (keys|join(" ")), (.counts|keys|join(" "))' | paste -sd'|' -)"
+printf '{broken' > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: garbage file → null" "null true" "$(st | jq -c '.manual_scan, has("manual_scan")' | row)"
+check "plain: garbage manual file → no human line" 0 "$("$HV" status | grep -c '^Last manual check')"
+printf '[1,2]' > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: not an object → null" null "$(st | jq -c '.manual_scan')"
+rm -f "$HIVEGUARD_MANUAL_SCAN" "$T/m.json"
 
 # --- arguments, help, dispatcher ---------------------------------------------
 "$HV" status --bogus >/dev/null 2>&1; check "unknown argument → rc 2" 2 "$?"
@@ -305,6 +389,13 @@ for k in $(jq -r '[paths | map(select(type=="string")) | last | select(. != null
   grep -qE "\`([a-z_]+(\[\])?\.)*$k(\[\])?\`" "$DOC" 2>/dev/null || missing="$missing $k"
 done
 check "contract doc names every key" "" "$missing"
+check "schema history mentions manual_scan" 1 "$(awk '/^## Schema history/{f=1} f' "$DOC" | grep -c 'manual_scan')"
+# every manual_scan subfield has its own row (the main document has it null)
+missing=""
+for k in scope target started_epoch finished_epoch stamp ok rc counts counts.folders counts.with_findings counts.no_sources; do
+  grep -qF "| \`manual_scan.$k\` |" "$DOC" || missing="$missing $k"
+done
+check "contract doc names every manual_scan field" "" "$missing"
 check "schema history mentions active" 1 "$(awk '/^## Schema history/{f=1} f' "$DOC" | grep -c 'active')"
 check "contract doc has schema history" 1 "$(grep -c '^## Schema history' "$DOC" 2>/dev/null || echo 0)"
 

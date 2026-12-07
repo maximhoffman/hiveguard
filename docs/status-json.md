@@ -45,7 +45,7 @@ Types: `int` = JSON integer, `number` = JSON number, `epoch` = int Unix seconds.
 | `scan` | object | no | The daily scan. |
 | `scan.running` | bool | no | A scan is in progress: the scan pid file (`HIVEGUARD_SCAN_PID`, default `~/.hiveguard/osv-daily.pid`) exists and names a live process. |
 | `scan.pid` | int | yes | That pid when `running`, else `null`. |
-| `scan.last` | object | yes | Outcome of the last daily run that reached the scan step, from `osv-run.json` (`HIVEGUARD_RUN`). `null` when the file is absent or not a JSON object (no scan has completed yet). |
+| `scan.last` | object | yes | Outcome of the last daily run that reached the scan step, from `osv-run.json` (`HIVEGUARD_RUN`). `null` when the file is absent or not a JSON object (no daily scan has completed yet). |
 | `scan.last.ok` | bool | no | The scan produced results (scanner exit 0 or 1 and JSON output). |
 | `scan.last.rc` | int | no | The scanner's exit code (`1` = vulnerabilities found, not an error). |
 | `scan.last.error` | string | yes | When `ok` is false: the last lines of the scanner's stderr (newline-separated, progress lines removed); `null` otherwise or when there was no output. |
@@ -62,6 +62,18 @@ Types: `int` = JSON integer, `number` = JSON number, `epoch` = int Unix seconds.
 | `scan.last.counts.active.crit` | int | no | Critical packages in that block (same for `acked.crit`). |
 | `scan.last.counts.new_vulns` | int | no | Advisory ids new since the previous scan (the report's "new since last scan"). |
 | `scan.last.counts.resolved_vulns` | int | no | Advisory ids gone since the previous scan. |
+| `manual_scan` | object | yes | The last manual check — the last `hiveguard scan` (`bin/deps-audit`) that reached the scanner — from `manual-scan.json` (`HIVEGUARD_MANUAL_SCAN`, default `~/.hiveguard/manual-scan.json`). `null` when the file is absent, not a JSON object, or a damaged record: a record with a missing or mistyped field reads as `manual_scan: null` (`scope` must be `project` or `global`; `target` and `stamp` strings; `started_epoch`, `finished_epoch` and `rc` integers; `ok` a boolean). Only the fields below are passed on; other keys in the file are dropped. It is **not** the daily scan: it never fills `scan.last` and never counts for protection. |
+| `manual_scan.scope` | string | no | `project` (one folder) or `global` (global installs: `npm -g`, uv tools). |
+| `manual_scan.target` | string | no | The checked folder as an absolute path, or `global installs` for `--global`. |
+| `manual_scan.started_epoch` | epoch | no | When the scanner started. |
+| `manual_scan.finished_epoch` | epoch | no | When the check finished and wrote the file. |
+| `manual_scan.stamp` | string | no | Human timestamp of the check (`YYYY-MM-DD HH:MM`), as `scan.last.stamp`. |
+| `manual_scan.ok` | bool | no | Every scanner run gave an answer (exit 0, 1 or 128). |
+| `manual_scan.rc` | int | no | The scanner's exit code: the first failing one, else `1` when any folder had vulnerabilities (not an error), else `0`, else `128` (no package sources). |
+| `manual_scan.counts` | object | yes | What `hiveguard scan` counts — folders, not advisories (it shows the scanner's table as is). `null` when `ok` is false, or when the file's `counts` is not an object with integer `folders`, `with_findings` and `no_sources` (the rest of the record is still shown). |
+| `manual_scan.counts.folders` | int | no | Folders the scanner checked (1 for a project; up to 2 for `--global`). |
+| `manual_scan.counts.with_findings` | int | no | Of those, folders where the scanner reported vulnerabilities (exit 1). |
+| `manual_scan.counts.no_sources` | int | no | Of those, folders with no package sources (exit 128). |
 | `attention` | array of object | no | Findings that need the user: the run's `unseen` entries (new findings carried over until the report is opened) with each advisory id classified against the ack store (`HIVEGUARD_ACKS`, v1 or v2) by the same rule as the report — see "Ack rule". Entries with no open id are dropped. Sorted by severity rank descending — CRIT (≥ 9), HIGH (≥ 7), no score (`sev` 0 / unknown), MED (≥ 4), LOW — then `sev` descending, then `project`, then `pkg` (the report's order; since 1.8.1 — before, unscored entries came last). `[]` when there is no run. |
 | `attention[].src` | string | no | The manifest/lockfile path the finding came from. |
 | `attention[].root` | string | no | The project root the finding belongs to. |
@@ -131,6 +143,9 @@ reflected by the next `status` call, no rescan needed.
    "finished_epoch":1791392800,"stamp":"2026-10-07 10:00","target":"/Users/mh/Projects",
    "counts":{"active":{"projects":1,"pkgs":2,"vulns":4,"crit":1},"acked":{"projects":0,"pkgs":0,"vulns":0,"crit":0},
              "new_vulns":4,"resolved_vulns":0}}},
+ "manual_scan":{"scope":"project","target":"/Users/mh/Projects/x/app","started_epoch":1791399000,
+   "finished_epoch":1791399012,"stamp":"2026-10-07 11:50","ok":true,"rc":1,
+   "counts":{"folders":1,"with_findings":1,"no_sources":0}},
  "attention":[{"src":"/Users/mh/Projects/x/app/package-lock.json","root":"/Users/mh/Projects/x/app","project":"x/app",
    "pkg":"lodash","version":"4.17.20","eco":"npm","sev":9.1,"crit":true,"fix":"4.17.21",
    "ids_open":["GHSA-…"],"ids_acked":[],"anchor":"f-3f2a9c1d0b7e","project_anchor":"p-9a1b2c3d4e5f"}],
@@ -157,3 +172,4 @@ reflected by the next `status` call, no rescan needed.
 | 1 | 2026-10 | additive: `active[]`, `active_ids` — report action links (same schema per the compatibility rule) |
 | 1 | 2026-12 | additive: `shell_guard` (`connected`, `profile`) — is the shell guard connected to the shell profile |
 | 1 | 2026-12 | additive: `update` (`installed`, `latest`, `checked_epoch`, `available`) — the update reminder |
+| 1 | 2026-12 | additive: `manual_scan` (`scope`, `target`, `started_epoch`, `finished_epoch`, `stamp`, `ok`, `rc`, `counts`) — the last `hiveguard scan`, shown apart from the daily scan |

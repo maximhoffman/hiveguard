@@ -52,7 +52,7 @@ Blind spot for **both**: a true zero-day not yet in any database.
 | `hiveguard strict on\|off\|status\|pause\|resume` | **Strict mode** (off by default): a project the daily scan flagged red refuses to run, build, test or install until you fix it or pause it (one project, one hour by default). Terminal-level guard only — it can't stop an IDE Run button, a double-click, Docker Desktop, or a process already running. |
 | `hiveguard agents [status\|add\|text\|remove]` | hiveguard's rules for the AI coding agents on this machine (Claude Code, Codex, Gemini CLI, …): see which have them, add them (one question per agent), print the text, or remove hiveguard's block. A request to the agent, not an enforcement. |
 | `hiveguard doctor [--fix]` | Diagnose install/migration health (install method, PATH shadowing, obsolete `~/bin` links, the launchd agent, the shell guard, prerequisites). `--fix` applies only safe, reversible repairs. |
-| `hiveguard status [--json]` | Read-only snapshot: last scan outcome, new findings still needing attention, and protection health (scheduled? loaded? strict mode on?). `--json` prints the versioned machine-readable contract (`docs/status-json.md`) the companion menu bar app reads. |
+| `hiveguard status [--json]` | Read-only snapshot: last daily scan outcome, last manual check (`hiveguard scan`), new findings still needing attention, and protection health (scheduled? loaded? strict mode on?). `--json` prints the versioned machine-readable contract (`docs/status-json.md`) the companion menu bar app reads. |
 | `hiveguard update` | Self-update: `brew upgrade` under a brew install, or move a source checkout to the latest release + re-run the installer (`--main`: the latest `main`). |
 
 ---
@@ -956,6 +956,11 @@ hiveguard scan --global        # scan global installs (npm -g, uv tools)
 hiveguard scan --no-refresh    # skip refreshing the downloaded list of compromised packages
 ```
 
+`scan` prints osv-scanner's table and writes no report. It remembers the last check
+(folder, time, whether the scanner answered, how many folders had findings) in
+`~/.hiveguard/manual-scan.json`, which `hiveguard status` shows as "Last manual check".
+A manual check is not the daily scan: it does not count for "Protection".
+
 ### `hiveguard daily` — the scan behind the report
 
 ```bash
@@ -1367,7 +1372,7 @@ are printed as instructions for you to apply.
 ### `hiveguard status` — machine-readable snapshot
 
 ```bash
-hiveguard status          # a few lines: last scan, new findings, protection health
+hiveguard status          # a few lines: last daily scan, last manual check, new findings, protection health
 hiveguard status --json   # the same facts as one versioned JSON document
 ```
 
@@ -1376,8 +1381,15 @@ calls `launchctl` with anything but `print`. `--json` prints the schema-versione
 contract described in [`docs/status-json.md`](docs/status-json.md): last scan
 outcome, the findings still needing attention (with report anchors for `daily --open
 --at`), whether the scheduled scan is configured and loaded, and strict mode's blocked
-and paused projects. This is the document the [companion menu bar
-app](#companion-menu-bar-app) polls.
+and paused projects, and the last manual check (`hiveguard scan`). This is the
+document the [companion menu bar app](#companion-menu-bar-app) polls.
+
+"Last scan" and "Protection" are about the **daily** scan only. Before it has run once,
+status says "No daily scan has completed yet" with a hint: `hiveguard scan` checks one
+project and is not counted there; run `hiveguard daily <folder>…` now, or set the
+daily scan up with `hiveguard schedule`. The last `hiveguard scan` gets its own line,
+"Last manual check (hiveguard scan): <folder> — <time> — <result>", and does not change
+"Protection".
 
 ### Companion menu bar app
 
@@ -1446,6 +1458,7 @@ untouched; nothing is lost in the move.
 | `osv-acks.json` | Your acknowledgements (advisory-scoped mutes). |
 | `osv-last-scan.json` | The scan state / diff baseline — how "new since last scan" is computed — and, under `render`, the saved findings the report is rebuilt from by `hiveguard daily --render` and, where known, each package's origin. Override with `HIVEGUARD_STATE`. |
 | `osv-run.json` | Outcome of the last daily run that reached the scan step — ok/failed, counts, the findings new in that run, still-unseen ones carried over until the report is opened, and every active finding of the run. What `hiveguard status` reads. Override `HIVEGUARD_RUN`. |
+| `manual-scan.json` | The last manual check (`hiveguard scan`) that reached the scanner — folder (or `global installs`), time, ok/failed, the scanner's exit code, folders with findings. Shown by `hiveguard status`; not a daily scan. Override `HIVEGUARD_MANUAL_SCAN`. |
 | `osv-daily.pid` | Pid of a daily scan currently in progress; removed when the run ends. Override `HIVEGUARD_SCAN_PID`. |
 | `osv-report-opened` | Epoch timestamp of the last time the report was opened via `hiveguard daily --open`. Override `HIVEGUARD_REPORT_OPENED`. |
 | `osv-markers.tsv` | Flagged project folders — `root<TAB>status<TAB>summary`, drives Finder tags, the terminal reminder, and strict mode. |
