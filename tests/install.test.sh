@@ -13,6 +13,11 @@
 #   S. the daily-scan step: already scheduled (untouched), the question on a
 #      terminal (Enter, n, typed folders, a bad folder, end of input), the
 #      remembered "no" under `hiveguard update`, and no terminal.
+#   K. `hiveguard configure` (configure mode): no ~/bin links, the guard line
+#      names the guard where it is (a fake Homebrew prefix: the opt path), the
+#      daily-scan and list steps still run, ~/.hiveguard/configured is written
+#      (also by a normal install; a failure to write it does not fail); and
+#      doctor's "hiveguard configure has not been run" line for Homebrew.
 #   B. `hiveguard --version` from a source copy with no .git and no VERSION
 #      file prints a plain line and exits 0 (no git error text).
 #
@@ -48,7 +53,7 @@ hasnt() {  # label needle haystack
 # The installer reads these; a caller's values must never leak in (one could
 # make it create a real folder, or find the real Homebrew tools).
 unset HIVEGUARD_COMPROMISED HIVEGUARD_TOOL_PATH HIVEGUARD_INSTALL_SEARCH_DIRS \
-  HIVEGUARD_INSTALL_ASSUME_TTY HIVEGUARD_INSTALL_FROM_UPDATE ZDOTDIR \
+  HIVEGUARD_INSTALL_ASSUME_TTY HIVEGUARD_INSTALL_FROM_UPDATE HIVEGUARD_INSTALL_CONFIGURE ZDOTDIR \
   CLAUDE_CONFIG_DIR CODEX_HOME GEMINI_CLI_HOME COPILOT_HOME XDG_CONFIG_HOME
 # The shell step picks the profile by the login shell; the A tests use zsh.
 export SHELL=/bin/zsh
@@ -1007,6 +1012,171 @@ mkdir -p "$T/s.noagent/Projects"
 run_s noagent $'\n' 1 --no-agent
 hasnt "S12 --no-agent: no question" "$SQ" "$OUT"
 [ -e "$(splist)" ] && bad "S12 plist written" || ok "S12 no plist"
+
+# ── K. hiveguard configure (configure mode) ─────────────────────────────────
+KLOUD="hiveguard configure has not been run"
+nocolor() { printf '%s' "$1" | sed $'s/\033\\[[0-9;]*m//g'; }
+# K0. --help: exit 0, prints usage, runs nothing
+KOUT="$(HOME="$T/k.help" PATH="$T/sys" "$HG/bin/hiveguard" configure --help 2>&1)"; KRC=$?
+check "K0 configure --help exits 0" 0 "$KRC"
+has "K0 configure --help prints usage" "hiveguard configure [flags]" "$KOUT"
+[ -e "$T/k.help" ] && bad "K0 --help made a HOME folder" || ok "K0 --help writes nothing"
+has "K0 configure is in the help text" "hiveguard configure [flags]" "$(PATH="$T/sys" "$HG/bin/hiveguard" help 2>&1)"
+
+run_k() {  # home cmd [flags…] → OUT, RC (no terminal)
+  export HOME="$1"; local cmd="$2"; shift 2; mkdir -p "$HOME"
+  OUT="$(SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin PATH="$T/stubs.w:$T/sys" HIVEGUARD_COMPROMISED_DOWNLOAD=0 \
+    HIVEGUARD_INSTALL_SEARCH_DIRS="$T/empty" $cmd --no-agent --no-strict --no-agent-rules \
+    ${1+"$@"} </dev/null 2>&1)"; RC=$?
+}
+# K1. a git checkout: nothing in ~/bin, the guard line names the checkout's
+# file (no ~/bin link to source), no PATH line, the marker is written
+run_k "$T/k.git" "$HG/bin/hiveguard configure" --wire-shell
+K1OUT="$OUT"
+check "K1 configure exit 0" 0 "$RC"
+[ -e "$HOME/bin" ] && bad "K1 configure made ~/bin" || ok "K1 no ~/bin at all"
+hasnt "K1 no linking step" "Linking hiveguard" "$OUT"
+check_file "K1 the block sources the checkout's guard" \
+  $'# >>> hiveguard shell guard >>>\nsource "'"$HG"$'/bin/hiveguard-guard.sh"\n# <<< hiveguard shell guard <<<\n' "$HOME/.zshrc"
+has "K1 the list step ran" "List of compromised packages" "$OUT"
+[ -f "$HOME/.hiveguard/configured" ] && ok "K1 marker written" || bad "K1 no marker"
+has "K1 marker has a version" "version=" "$(cat "$HOME/.hiveguard/configured" 2>/dev/null)"
+has "K1 marker says git" "method=git" "$(cat "$HOME/.hiveguard/configured" 2>/dev/null)"
+ls -A "$HOME/.hiveguard" | grep -q '^\.configured\.' && bad "K1 a temp file was left" || ok "K1 no temp file left"
+
+# K2. an earlier install's ~/bin link exists: the standard lines are used
+mkdir -p "$T/k.link/bin"; ln -s "$HG/bin/hiveguard-guard.sh" "$T/k.link/bin/hiveguard-guard.sh"
+run_k "$T/k.link" "$HG/bin/hiveguard configure" --wire-shell
+check "K2 exit 0" 0 "$RC"
+check_file "K2 the standard block (the ~/bin link)" "$BLOCK" "$HOME/.zshrc"
+check "K2 ~/bin holds only the existing link" "hiveguard-guard.sh" "$(ls -A "$HOME/bin" | tr '\n' ' ' | sed 's/ $//')"
+
+# K3. not connected without --wire-shell: the warning points at configure
+run_k "$T/k.warn" "$HG/bin/hiveguard configure"
+check "K3 exit 0" 0 "$RC"
+has "K3 warning names configure --wire-shell" "hiveguard configure --wire-shell" "$OUT"
+hasnt "K3 warning does not name install.sh" "install.sh --wire-shell" "$OUT"
+
+# K4. a normal install writes the marker too (A2's HOME)
+[ -f "$T/home.all/.hiveguard/configured" ] && ok "K4 a normal install writes the marker" \
+  || bad "K4 a normal install wrote no marker"
+# K5. the marker cannot be written (a folder in its place): still exit 0, one line
+mkdir -p "$T/k.fail/.hiveguard/configured"
+run_k "$T/k.fail" "$HG/install.sh" --wire-shell
+check "K5 exit 0 although the marker could not be written" 0 "$RC"
+has "K5 says so" "could not record the setup" "$OUT"
+check "K5 the folder is left empty" "" "$(ls -A "$HOME/.hiveguard/configured")"
+[ -L "$HOME/bin/hiveguard" ] && ok "K5 a normal install still links" || bad "K5 no link"
+
+# K6. a fake Homebrew install: <prefix>/Cellar/hiveguard/9.9.9/libexec (the
+# formula's layout) and <prefix>/opt/hiveguard → the keg. The daily-scan step
+# runs on the S stub launchctl; the list step on E's stub curl when jq exists.
+KP="$T/kprefix"; KL="$KP/Cellar/hiveguard/9.9.9/libexec"
+mkdir -p "$KL" "$KP/opt"
+cp -R "$HG/bin" "$HG/share" "$HG/launchd" "$HG/install.sh" "$KL/"
+printf 'version=9.9.9\nmethod=brew\n' > "$KL/VERSION"
+ln -s ../Cellar/hiveguard/9.9.9 "$KP/opt/hiveguard"
+KGUARD="$KP/opt/hiveguard/libexec/bin/hiveguard-guard.sh"
+if [ -n "$JQ_REAL" ]; then KPATH="$T/stubs.l:$T/stubs.s:$T/sys"; else KPATH="$T/stubs.s:$T/sys"; fi
+run_kb() {  # input [flags…] → OUT, RC; HOME=$T/k.brew; launchctl log reset
+  local input="$1"; shift
+  export HOME="$T/k.brew"; mkdir -p "$HOME/Projects"; : > "$LCTL_LOG"
+  OUT="$(printf '%s' "$input" | SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin PATH="$KPATH" CURL_MODE=ok \
+    HIVEGUARD_INSTALL_SEARCH_DIRS="$T/empty" HIVEGUARD_INSTALL_ASSUME_TTY=1 \
+    "$KL/bin/hiveguard" configure --no-strict --no-agent-rules ${1+"$@"} 2>&1)"; RC=$?
+}
+run_kb $'\n' --wire-shell
+check "K6 brew configure exit 0" 0 "$RC"
+[ -e "$HOME/bin" ] && bad "K6 configure made ~/bin" || ok "K6 no ~/bin at all"
+check_file "K6 the block sources the stable opt path" \
+  $'# >>> hiveguard shell guard >>>\nsource "'"$KGUARD"$'"\n# <<< hiveguard shell guard <<<\n' "$HOME/.zshrc"
+hasnt "K6 never the versioned Cellar path in the profile" "Cellar" "$(cat "$HOME/.zshrc" 2>/dev/null)"
+has "K6 asks about the daily scan" "$SQ 10:00? Folder: ~/Projects" "$OUT"
+has "K6 the launchctl stub loaded it" "bootstrap gui/" "$(lctl)"
+[ -f "$(splist)" ] && ok "K6 daily scan scheduled" || bad "K6 no plist"
+if [ -n "$JQ_REAL" ]; then
+  [ -f "$HOME/.hiveguard/compromised/downloaded/datadog-npm.json" ] \
+    && ok "K6 the list was downloaded (stub curl)" || bad "K6 the list was not downloaded"
+else
+  has "K6 the list step ran" "List of compromised packages" "$OUT"
+fi
+has "K6 marker: version from VERSION" "version=9.9.9" "$(cat "$HOME/.hiveguard/configured" 2>/dev/null)"
+has "K6 marker: method brew" "method=brew" "$(cat "$HOME/.hiveguard/configured" 2>/dev/null)"
+# again: already connected and scheduled → left as they are, no question
+run_kb ''
+check "K6 second run exit 0" 0 "$RC"
+has "K6 second run: guard already connected" "already connected in $HOME/.zshrc" "$OUT"
+has "K6 second run: schedule left as it is" "already scheduled at 10:00, left as it is" "$OUT"
+check "K6 second run: launchctl not called" "" "$(lctl)"
+check "K6 second run: still one block" 1 "$(count_begin "$HOME/.zshrc")"
+
+has "K6 closing line: hiveguard is on PATH under Homebrew" "Done. Try:  hiveguard add npm left-pad" "$OUT"
+check "K1 closing line names the checkout's command (no ~/bin link)" 1 \
+  "$(nocolor "$K1OUT" | grep -cF "Done. Try:  $HG/bin/hiveguard add npm left-pad --check-only")"
+
+run_kk() {  # keg home [flags…] → OUT, RC (no terminal; no daily scan)
+  local keg="$1"; export HOME="$2"; shift 2; mkdir -p "$HOME"
+  OUT="$(SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin PATH="$T/stubs.w:$T/sys" HIVEGUARD_COMPROMISED_DOWNLOAD=0 \
+    HIVEGUARD_INSTALL_SEARCH_DIRS="$T/empty" "$keg/bin/hiveguard" configure --no-agent --no-strict \
+    --no-agent-rules ${1+"$@"} </dev/null 2>&1)"; RC=$?
+}
+mkkeg() {  # libexec folder: a copy of the toolkit marked as a Homebrew install
+  mkdir -p "$1"; cp -R "$HG/bin" "$HG/share" "$HG/launchd" "$HG/install.sh" "$1/"
+  printf 'version=1.0.0\nmethod=brew\n' > "$1/VERSION"
+}
+# K9. a Cellar keg with no opt link: the versioned path is never written
+KP2="$T/kprefix2"; mkkeg "$KP2/Cellar/hiveguard/1.0.0/libexec"
+run_kk "$KP2/Cellar/hiveguard/1.0.0/libexec" "$T/k.noopt" --wire-shell
+check "K9 exit 0" 0 "$RC"
+[ -e "$HOME/.zshrc" ] && bad "K9 the profile was written ($(cat "$HOME/.zshrc"))" || ok "K9 nothing written"
+has "K9 says why" "does not exist, and the versioned one in" "$OUT"
+has "K9 the line to add uses the opt path" "source \"$KP2/opt/hiveguard/libexec/bin/hiveguard-guard.sh\"" "$OUT"
+hasnt "K9 no 'let hiveguard add them'" "hiveguard configure --wire-shell" "$OUT"
+hasnt "K9 no Cellar path offered" "source \"$KP2/Cellar" "$OUT"
+# K10. a Homebrew folder outside Cellar/opt: the line uses $(brew --prefix)
+mkkeg "$T/kodd/libexec"
+run_kk "$T/kodd/libexec" "$T/k.odd" --wire-shell
+check "K10 exit 0" 0 "$RC"
+[ -e "$HOME/.zshrc" ] && bad "K10 the profile was written" || ok "K10 nothing written"
+has "K10 the line to add uses brew --prefix" 'source "$(brew --prefix)/opt/hiveguard/libexec/bin/hiveguard-guard.sh"' "$OUT"
+has "K10 says why" "its stable path is unknown" "$OUT"
+# K11. Homebrew, the profile sources a git install's ~/bin link: connected,
+# with doctor's note to replace the line
+mkdir -p "$T/k.oldbin/bin"; ln -s "$HG/bin/hiveguard-guard.sh" "$T/k.oldbin/bin/hiveguard-guard.sh"
+printf 'source "$HOME/bin/hiveguard-guard.sh"\n' > "$T/k.oldbin/.zshrc"
+run_kk "$KL" "$T/k.oldbin"
+check "K11 exit 0" 0 "$RC"
+has "K11 says connected through the old ~/bin path" "through the old ~/bin path" "$OUT"
+has "K11 gives the replacement line" "replace that line with:  source \"$KGUARD\"" "$OUT"
+check_file "K11 the profile is unchanged" $'source "$HOME/bin/hiveguard-guard.sh"\n' "$HOME/.zshrc"
+
+# K7. doctor on the fake Homebrew install: no marker → ! line + remedy;
+# marker → no line. A git checkout never shows it.
+kdoc() {  # home [hiveguard] [doctor args…] → OUT, RC
+  export HOME="$1"; local hv="${2:-$KL/bin/hiveguard}"; shift; [ $# -gt 0 ] && shift; mkdir -p "$HOME"
+  OUT="$(SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin HIVEGUARD_TEST_LABEL=com.hiveguard.test.wire \
+    HIVEGUARD_COMPROMISED_DOWNLOAD=0 PATH="$T/stubs.doc:/usr/bin:/bin:/usr/sbin:/sbin" \
+    "$hv" doctor ${1+"$@"} 2>&1)"; RC=$?
+}
+kdoc "$T/k.doc1"
+has "K7 brew, no marker: the ! line" "! $KLOUD — the list of compromised packages, the shell guard, AI agents' rules and the daily scan are not set up" "$(nocolor "$OUT")"
+has "K7 brew, no marker: the remedy" "→ hiveguard configure" "$(nocolor "$OUT")"
+has "K7 brew: the guard remedy names configure --wire-shell" "hiveguard configure --wire-shell" "$OUT"
+kdoc "$T/k.doc1" "$KL/bin/hiveguard" --quiet
+case "$OUT" in warn|fail) ok "K7 doctor --quiet is not ok ($OUT)" ;; *) bad "K7 doctor --quiet says [$OUT]" ;; esac
+mkdir -p "$T/k.doc2/.hiveguard"; printf 'date=x\nversion=9.9.9\nmethod=brew\n' > "$T/k.doc2/.hiveguard/configured"
+kdoc "$T/k.doc2"
+hasnt "K7 brew, marker: no line" "$KLOUD" "$OUT"
+kdoc "$T/k.doc3" "$HG/bin/hiveguard"
+hasnt "K7 git, no marker: no line" "$KLOUD" "$OUT"
+
+# K8. the formula ships install.sh and its notes start with configure
+FRB="$(cat "$HG/packaging/hiveguard.rb")"
+has "K8 formula installs install.sh" '"launchd", "install.sh"' "$FRB"
+check "K8 caveats start with the configure step" "One step left — run:|hiveguard configure" \
+  "$(printf '%s\n' "$FRB" | sed -n '/<<~EOS/{n;p;n;p;}' | sed 's/^ *//' | tr '\n' '|' | sed 's/|$//')"
+has "K8 url placeholder untouched" 'url "__URL__"' "$FRB"
+has "K8 sha256 placeholder untouched" 'sha256 "__SHA256__"' "$FRB"
 
 # ── B. hiveguard --version without git and without VERSION ───────────────────
 mkdir -p "$T/src"; cp -R "$HG/bin" "$T/src/bin"

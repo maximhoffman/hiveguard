@@ -6,6 +6,18 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **`hiveguard configure`: the setup step for a Homebrew install.** `brew install
+  hiveguard` only puts the files in place: Homebrew cannot write to your home folder, so
+  the list of compromised packages was never downloaded, the shell guard was not
+  connected, and nobody asked about the AI coding agents' rules or the daily scan. Run
+  `hiveguard configure` once after installing: it does all of that with the same
+  questions and flags as `./install.sh`, and links nothing into `~/bin`. Running it
+  again is safe; what is set up already is left as it is, and `brew upgrade` still asks
+  nothing. The Homebrew notes after the install now start with it, and
+  `hiveguard doctor` (and the health line under `hiveguard help`) names it until it has
+  run.
+
 ### Fixed
 - **`uv add` and `uv remove` now check the project's `uv.lock` first, as `uv sync`
   does, because they install it too.** By default both update the lock and then

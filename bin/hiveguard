@@ -15,6 +15,7 @@
 #   hiveguard agents [status|add|text|remove]   # hiveguard's rules for AI coding agents (Claude Code, Codex, …)
 #
 # Management:
+#   hiveguard configure [flags]   # set up: list download, shell guard, AI agents' rules, daily scan
 #   hiveguard schedule on|off|status   # schedule the daily scan (time + folders)
 #   hiveguard doctor [--fix]   # diagnose install/migration health (repair with --fix)
 #   hiveguard status [--json]   # last scan, new findings, protection, strict — machine-readable with --json
@@ -69,6 +70,36 @@ case "$cmd" in
   schedule) exec "$BIN/daily-schedule" "$@" ;;
   doctor)   exec "$BIN/doctor" "$@" ;;
   status)   exec "$BIN/status" "$@" ;;
+
+  configure)
+    # The installer's steps without the file part (install.sh, configure
+    # mode): a Homebrew install runs none of them by itself.
+    for a in "$@"; do
+      case "$a" in
+        -h|--help)
+          cat <<'EOF'
+hiveguard configure [flags]   set hiveguard up on this Mac (safe to run again)
+
+Downloads hiveguard's list of compromised packages, offers to connect the
+shell guard to your shell profile, to add hiveguard's rules to the AI coding
+agents found, to turn on strict mode, and to schedule the daily scan. What is
+already set up is left as it is. Nothing is linked into ~/bin. Run it once
+after `brew install hiveguard`; `hiveguard doctor` reminds you until it has run.
+
+  --wire-shell | --no-wire-shell     connect the shell guard / leave the profile alone, no question
+  --agent-rules | --no-agent-rules   add the AI agents' rules / leave their files alone, no question
+  --strict | --no-strict             strict mode on / off, no question
+  --no-agent                         skip the daily-scan question
+  --hour H --min M                   the daily scan's time if you say yes (default 10:00)
+  --no-list-update                   do not download the list of compromised packages
+EOF
+          exit 0 ;;
+      esac
+    done
+    if [ ! -f "$REPO/install.sh" ]; then
+      echo "⚠ install.sh is missing from $REPO, so hiveguard configure cannot run — reinstall hiveguard" >&2; exit 1
+    fi
+    HIVEGUARD_INSTALL_CONFIGURE=1 exec bash "$REPO/install.sh" "$@" ;;
 
   update)
     # Default: the latest release (the version the update reminder names).
@@ -169,7 +200,7 @@ EOF
     # given --wire-shell, and otherwise warns if the guard is not connected.
     # The installer prints the "Updated" line itself (on success), so that a
     # not-connected warning stays the last thing on screen.
-    HIVEGUARD_INSTALL_FROM_UPDATE=1 "$REPO/install.sh" ${upd_args[@]+"${upd_args[@]}"}
+    HIVEGUARD_INSTALL_FROM_UPDATE=1 HIVEGUARD_INSTALL_CONFIGURE=0 "$REPO/install.sh" ${upd_args[@]+"${upd_args[@]}"}
     ;;
   version|--version|-v)
     if [ -f "$REPO/VERSION" ]; then

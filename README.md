@@ -51,7 +51,8 @@ Blind spot for **both**: a true zero-day not yet in any database.
 | `hiveguard mark status\|on\|off\|clear\|hook` | Mark flagged project folders (Finder tag + terminal reminder). `off`/`clear` opt out; `hook` prints the line to add to `~/.zshrc`. |
 | `hiveguard strict on\|off\|status\|pause\|resume` | **Strict mode** (off by default): a project the daily scan flagged red refuses to run, build, test or install until you fix it or pause it (one project, one hour by default). Terminal-level guard only — it can't stop an IDE Run button, a double-click, Docker Desktop, or a process already running. |
 | `hiveguard agents [status\|add\|text\|remove]` | hiveguard's rules for the AI coding agents on this machine (Claude Code, Codex, Gemini CLI, …): see which have them, add them (one question per agent), print the text, or remove hiveguard's block. A request to the agent, not an enforcement. |
-| `hiveguard doctor [--fix]` | Diagnose install/migration health (install method, PATH shadowing, obsolete `~/bin` links, the launchd agent, the shell guard, prerequisites). `--fix` applies only safe, reversible repairs. |
+| `hiveguard configure` | Set hiveguard up on this Mac: download the list of compromised packages, offer to connect the shell guard, add the AI coding agents' rules and schedule the daily scan. The installer's steps without the file part; run it once after `brew install`. Safe to run again. |
+| `hiveguard doctor [--fix]` | Diagnose install/migration health (install method, whether `hiveguard configure` has run on a Homebrew install, PATH shadowing, obsolete `~/bin` links, the launchd agent, the shell guard, prerequisites). `--fix` applies only safe, reversible repairs. |
 | `hiveguard status [--json]` | Read-only snapshot: last daily scan outcome, last manual check (`hiveguard scan`), new findings still needing attention, and protection health (scheduled? loaded? strict mode on?). `--json` prints the versioned machine-readable contract (`docs/status-json.md`) the companion menu bar app reads. |
 | `hiveguard update` | Self-update: `brew upgrade` under a brew install, or move a source checkout to the latest release + re-run the installer (`--main`: the latest `main`). |
 
@@ -93,7 +94,18 @@ clean answer still does not cover is listed under
 brew tap maximhoffman/hiveguard
 brew trust maximhoffman/hiveguard   # see the note below
 brew install hiveguard
+hiveguard configure                 # one step left: the setup Homebrew cannot do
 ```
+
+`hiveguard configure` does what `./install.sh` does for a source install, without the
+file part (Homebrew put the files in place): it downloads hiveguard's list of
+compromised packages, offers to connect the shell guard to your shell profile, to add
+hiveguard's rules to your AI coding agents, to turn on strict mode, and to schedule the
+daily scan, with the same questions and flags (`--wire-shell`, `--no-agent-rules`,
+`--hour 9`, …; `hiveguard configure --help`). Homebrew's sandbox cannot write to your
+home folder, so `brew install` cannot do this itself, and `brew upgrade` never asks
+anything. Running it again is safe: what is already set up is left as it is. Until it
+has run once, `hiveguard doctor` (and the health line under `hiveguard help`) names it.
 
 **Why `brew trust`?** Since Homebrew 6.0, a third-party tap must be explicitly trusted
 before its formula runs — a tap can contain arbitrary code, so this is a one-time,
@@ -107,7 +119,8 @@ dependencies, so there's nothing else to install for the core scanning to work. 
 optional extras under [Prerequisites](#prerequisites) still add features (desktop
 alerts, `hiveguard brew` changelogs, the install-time gate).
 
-The daily scan is **not** scheduled automatically. Turn it on when you want it:
+The daily scan is **not** scheduled without your answer: `hiveguard configure` asks, or
+turn it on yourself:
 
 ```bash
 hiveguard schedule on ~/Projects   # scan ~/Projects daily at 10:00 (name your folders)
@@ -261,7 +274,8 @@ by hand, or written by a second hiveguard install with other paths, e.g. Homebre
 clone) is left alone and reported; only `hiveguard agents add` on a terminal rewrites it,
 after its own question (default no), so two installs never flip each other's block.
 
-**Homebrew installs do not run `install.sh`**, so there the command does it:
+**Homebrew installs do not run `install.sh`**: `hiveguard configure` asks the same
+question there, and the command below does it at any time:
 
 ```bash
 hiveguard agents              # which agents were found, and which have the rules
@@ -418,7 +432,9 @@ Everything below is **optional but recommended**:
   checked the whole tree itself) and says so in one line.
 
 Run `hiveguard doctor` at any time to see which of these are present and whether your
-install is healthy.
+install is healthy. On a Homebrew install it also says when `hiveguard configure` has
+not been run yet (a `!` line; it reads `~/.hiveguard/configured`, which
+`hiveguard configure` and `./install.sh` write when they finish).
 
 ---
 
