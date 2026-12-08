@@ -414,6 +414,26 @@ To pick up a changed layout (or an acknowledgement) without scanning,
 `hiveguard daily --render` rebuilds the report from the last scan's saved results
 (available once a scan made with this version has run).
 
+### When OSV's online service can't be reached
+
+The daily scan and `hiveguard scan` normally ask OSV's online service about your
+packages. When that service refuses your network address (this happens behind some VPN
+or proxy exits) or can't be reached at all, hiveguard checks the same packages against a
+local copy of the OSV database instead of giving up. The copy is downloaded on first
+need into `~/.hiveguard/osv-db`, only for the package ecosystems your projects use, and
+is downloaded again at most once every 20 hours while the online service stays out of
+reach. If a fresh copy can't be downloaded either, the copy you already have is used and
+its age is said; with no copy at all the scan fails as before.
+
+A result from the copy is never shown as an ordinary one: the scan's last line, the
+report and `hiveguard status` say "checked against a local copy of the OSV database from
+<date>", because advisories published after that date are not in it. When the copy is
+more than 7 days old, `hiveguard status` reports protection as not working.
+
+Disk use: the copy holds one file per ecosystem. Sizes on 8 Dec 2026: npm about 224 MB,
+PyPI 39 MB, Go 13 MB, Packagist 12 MB, Maven 11 MB, RubyGems 5 MB, crates.io 4 MB. You
+can delete the folder at any time; it comes back the next time it is needed.
+
 ### Prerequisites
 
 Under Homebrew the required tools (`jq`, `osv-scanner`, `python`) arrive automatically.

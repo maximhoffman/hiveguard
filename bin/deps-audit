@@ -13,6 +13,11 @@
 #
 # Run it BEFORE and AFTER updating dependencies to compare what changed.
 #
+# When OSV's online API refuses this address or cannot be reached, the folder
+# is checked again against a local copy of the OSV database in
+# ~/.hiveguard/osv-db (override: HIVEGUARD_OSV_DB; bin/osv-offline.sh), and
+# the output says so with the copy's date.
+#
 # Each run that reaches osv-scanner is remembered as the last manual check in
 # ~/.hiveguard/manual-scan.json (override: HIVEGUARD_MANUAL_SCAN), which
 # `hiveguard status` shows next to the daily scan. It is not a daily scan and
@@ -57,24 +62,52 @@ if [ -f "$here/osv-refusal.sh" ]; then
   # shellcheck source=osv-refusal.sh
   . "$here/osv-refusal.sh" && HAVE_REFUSAL=1
 fi
+# The local copy of the OSV database (osv-offline.sh), used when OSV's online
+# API refuses or cannot be reached. Only when present, like the helper above.
+HAVE_OFFLINE=0
+if [ -f "$here/osv-offline.sh" ]; then
+  # shellcheck source=osv-offline.sh
+  . "$here/osv-offline.sh" && HAVE_OFFLINE=1
+fi
 FAILED_RUNS=0
 # Every scanner run, for the record of the last manual check (bash 3.2: a
-# counter, never an empty-array expansion).
-N_RUNS=0; RUN_DIR=(); RUN_RC=(); STARTED=""
-ERRF="$(mktemp)"; trap 'rm -f "$ERRF"' EXIT
+# counter, never an empty-array expansion). RUN_DB = the date (epoch) of the
+# local OSV database copy a run was checked against, "" for the online service.
+N_RUNS=0; RUN_DIR=(); RUN_RC=(); RUN_DB=(); STARTED=""
+ERRF="$(mktemp)"; OUTF="$(mktemp)"; trap 'rm -f "$ERRF" "$OUTF"' EXIT
 run_osv() {  # $1 = dir
-  local rc=0 code line
+  local rc=0 code line db="" refused=0 why
+  HG_OSV_DB_NOTE=""
   echo; echo "🔎 osv-scanner: $1"
   [ -n "$STARTED" ] || STARTED="$(date +%s)"
   # exit 1 = vulnerabilities found and 128 = no package sources: both answers.
   # Anything else is a failure: say it, never read it as "no known issues".
   osv-scanner scan --recursive "$1" 2>"$ERRF" || rc=$?
-  RUN_DIR[$N_RUNS]="$1"; RUN_RC[$N_RUNS]="$rc"; N_RUNS=$((N_RUNS + 1))
+  if [ "$HAVE_REFUSAL" = 1 ] && hg_osv_refused "$ERRF"; then refused=1; fi
+  # OSV's online API refused or could not be reached: check against the local
+  # copy of the OSV database instead (osv-offline.sh), and say so plainly.
+  case "$rc" in 0|1|128) ;; *)
+    if [ "$HAVE_OFFLINE" = 1 ] && hg_osv_unreachable "$ERRF"; then
+      why="OSV's online service could not be reached"
+      [ "$refused" = 1 ] && why="OSV refused this network address (HTTP 403)"
+      echo "  $why; checking against a local copy of the OSV database instead…"
+      if hg_osv_fallback "$OUTF" 1 scan --recursive "$1"; then
+        cat "$OUTF"
+        rc="$HG_OSV_FB_RC"; db="$HG_OSV_DB_EPOCH"
+        if [ "$HG_OSV_DB_STALE" = 1 ]; then
+          echo "  ⚠ $(hg_osv_db_line "$db") (a fresh copy could not be downloaded), not against the online service."
+        else
+          echo "  ⚠ $(hg_osv_db_line "$db"), not against the online service."
+        fi
+      fi
+    fi ;;
+  esac
+  RUN_DIR[$N_RUNS]="$1"; RUN_RC[$N_RUNS]="$rc"; RUN_DB[$N_RUNS]="$db"; N_RUNS=$((N_RUNS + 1))
   case "$rc" in 0|1|128) return 0 ;; esac
   FAILED_RUNS=$((FAILED_RUNS + 1))
-  if [ "$HAVE_REFUSAL" = 1 ] && hg_osv_refused "$ERRF"; then
+  if [ "$refused" = 1 ]; then
     echo "  ✖ osv-scanner could not check this folder:"
-    { hg_osv_refused_msg; hg_osv_probe; } | sed 's/^/  /'
+    { hg_osv_refused_msg; hg_osv_probe; [ -z "$HG_OSV_DB_NOTE" ] || printf '%s\n' "$HG_OSV_DB_NOTE"; } | sed 's/^/  /'
     return 0
   fi
   code="exit $rc"
@@ -84,6 +117,7 @@ run_osv() {  # $1 = dir
   line="$(grep -v -E '^(Starting filesystem walk|Scanned |End status:)' "$ERRF" | grep -v -E '^[[:space:]]*$' \
     | head -n 1 | LC_ALL=C tr -d '\000-\010\013-\037\177' | cut -c1-200)" || line=""
   echo "  ✖ osv-scanner failed ($code)${line:+: $line}"
+  [ -z "$HG_OSV_DB_NOTE" ] || echo "  $HG_OSV_DB_NOTE"
 }
 
 # The last manual check, for `hiveguard status` (see the header). Only what
@@ -93,6 +127,10 @@ run_osv() {  # $1 = dir
 #            else 0 if any folder was checked, else 128 (no package sources)
 #   counts = folders checked / with findings (rc 1) / without package sources
 #            (rc 128); null when ok is false
+#   vuln_db = {source: online | local_copy, local_copy_epoch}: local_copy when
+#            any folder was checked against the local copy of the OSV database
+#            (osv-offline.sh), with the oldest copy's date; each folder also
+#            carries its own local_copy_epoch (null = online)
 # JSON is built by jq from --arg values only; written to a temp file in the
 # same folder and moved into place. Any failure leaves things as they were.
 MANUAL="${HIVEGUARD_MANUAL_SCAN:-$HOME/.hiveguard/manual-scan.json}"
@@ -107,7 +145,8 @@ record_manual_scan() {
   fi
   runs="[]"; i=0
   while [ "$i" -lt "$N_RUNS" ]; do
-    runs="$(jq -c --arg p "${RUN_DIR[$i]}" --argjson rc "${RUN_RC[$i]}" '. + [{path: $p, rc: $rc}]' <<<"$runs")" || return 0
+    runs="$(jq -c --arg p "${RUN_DIR[$i]}" --argjson rc "${RUN_RC[$i]}" --arg db "${RUN_DB[$i]}" \
+      '. + [{path: $p, rc: $rc, local_copy_epoch: (if $db == "" then null else ($db | tonumber) end)}]' <<<"$runs")" || return 0
     i=$((i + 1))
   done
   finished="$(date +%s)"; stamp="$(date '+%Y-%m-%d %H:%M')"
@@ -123,6 +162,9 @@ record_manual_scan() {
        | { schema: 1, scope: $scope, target: $target,
            started_epoch: $started, finished_epoch: $finished, stamp: $stamp,
            ok: $ok, rc: $rc, folders: $runs,
+           vuln_db: ([$runs[].local_copy_epoch | select(. != null)] as $l
+                     | if ($l | length) == 0 then { source: "online", local_copy_epoch: null }
+                       else { source: "local_copy", local_copy_epoch: ($l | min) } end),
            counts: (if $ok then { folders: ($runs | length),
                                   with_findings: ([$runs[] | select(.rc == 1)] | length),
                                   no_sources: ([$runs[] | select(.rc == 128)] | length) }
@@ -155,3 +197,13 @@ if [ "$FAILED_RUNS" -gt 0 ]; then
   exit 1
 fi
 echo; echo "✅ done. Empty output above = no known issues (does not rule out a zero-day)."
+# A result from the local copy is never shown as an online one (osv-offline.sh).
+_oldest=""; _i=0
+while [ "$_i" -lt "$N_RUNS" ]; do
+  _d="${RUN_DB[$_i]}"
+  if [ -n "$_d" ] && { [ -z "$_oldest" ] || [ "$_d" -lt "$_oldest" ]; }; then _oldest="$_d"; fi
+  _i=$((_i + 1))
+done
+if [ -n "$_oldest" ]; then
+  echo "⚠ $(hg_osv_db_line "$_oldest"), not against OSV's online service: advisories published after that are not covered."
+fi

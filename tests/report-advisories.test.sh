@@ -384,7 +384,7 @@ check "H: package record keys" "eco,fix,id_fix,id_sev,ids,maxsev,new_ids,pkg,roo
   "$(jq -r '.render.packages[0]|keys|join(",")' "$HIVEGUARD_STATE")"
 check "H: render block keys" "advisories,packages,scan_targets,schema" "$(jq -r '.render|keys|join(",")' "$HIVEGUARD_STATE")"
 check "H: render.schema stays 1" "1" "$(jq -r '.render.schema' "$HIVEGUARD_STATE")"
-check "H: run file keys unchanged" "active,counts,error,finished_epoch,new,ok,rc,roots,schema,stamp,started_epoch,target,unseen" \
+check "H: run file keys unchanged" "active,counts,error,finished_epoch,new,ok,rc,roots,schema,stamp,started_epoch,target,unseen,vuln_db" \
   "$(jq -r 'keys|join(",")' "$HIVEGUARD_RUN")"
 check "H: no .tmp left" "0" "$(ls "$HOME/.hiveguard" | grep -c '\.tmp$')"
 

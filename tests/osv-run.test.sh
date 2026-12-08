@@ -115,7 +115,7 @@ check "run file: roots aggregate for the project root" "active 3 1 0" \
   "$(jq -r --arg r "$T/proj/app" '.roots[$r] | "\(.status) \(.active_vulns) \(.crit_pkgs) \(.acked_vulns)"' "$HIVEGUARD_RUN" 2>/dev/null)"
 check "run file: counts identical to the state file's" "same" \
   "$([ "$(jq -cS .counts "$HIVEGUARD_RUN" 2>/dev/null)" = "$(jq -cS .counts "$HIVEGUARD_STATE")" ] && echo same || echo differ)"
-check "run file: exactly the documented keys" "active,counts,error,finished_epoch,new,ok,rc,roots,schema,stamp,started_epoch,target,unseen" \
+check "run file: exactly the documented keys" "active,counts,error,finished_epoch,new,ok,rc,roots,schema,stamp,started_epoch,target,unseen,vuln_db" \
   "$(jq -r 'keys|join(",")' "$HIVEGUARD_RUN" 2>/dev/null)"
 check "no leftover .tmp next to the run file" "absent" \
   "$([ -e "$HIVEGUARD_RUN.tmp" ] && echo present || echo absent)"

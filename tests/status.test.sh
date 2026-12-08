@@ -106,7 +106,7 @@ check "core facts" "1 true git false null true 4 2 lodash true" \
   "$(jq -r '.schema, (.hiveguard.version|length > 0), .hiveguard.method, .scan.running, .scan.pid, .scan.last.ok, .attention_ids, (.attention|length), .attention[0].pkg, .attention[0].crit' <<<"$S" | row)"
 check "version has no (brew) suffix" 0 "$(jq -r '.hiveguard.version' <<<"$S" | grep -c 'brew')"
 check "now_epoch is current" true "$(jq --argjson n "$NOW" '(.now_epoch - $n) | (. >= 0 and . < 60)' <<<"$S")"
-check "scan.last keys" "counts error finished_epoch ok rc stamp started_epoch target" \
+check "scan.last keys" "counts error finished_epoch ok rc stamp started_epoch target vuln_db" \
   "$(jq -r '.scan.last|keys|join(" ")' <<<"$S")"
 check "scan.last.counts verbatim" 4 "$(jq -r '.scan.last.counts.active.vulns' <<<"$S")"
 check "second entry: fast-uri, 3 open, 0 acked" "fast-uri 3 0" \
@@ -308,7 +308,7 @@ cat > "$HIVEGUARD_MANUAL_SCAN" <<EOF
  "ok":true,"rc":1,"folders":[{"path":"$T/proj/app","rc":1}],"counts":{"folders":1,"with_findings":1,"no_sources":0},"extra":"ignored"}
 EOF
 M="$(st)"
-check "manual_scan keys" "counts finished_epoch ok rc scope stamp started_epoch target" "$(jq -r '.manual_scan|keys|join(" ")' <<<"$M")"
+check "manual_scan keys" "counts finished_epoch ok rc scope stamp started_epoch target vuln_db" "$(jq -r '.manual_scan|keys|join(" ")' <<<"$M")"
 check "manual_scan values" "project $T/proj/app $((NOW-60)) $((NOW-50)) true 1 1 1 0" \
   "$(jq -r '.manual_scan | .scope, .target, .started_epoch, .finished_epoch, .ok, .rc, .counts.folders, .counts.with_findings, .counts.no_sources' <<<"$M" | row)"
 check "manual_scan: schema still 1" 1 "$(jq -r '.schema' <<<"$M")"
@@ -350,7 +350,7 @@ check "manual_scan: float epoch → null" null "$(st | jq -c '.manual_scan')"
 jq '.ok="true"' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
 check "manual_scan: string ok → null" null "$(st | jq -c '.manual_scan')"
 jq 'del(.counts.no_sources)' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
-check "manual_scan: counts missing a key → counts null, rest present" "global true 0 null 8" \
+check "manual_scan: counts missing a key → counts null, rest present" "global true 0 null 9" \
   "$(st | jq -r '.manual_scan | .scope, .ok, .rc, .counts, (keys|length)' | row)"
 check "plain: counts missing a key → line still shown" "Last manual check (hiveguard scan): global installs — s — no known issues" \
   "$("$HV" status | grep '^Last manual check')"
@@ -362,13 +362,45 @@ check "manual_scan: counts not an object → counts null" "true null" "$(st | jq
 jq '.ok=false | .rc=2' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
 check "manual_scan: failed check drops counts" "false null" "$(st | jq -r '.manual_scan | .ok, .counts' | row)"
 jq '.extra="x" | .counts.more=1' <<<"$VALID" > "$HIVEGUARD_MANUAL_SCAN"
-check "manual_scan: extra keys not passed through" "counts finished_epoch ok rc scope stamp started_epoch target|folders no_sources with_findings" \
+check "manual_scan: extra keys not passed through" "counts finished_epoch ok rc scope stamp started_epoch target vuln_db|folders no_sources with_findings" \
   "$(st | jq -r '.manual_scan | (keys|join(" ")), (.counts|keys|join(" "))' | paste -sd'|' -)"
 printf '{broken' > "$HIVEGUARD_MANUAL_SCAN"
 check "manual_scan: garbage file → null" "null true" "$(st | jq -c '.manual_scan, has("manual_scan")' | row)"
 check "plain: garbage manual file → no human line" 0 "$("$HV" status | grep -c '^Last manual check')"
 printf '[1,2]' > "$HIVEGUARD_MANUAL_SCAN"
 check "manual_scan: not an object → null" null "$(st | jq -c '.manual_scan')"
+rm -f "$HIVEGUARD_MANUAL_SCAN" "$T/m.json"
+
+# --- which OSV database answered: online, or the local copy (vuln_db) --------
+cp "$HIVEGUARD_RUN" "$T/rdb.bak"
+check "vuln_db: a run file without it reads as online" '{"source":"online","local_copy_epoch":null}' \
+  "$(st | jq -c '.scan.last.vuln_db')"
+E3=$((NOW - 3 * 86400)); D3="$(date -r "$E3" '+%Y-%m-%d')"
+jq --argjson e "$E3" '.vuln_db={source:"local_copy",local_copy_epoch:$e}' "$T/rdb.bak" > "$HIVEGUARD_RUN"
+check "vuln_db: the local copy is passed on" "{\"source\":\"local_copy\",\"local_copy_epoch\":$E3}" \
+  "$(st | jq -c '.scan.last.vuln_db')"
+check "plain: the daily line names the local copy and its age" \
+  "Last scan: x — ok — 1 project(s) with problems, 1 critical — checked against a local copy of the OSV database from $D3, 3 days old" \
+  "$("$HV" status | head -n1)"
+check "plain: a 3-day-old copy leaves protection alone" "$(grep '^Protection:' <<<"$P0")" "$("$HV" status | grep '^Protection:')"
+E10=$((NOW - 10 * 86400))
+jq --argjson e "$E10" '.vuln_db={source:"local_copy",local_copy_epoch:$e}' "$T/rdb.bak" > "$HIVEGUARD_RUN"
+check "plain: a 10-day-old copy is a protection problem" 1 \
+  "$("$HV" status | grep '^Protection: NOT WORKING' | grep -c 'local copy of the OSV database 10 days old')"
+jq '.vuln_db={source:"local_copy",local_copy_epoch:"x"}' "$T/rdb.bak" > "$HIVEGUARD_RUN"
+check "vuln_db: a damaged field reads as online" online "$(st | jq -r '.scan.last.vuln_db.source')"
+jq '.ok=false | .rc=127 | .counts=null | .vuln_db=null' "$T/rdb.bak" > "$HIVEGUARD_RUN"
+check "vuln_db: null for a failed scan, key present" "null true" "$(st | jq -c '.scan.last.vuln_db, (.scan.last|has("vuln_db"))' | row)"
+cp "$T/rdb.bak" "$HIVEGUARD_RUN"; rm -f "$T/rdb.bak"
+jq -n --argjson e "$E3" '{scope:"project",target:"/p",started_epoch:1,finished_epoch:2,stamp:"s",ok:true,rc:0,
+  counts:{folders:1,with_findings:0,no_sources:0},vuln_db:{source:"local_copy",local_copy_epoch:$e}}' > "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: the local copy is passed on" "local_copy $E3" "$(st | jq -r '.manual_scan.vuln_db | .source, .local_copy_epoch' | row)"
+check "plain: the manual line names the local copy" \
+  "Last manual check (hiveguard scan): /p — s — no known issues — checked against a local copy of the OSV database from $D3, 3 days old" \
+  "$("$HV" status | grep '^Last manual check')"
+jq 'del(.vuln_db)' "$HIVEGUARD_MANUAL_SCAN" > "$T/m.json"; cp "$T/m.json" "$HIVEGUARD_MANUAL_SCAN"
+check "manual_scan: a record without it reads as online" '{"source":"online","local_copy_epoch":null}' \
+  "$(st | jq -c '.manual_scan.vuln_db')"
 rm -f "$HIVEGUARD_MANUAL_SCAN" "$T/m.json"
 
 # --- arguments, help, dispatcher ---------------------------------------------

@@ -62,6 +62,9 @@ Types: `int` = JSON integer, `number` = JSON number, `epoch` = int Unix seconds.
 | `scan.last.counts.active.crit` | int | no | Critical packages in that block (same for `acked.crit`). |
 | `scan.last.counts.new_vulns` | int | no | Advisory ids new since the previous scan (the report's "new since last scan"). |
 | `scan.last.counts.resolved_vulns` | int | no | Advisory ids gone since the previous scan. |
+| `scan.last.vuln_db` | object | yes | Which OSV database answered the scan. `null` when `ok` is false. A run file written before this field (or with a damaged one) reads as `{"source":"online","local_copy_epoch":null}`. |
+| `scan.last.vuln_db.source` | string | no | `online` (OSV's online API, the normal case) \| `local_copy`: the API refused this address or could not be reached, and the scan was checked against the local copy of the OSV database in `~/.hiveguard/osv-db` (`HIVEGUARD_OSV_DB`) instead. Advisories published after the copy's date are not covered: never present such a result as equal to an online one. |
+| `scan.last.vuln_db.local_copy_epoch` | epoch | yes | When `source` is `local_copy`: when that copy was downloaded (the oldest database file of the copy when it was used as is); `null` for `online`. `hiveguard status` says "checked against a local copy of the OSV database from <date>", and reports protection as not working when the copy is more than 7 days old. |
 | `manual_scan` | object | yes | The last manual check — the last `hiveguard scan` (`bin/deps-audit`) that reached the scanner — from `manual-scan.json` (`HIVEGUARD_MANUAL_SCAN`, default `~/.hiveguard/manual-scan.json`). `null` when the file is absent, not a JSON object, or a damaged record: a record with a missing or mistyped field reads as `manual_scan: null` (`scope` must be `project` or `global`; `target` and `stamp` strings; `started_epoch`, `finished_epoch` and `rc` integers; `ok` a boolean). Only the fields below are passed on; other keys in the file are dropped. It is **not** the daily scan: it never fills `scan.last` and never counts for protection. |
 | `manual_scan.scope` | string | no | `project` (one folder) or `global` (global installs: `npm -g`, uv tools). |
 | `manual_scan.target` | string | no | The checked folder as an absolute path, or `global installs` for `--global`. |
@@ -74,6 +77,9 @@ Types: `int` = JSON integer, `number` = JSON number, `epoch` = int Unix seconds.
 | `manual_scan.counts.folders` | int | no | Folders the scanner checked (1 for a project; up to 2 for `--global`). |
 | `manual_scan.counts.with_findings` | int | no | Of those, folders where the scanner reported vulnerabilities (exit 1). |
 | `manual_scan.counts.no_sources` | int | no | Of those, folders with no package sources (exit 128). |
+| `manual_scan.vuln_db` | object | yes | Same shape and meaning as `scan.last.vuln_db`: `local_copy` when any folder was checked against the local copy of the OSV database, with the oldest copy date used; `null` when `ok` is false; a record without it reads as `online`. |
+| `manual_scan.vuln_db.source` | string | no | `online` \| `local_copy`, as `scan.last.vuln_db.source`. |
+| `manual_scan.vuln_db.local_copy_epoch` | epoch | yes | As `scan.last.vuln_db.local_copy_epoch`. |
 | `attention` | array of object | no | Findings that need the user: the run's `unseen` entries (new findings carried over until the report is opened) with each advisory id classified against the ack store (`HIVEGUARD_ACKS`, v1 or v2) by the same rule as the report — see "Ack rule". Entries with no open id are dropped. Sorted by severity rank descending — CRIT (≥ 9), HIGH (≥ 7), no score (`sev` 0 / unknown), MED (≥ 4), LOW — then `sev` descending, then `project`, then `pkg` (the report's order; since 1.8.1 — before, unscored entries came last). `[]` when there is no run. |
 | `attention[].src` | string | no | The manifest/lockfile path the finding came from. |
 | `attention[].root` | string | no | The project root the finding belongs to. |
@@ -142,10 +148,10 @@ reflected by the next `status` call, no rescan needed.
  "scan":{"running":false,"pid":null,"last":{"ok":true,"rc":1,"error":null,"started_epoch":1791392770,
    "finished_epoch":1791392800,"stamp":"2026-10-07 10:00","target":"/Users/mh/Projects",
    "counts":{"active":{"projects":1,"pkgs":2,"vulns":4,"crit":1},"acked":{"projects":0,"pkgs":0,"vulns":0,"crit":0},
-             "new_vulns":4,"resolved_vulns":0}}},
+             "new_vulns":4,"resolved_vulns":0},"vuln_db":{"source":"online","local_copy_epoch":null}}},
  "manual_scan":{"scope":"project","target":"/Users/mh/Projects/x/app","started_epoch":1791399000,
    "finished_epoch":1791399012,"stamp":"2026-10-07 11:50","ok":true,"rc":1,
-   "counts":{"folders":1,"with_findings":1,"no_sources":0}},
+   "counts":{"folders":1,"with_findings":1,"no_sources":0},"vuln_db":{"source":"online","local_copy_epoch":null}},
  "attention":[{"src":"/Users/mh/Projects/x/app/package-lock.json","root":"/Users/mh/Projects/x/app","project":"x/app",
    "pkg":"lodash","version":"4.17.20","eco":"npm","sev":9.1,"crit":true,"fix":"4.17.21",
    "ids_open":["GHSA-…"],"ids_acked":[],"anchor":"f-3f2a9c1d0b7e","project_anchor":"p-9a1b2c3d4e5f"}],
@@ -173,3 +179,4 @@ reflected by the next `status` call, no rescan needed.
 | 1 | 2026-12 | additive: `shell_guard` (`connected`, `profile`) — is the shell guard connected to the shell profile |
 | 1 | 2026-12 | additive: `update` (`installed`, `latest`, `checked_epoch`, `available`) — the update reminder |
 | 1 | 2026-12 | additive: `manual_scan` (`scope`, `target`, `started_epoch`, `finished_epoch`, `stamp`, `ok`, `rc`, `counts`) — the last `hiveguard scan`, shown apart from the daily scan |
+| 1 | 2026-12 | additive: `vuln_db` (`source`, `local_copy_epoch`) in the daily scan and the last manual check — a scan checked against the local copy of the OSV database when the online API could not be used |
