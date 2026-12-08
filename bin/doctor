@@ -11,7 +11,8 @@
 # configure` has run, from ~/.hiveguard/configured), PATH shadowing, ~/bin leftovers, the launchd
 # daily-scan agent, the shell guard, hiveguard's list of compromised packages
 # (folder, downloaded data and its age, jq, a canary), folder markers, strict
-# mode, and prerequisites. Each line is
+# mode, prerequisites, AI agents' rules, and which of the package managers'
+# own supply-chain protections are on (information only). Each line is
 # ✓ (healthy) / ! (worth noting) / ✖ (broken); a plain run exits non-zero if any
 # ✖ is present, so it is scriptable. --quiet is read-only (not combinable with
 # --fix) and prints nothing but that one verdict word on stdout; its exit code
@@ -572,6 +573,28 @@ if [ -n "$AG_LINES" ] && [ "$QUIET" -ne 1 ]; then
 $AG_LINES
 EOF
   case "$AG_LINES" in *"has no hiveguard rules"*|*outdated*) remedy "optional: hiveguard agents add" ;; esac
+fi
+
+# ── 10. package managers' own protections (bin/pm-protections.sh) ──────────
+# Information only: settings are read, never changed; an off protection is a
+# note, never a warning, so the verdict and the exit code do not depend on it.
+# Skipped under --quiet (it would only cost time: notes change nothing there).
+if [ "$QUIET" -ne 1 ]; then
+  # shellcheck source=bin/pm-protections.sh
+  . "$BINDIR/pm-protections.sh"
+  PM_LINES="$(hg_pm_doctor_lines)"
+  if [ -n "$PM_LINES" ]; then
+    sec "Package managers' own protections"
+    while IFS="$HG_PM_TAB" read -r pm_l pm_m; do
+      case "$pm_l" in
+        ok) ok "$pm_m" ;;
+        remedy) remedy "$pm_m" ;;
+        *) note "$pm_m" ;;
+      esac
+    done <<EOF
+$PM_LINES
+EOF
+  fi
 fi
 
 # ── summary ─────────────────────────────────────────────────────────────────
