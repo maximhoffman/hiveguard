@@ -10,4 +10,6 @@
 # none, update moves as before and says that release signatures are not checked
 # yet. How to sign a release and rotate the key: docs/releasing.md.
 #
-# release-key: unset
+# Release key since 2026-12-09, fingerprint
+#   SHA256:qAr178qPlnA7AEtCiJXMDVxC2u/rUzTxYP6eYpNVZF0
+hiveguard-release namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGRxkuJ9eSyaNskZGQLHEuWfOkICkD56vU1a4Nuso/ef
