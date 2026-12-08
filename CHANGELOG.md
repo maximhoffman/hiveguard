@@ -17,6 +17,16 @@ adhere to [Semantic Versioning](https://semver.org/).
   nothing. The Homebrew notes after the install now start with it, and
   `hiveguard doctor` (and the health line under `hiveguard help`) names it until it has
   run.
+- **`hiveguard doctor` shows whether your package managers' own protections are
+  on.** npm, pnpm, Yarn and Bun can refuse to run dependencies' install scripts, and
+  npm, pnpm, Yarn, Bun and uv can hold back a version for a while after it is
+  published, which is when most malicious releases are caught and removed. For each of
+  these tools that is installed, a new section lists what is on (✓) and what is off,
+  with the exact command to turn it on; when your version is too old for a setting it
+  says which version you need. Each hint about waiting also names the tool's
+  exception list, so an urgent security fix can still be installed at once. It is
+  information only: doctor never changes these settings, and an off protection is a
+  note that does not turn the health line under `hiveguard help` to a warning.
 
 ### Fixed
 - **`uv add` and `uv remove` now check the project's `uv.lock` first, as `uv sync`

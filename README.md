@@ -52,7 +52,7 @@ Blind spot for **both**: a true zero-day not yet in any database.
 | `hiveguard strict on\|off\|status\|pause\|resume` | **Strict mode** (off by default): a project the daily scan flagged red refuses to run, build, test or install until you fix it or pause it (one project, one hour by default). Terminal-level guard only — it can't stop an IDE Run button, a double-click, Docker Desktop, or a process already running. |
 | `hiveguard agents [status\|add\|text\|remove]` | hiveguard's rules for the AI coding agents on this machine (Claude Code, Codex, Gemini CLI, …): see which have them, add them (one question per agent), print the text, or remove hiveguard's block. A request to the agent, not an enforcement. |
 | `hiveguard configure` | Set hiveguard up on this Mac: download the list of compromised packages, offer to connect the shell guard, add the AI coding agents' rules and schedule the daily scan. The installer's steps without the file part; run it once after `brew install`. Safe to run again. |
-| `hiveguard doctor [--fix]` | Diagnose install/migration health (install method, whether `hiveguard configure` has run on a Homebrew install, PATH shadowing, obsolete `~/bin` links, the launchd agent, the shell guard, prerequisites). `--fix` applies only safe, reversible repairs. |
+| `hiveguard doctor [--fix]` | Diagnose install/migration health (install method, whether `hiveguard configure` has run on a Homebrew install, PATH shadowing, obsolete `~/bin` links, the launchd agent, the shell guard, prerequisites, and whether your package managers' own protections are on). `--fix` applies only safe, reversible repairs. |
 | `hiveguard status [--json]` | Read-only snapshot: last daily scan outcome, last manual check (`hiveguard scan`), new findings still needing attention, and protection health (scheduled? loaded? strict mode on?). `--json` prints the versioned machine-readable contract (`docs/status-json.md`) the companion menu bar app reads. |
 | `hiveguard update` | Self-update: `brew upgrade` under a brew install, or move a source checkout to the latest release + re-run the installer (`--main`: the latest `main`). |
 
@@ -1401,6 +1401,33 @@ hit; a dataset that was never downloaded while downloading is on is ✖, since i
 are not compared with it; with downloading switched off it is only a note), strict mode
 (enabled but the hook not sourced is flagged as broken), and the prerequisites. Each line is ✓ (healthy)
 / ! (worth noting) / ✖ (broken).
+
+**Package managers' own protections.** For each of npm, pnpm, Yarn, Bun and uv that is
+installed, `doctor` also shows whether the package manager's own supply-chain
+protections are on, and the exact command to turn on one that is off:
+
+| Tool | Install scripts of dependencies | New versions wait before they install |
+|---|---|---|
+| npm | `ignore-scripts`; npm 12 runs them only for packages you approve | `min-release-age` (days, npm 11.10 and newer) |
+| pnpm | blocked by default since pnpm 10 (unless `dangerouslyAllowAllBuilds`) | `minimumReleaseAge` (minutes, pnpm 10.16 and newer; 1 day by default since pnpm 11, but soft until you set it: an exact fresh version still installs) |
+| Yarn | `enableScripts` (off by default since Yarn 4.14); Yarn 1: `ignore-scripts` | `npmMinimalAgeGate` (a bare number is minutes; Yarn 4.10 and newer; on by default since 4.15, the default duration varies by version) |
+| Bun | run only for trusted packages (`trustedDependencies`) | `minimumReleaseAge` in `~/.bunfig.toml` (seconds, Bun 1.3 and newer) |
+| uv | — | `exclude-newer` in `~/.config/uv/uv.toml` (a duration such as `"1 day"`: uv 0.9.17 and newer) |
+
+A waiting period also holds back a fresh security fix, so every hint names the tool's
+exception list for an urgent update (`min-release-age-exclude`,
+`minimumReleaseAgeExclude`, `npmPreapprovedPackages`, `minimumReleaseAgeExcludes`,
+`exclude-newer-package`). This section is information only: `doctor` never changes
+these settings (`--fix` included), an off protection is a note and never turns the
+verdict or the health line under `hiveguard help` to a warning, and an older version
+that lacks a setting is named ("needs pnpm ≥ 10.16"). The settings are read without
+network and without installing anything: the version and npm's and pnpm's own
+`config get`, run with a 5-second limit and corepack downloads off, and Yarn's, Bun's
+and uv's user-wide config files. In the worst case, when every tool hangs until its
+limit, the section adds about 50 seconds to `doctor`. Only your user-wide settings are read; a project's own
+config can differ. A tool whose answer cannot be read gets one line, "could not read
+<tool> settings"; a tool that is not installed is not mentioned. pip is not covered: it
+has no comparable setting worth a machine-wide default.
 
 `--fix` only ever performs **safe, reversible** repairs: it removes obsolete `~/bin`
 symlinks that hiveguard itself created (the retired standalone command names and the `hg`
