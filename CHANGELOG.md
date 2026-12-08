@@ -6,6 +6,28 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **`hiveguard configure`: the setup step for a Homebrew install.** `brew install
+  hiveguard` only puts the files in place: Homebrew cannot write to your home folder, so
+  the list of compromised packages was never downloaded, the shell guard was not
+  connected, and nobody asked about the AI coding agents' rules or the daily scan. Run
+  `hiveguard configure` once after installing: it does all of that with the same
+  questions and flags as `./install.sh`, and links nothing into `~/bin`. Running it
+  again is safe; what is set up already is left as it is, and `brew upgrade` still asks
+  nothing. The Homebrew notes after the install now start with it, and
+  `hiveguard doctor` (and the health line under `hiveguard help`) names it until it has
+  run.
+
+### Fixed
+- **`uv add` and `uv remove` now check the project's `uv.lock` first, as `uv sync`
+  does, because they install it too.** By default both update the lock and then
+  install the project's environment from it, every locked package included. Before,
+  the shell guard checked only the packages `uv add` named and nothing for
+  `uv remove`, so a listed package already in the lock was installed. Now a listed
+  entry stops them before uv runs (exit 2), with the same lines as `uv sync`. Not
+  checked where uv neither locks nor installs: `--no-sync`, `--frozen`, `--script`,
+  and `UV_NO_SYNC` / `UV_FROZEN` set.
+
 ### Security
 - **`hiveguard update` checks that a release is really hiveguard's before it
   moves a git install to it.** Release tags are now signed with a dedicated
@@ -20,16 +42,6 @@ adhere to [Semantic Versioning](https://semver.org/).
   signatures are not checked yet" and `hiveguard doctor` shows a note.
   `hiveguard update --main` follows main commits, which are not signed, and
   says so. Homebrew installs are unchanged (the formula's checksum).
-
-### Fixed
-- **`uv add` and `uv remove` now check the project's `uv.lock` first, as `uv sync`
-  does, because they install it too.** By default both update the lock and then
-  install the project's environment from it, every locked package included. Before,
-  the shell guard checked only the packages `uv add` named and nothing for
-  `uv remove`, so a listed package already in the lock was installed. Now a listed
-  entry stops them before uv runs (exit 2), with the same lines as `uv sync`. Not
-  checked where uv neither locks nor installs: `--no-sync`, `--frozen`, `--script`,
-  and `UV_NO_SYNC` / `UV_FROZEN` set.
 
 ## [1.12.1] - 2026-12-08
 

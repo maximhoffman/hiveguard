@@ -19,8 +19,10 @@ class Hiveguard < Formula
   def install
     # Ship the whole toolkit into libexec, preserving the bin/ layout the
     # dispatcher expects (it resolves siblings by path and its repo root as
-    # the parent of its own directory).
-    libexec.install "bin", "share", "launchd", "README.md", "LICENSE"
+    # the parent of its own directory). install.sh is there for
+    # `hiveguard configure`, which runs its setup steps (the sandbox here
+    # cannot write to $HOME, and `brew upgrade` asks nothing).
+    libexec.install "bin", "share", "launchd", "install.sh", "README.md", "LICENSE"
 
     # Install-method marker + version, read by `hiveguard version`, doctor, and
     # the brew-aware `hiveguard update`.
@@ -36,44 +38,26 @@ class Hiveguard < Formula
 
   def caveats
     <<~EOS
-      The daily scan is NOT scheduled automatically. Turn it on — you choose the
-      time and name the folders to scan (there is no whole-home default):
-        hiveguard schedule on --hour 10 ~/Projects
-
-      Catch-up: if your Mac is asleep or off at the scheduled time, the scan runs
-      at the next wake or startup instead.
+      One step left — run:
+          hiveguard configure
+        It downloads hiveguard's list of compromised packages, offers to connect the
+        shell guard, to add hiveguard's rules to your AI coding agents, and to
+        schedule the daily scan. `hiveguard doctor` reminds you until it has run.
 
       Before `brew uninstall hiveguard`, run `hiveguard schedule off` and
-      `hiveguard mark clear` — the launchd agent is not managed by brew services,
-      and the Finder tags/state hiveguard placed on flagged folders would
-      otherwise survive too. `hiveguard doctor` flags this (and other install
-      issues).
+      `hiveguard mark clear`: the daily-scan agent and the Finder tags are not
+      managed by Homebrew.
 
-      Migrating from the git install? Run:
-        hiveguard doctor --fix
-      to remove the old ~/bin symlinks and any stale launchd agent. Your
-      ~/.hiveguard data (acks, cache, reports) carries over untouched.
+      Migrating from the git install? `hiveguard doctor --fix` removes the old
+      ~/bin links and a stale daily-scan agent; ~/.hiveguard carries over.
+
+      Strict mode (off by default; `hiveguard strict on`) makes a project the
+      daily scan flagged red refuse to run or build in the terminal. It cannot
+      stop an IDE Run button or a process that is already running.
 
       Optional extras:
         brew install gh                 # richer `hiveguard brew` changelogs
         brew install terminal-notifier  # desktop alerts on findings
-
-      The shell guard checks npm, pnpm, yarn, bun, pip, go and cargo installs
-      typed in the terminal against hiveguard's list of compromised packages
-      (~/.hiveguard/compromised; fill it with: hiveguard list update). To
-      enable it, add to ~/.zshrc:
-        source "#{opt_libexec}/bin/hiveguard-guard.sh"
-      An existing line that sources bumblebee-guard.sh keeps working.
-
-      Want a terminal reminder when you cd into a project hiveguard flagged?
-      Add the line `hiveguard mark hook` prints to ~/.zshrc the same way.
-
-      Strict mode (off by default) makes a project the daily scan flagged red refuse
-      to run/build/install until you fix it or pause it for a while:
-        hiveguard strict on            # needs the terminal hook line above in ~/.zshrc
-        hiveguard strict pause --for 2h
-      It is a terminal-level guard: it cannot stop an IDE Run button, a double-click,
-      Docker Desktop, or a process that is already running.
     EOS
   end
 

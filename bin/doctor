@@ -7,7 +7,8 @@
 #   hiveguard doctor --fix    # also apply safe, reversible repairs
 #   hiveguard doctor --quiet  # read-only; print one verdict word: fail|warn|ok
 #
-# Checks: install method + version, PATH shadowing, ~/bin leftovers, the launchd
+# Checks: install method + version (a Homebrew install: whether `hiveguard
+# configure` has run, from ~/.hiveguard/configured), PATH shadowing, ~/bin leftovers, the launchd
 # daily-scan agent, the shell guard, hiveguard's list of compromised packages
 # (folder, downloaded data and its age, jq, a canary), folder markers, strict
 # mode, and prerequisites. Each line is
@@ -128,7 +129,13 @@ case "$METHOD" in
   brew)
     v="$(awk -F= '/^version=/{print $2; exit}' "$REPO/VERSION" 2>/dev/null)"
     ok "installed via Homebrew — version ${v:-unknown}"
-    ok "libexec: $REPO" ;;
+    ok "libexec: $REPO"
+    # brew install runs none of the installer's steps; `hiveguard configure`
+    # does, and records it in ~/.hiveguard/configured (so does install.sh).
+    if [ ! -f "$HOME/.hiveguard/configured" ]; then
+      warn "hiveguard configure has not been run — the list of compromised packages, the shell guard, AI agents' rules and the daily scan are not set up"
+      remedy "hiveguard configure"
+    fi ;;
   git)
     v="$(git -C "$REPO" describe --tags --always --dirty 2>/dev/null || git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)"
     ok "installed from a git clone — version $v"
@@ -329,7 +336,8 @@ wire_manual() {  # the lines to add by hand
   while IFS= read -r l; do remedy "    $l"; done <<EOW
 $wire_lines
 EOW
-  [ "$METHOD" = brew ] || remedy "or let the installer add them:  $REPO/install.sh --wire-shell"
+  if [ "$METHOD" = brew ]; then remedy "or let hiveguard add them:  hiveguard configure --wire-shell"
+  else remedy "or let the installer add them:  $REPO/install.sh --wire-shell"; fi
 }
 case "$HG_WIRE_STATE" in
   connected)
