@@ -55,6 +55,77 @@ install_method() {
   fi
 }
 
+# -- release signatures (update, git installs) --------------------------------
+# share/release-signers is git's allowed-signers file for release tags. A key
+# line is any line that is neither blank nor a comment.
+SIGNERS="$REPO/share/release-signers"
+signers_have_key() { [ -f "$SIGNERS" ] && grep -Eq '^[[:space:]]*[^#[:space:]]' "$SIGNERS"; }
+
+# verify_release <X.Y.Z> <tag ref> <commit>: run BEFORE the clone moves. The tag
+# must be an annotated tag named exactly vX.Y.Z inside the object (a signed older
+# tag re-pointed under a newer name is refused), pointing straight at <commit>,
+# and carry an SSH signature by a key in THIS copy's release-signers, i.e. the
+# installed copy's file as it is now, never the fetched release's: a release
+# can never vouch for itself. Prints why and returns 1 otherwise. No key in
+# this copy yet: one line, return 0 (the check starts with the first signed
+# release). git picks the verifier from the LAST "-----BEGIN … -----" marker in
+# the tag, not from gpg.format (which only chooses how to sign), so a PGP or
+# X.509 block would go to the user's gpg/gpgsm: the last marker must be the SSH
+# one, and every gpg/x509 program is /usr/bin/false. The -c values win over the
+# user's and the clone's git config, so neither can swap the signers file, a
+# verifier program or the trust level.
+verify_release() {
+  local rel="$1" ref="$2" commit="$3" obj hdr kg tmp="" vout vrc h_obj h_type h_tag
+  if ! signers_have_key; then
+    echo "  release signatures are not checked yet (no release key in this copy)"
+    return 0
+  fi
+  local report="nothing was changed; do not move the clone by hand, report it: https://github.com/maximhoffman/hiveguard/issues"
+  obj="$(git -C "$REPO" rev-parse --verify --quiet "$ref" 2>/dev/null)" || obj=""
+  if [ -z "$obj" ] || [ "$(git -C "$REPO" cat-file -t "$obj" 2>/dev/null)" != tag ]; then
+    echo "⚠ release v$rel is not signed by hiveguard's release key — $report" >&2
+    echo "  (v$rel is a lightweight tag, which carries no signature)" >&2
+    return 1
+  fi
+  # the tag object's header, up to the first blank line: object, type, tag, tagger
+  hdr="$(git -C "$REPO" cat-file tag "$obj" 2>/dev/null | awk 'NF == 0 { exit } { print }')"
+  h_obj="$(printf '%s\n' "$hdr" | sed -n 's/^object //p' | head -n1)"
+  h_type="$(printf '%s\n' "$hdr" | sed -n 's/^type //p' | head -n1)"
+  h_tag="$(printf '%s\n' "$hdr" | sed -n 's/^tag //p' | head -n1)"
+  if [ "$h_tag" != "v$rel" ] || [ "$h_type" != commit ] || [ "$h_obj" != "$commit" ]; then
+    echo "⚠ the tag named v$rel was made as ${h_tag:-a tag with no name}, not as release v$rel — $report" >&2
+    return 1
+  fi
+  # only an SSH signature: the last signature marker decides which verifier runs
+  local last_mark
+  last_mark="$(git -C "$REPO" cat-file tag "$obj" 2>/dev/null | LC_ALL=C grep -E '^-----BEGIN [A-Z0-9 ]+-----' | tail -n1)"
+  if [ "$last_mark" != "-----BEGIN SSH SIGNATURE-----" ]; then
+    echo "⚠ release v$rel is not signed by hiveguard's release key — $report" >&2
+    echo "  (the tag carries ${last_mark:+a signature of another kind: $last_mark}${last_mark:-no signature})" >&2
+    return 1
+  fi
+  # the system ssh-keygen (macOS: /usr/bin, SIP-protected), not whichever one
+  # comes first on PATH: a shim there could answer "Good signature" for anything
+  kg=/usr/bin/ssh-keygen; [ -x "$kg" ] || kg=ssh-keygen
+  if ! tmp="$(mktemp "${TMPDIR:-/tmp}/hiveguard-signers.XXXXXX")" || ! cp "$SIGNERS" "$tmp"; then
+    echo "⚠ could not copy the release key file to a temp file — nothing was changed; resolve it manually in $REPO" >&2
+    [ -n "$tmp" ] && rm -f "$tmp"
+    return 1
+  fi
+  vrc=0
+  vout="$(git -C "$REPO" -c gpg.format=ssh -c gpg.ssh.program="$kg" \
+    -c gpg.program=/usr/bin/false -c gpg.openpgp.program=/usr/bin/false -c gpg.x509.program=/usr/bin/false \
+    -c gpg.ssh.allowedSignersFile="$tmp" -c gpg.ssh.revocationFile=/dev/null \
+    -c gpg.minTrustLevel=fully verify-tag "$obj" 2>&1)" || vrc=$?
+  rm -f "$tmp"
+  if [ "$vrc" -ne 0 ]; then
+    echo "⚠ release v$rel is not signed by hiveguard's release key — $report" >&2
+    [ -n "$vout" ] && printf '%s\n' "$vout" | sed 's/^/    /' >&2
+    return 1
+  fi
+  echo "  release v$rel is signed by hiveguard's release key"
+}
+
 cmd="${1:-help}"; [ $# -gt 0 ] && shift || true
 
 case "$cmd" in
@@ -129,7 +200,10 @@ A git clone is moved forward only: on a branch it is fast-forwarded to the
 release tag; with a detached HEAD the release is checked out detached. A
 clone already ahead of the latest release (it follows main) stays where it
 is. Local changes, or commits the release does not contain: nothing is
-moved; resolve them in the clone first. A Homebrew install runs
+moved; resolve them in the clone first. Before it moves, the release tag
+must carry an SSH signature by a key in share/release-signers of the copy
+installed now (not the one just fetched); otherwise nothing is moved.
+Commits on main are not signature-checked. A Homebrew install runs
 `brew upgrade hiveguard`. Installer flags (--wire-shell, --no-agent, …) are
 passed on.
 EOF
@@ -146,6 +220,7 @@ EOF
     fi
     if [ "$upd_main" = 1 ]; then
       echo "🐝 Updating hiveguard to the latest main ($REPO)"
+      echo "  commits on main are not signature-checked; only releases are (hiveguard update without --main)"
       if ! git -C "$REPO" pull --ff-only; then
         echo "⚠ git pull could not fast-forward — resolve it manually in $REPO" >&2; exit 1
       fi
@@ -154,8 +229,13 @@ EOF
       if [ -n "$(git -C "$REPO" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
         echo "⚠ the clone has local changes, so it was not moved — resolve it manually in $REPO" >&2; exit 1
       fi
-      if ! git -C "$REPO" fetch --quiet --tags; then
-        echo "⚠ git fetch failed (network?) — nothing was changed; resolve it manually in $REPO" >&2; exit 1
+      # git's own lines say which: e.g. "! [rejected] v1.11.0 -> v1.11.0
+      # (would clobber existing tag)" when the remote re-pointed a release tag
+      # (no --quiet: it hides that line; the output is shown only on failure)
+      if ! fetch_err="$(git -C "$REPO" fetch --tags 2>&1 >/dev/null)"; then
+        echo "⚠ git fetch failed (network, or a tag on the remote was changed) — nothing was changed; resolve it manually in $REPO" >&2
+        [ -n "$fetch_err" ] && printf '%s\n' "$fetch_err" | sed 's/^/    /' >&2
+        exit 1
       fi
       rel="$(git -C "$REPO" tag -l 'v*' | "$BIN/release-check" pick)"
       if [ -z "$rel" ]; then
@@ -176,8 +256,11 @@ EOF
         echo "✓ this clone is ahead of release $rel (it follows main), so it stays where it is"
         echo "  for the latest main: hiveguard update --main"
       elif git -C "$REPO" merge-base --is-ancestor "$head_c" "$rel_c"; then
+        # the only branch that moves the clone: verify the release first, and
+        # then move to exactly the commit that was verified
+        verify_release "$rel" "$rel_ref" "$rel_c" || exit 1
         if git -C "$REPO" symbolic-ref -q HEAD >/dev/null; then
-          git -C "$REPO" merge --ff-only --quiet "$rel_ref" \
+          git -C "$REPO" merge --ff-only --quiet "$rel_c" \
             || { echo "⚠ could not fast-forward to release $rel — resolve it manually in $REPO" >&2; exit 1; }
         else
           git -C "$REPO" checkout --quiet --detach "$rel_c" \

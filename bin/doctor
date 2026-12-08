@@ -139,7 +139,14 @@ case "$METHOD" in
   git)
     v="$(git -C "$REPO" describe --tags --always --dirty 2>/dev/null || git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)"
     ok "installed from a git clone — version $v"
-    ok "repo: $REPO" ;;
+    ok "repo: $REPO"
+    # hiveguard update verifies release tags against share/release-signers
+    # (any line neither blank nor a comment is a key); none yet → a note
+    if [ -f "$REPO/share/release-signers" ] && grep -Eq '^[[:space:]]*[^#[:space:]]' "$REPO/share/release-signers"; then
+      ok "release signatures: hiveguard update checks them (release key in share/release-signers)"
+    else
+      note "release signatures not checked yet: this copy has no release key, so hiveguard update moves to a release without checking its signature"
+    fi ;;
   *)
     warn "cannot tell how hiveguard was installed (no VERSION file, no .git in $REPO)"
     remedy "reinstall from a clean clone, or via Homebrew once the formula ships" ;;

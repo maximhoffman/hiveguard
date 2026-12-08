@@ -338,7 +338,10 @@ upd() {  # clone [args…] → OUT, RC; fresh HOME for each
   # UPD_STUBS: another stub folder; UPD_SEED: an installed-version already there
   export HOME="$SB/uh.${c##*/}"; sb_rm "$HOME"; mkdir -p "$HOME/.hiveguard"
   [ -n "${UPD_SEED:-}" ] && printf '%s\n' "$UPD_SEED" > "$HOME/.hiveguard/installed-version"
-  OUT="$(SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin PATH="${UPD_STUBS:-$SB/ustubs}:$SB/usys" HIVEGUARD_COMPROMISED_DOWNLOAD=0 \
+  # UPD_GITCONFIG: the user's own ~/.gitconfig for this run (else none)
+  local gcg=/dev/null
+  [ -n "${UPD_GITCONFIG:-}" ] && { printf '%s\n' "$UPD_GITCONFIG" > "$HOME/.gitconfig"; gcg="$HOME/.gitconfig"; }
+  OUT="$(GIT_CONFIG_GLOBAL="$gcg" SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin PATH="${UPD_STUBS:-$SB/ustubs}:$SB/usys" HIVEGUARD_COMPROMISED_DOWNLOAD=0 \
     HIVEGUARD_INSTALL_SEARCH_DIRS="$SB/uempty" HIVEGUARD_CONFIG="$HOME/.hiveguard/config" \
     "$c/bin/hiveguard" update --no-agent --no-strict --no-wire-shell "$@" </dev/null 2>&1)"; RC=$?
 }
@@ -349,6 +352,8 @@ check "U1 update: exit 0" 0 "$RC"
 check "U1 update: moved to the latest release v1.11.0" "$(sha "$C" v1.11.0)" "$(sha "$C" HEAD)"
 check "U1 update: still on branch main (fast-forward)" "main" "$(git -C "$C" symbolic-ref --short -q HEAD)"
 check "U1 update: says which release" 1 "$(grep -c "release 1.11.0" <<<"$OUT")"
+check "U1 no release-signers file: one 'not checked yet' line" 1 \
+  "$(grep -cxF "  release signatures are not checked yet (no release key in this copy)" <<<"$OUT")"
 check "U1 update: installed version recorded" "1.11.0" "$(cat "$HOME/.hiveguard/installed-version" 2>/dev/null)"
 printf '1.11.0 %s\n' "$NOW" > "$HOME/.hiveguard/latest-release"
 REM="$(script -q /dev/null /bin/bash --noprofile --norc -i -c ". '$C/bin/hiveguard-guard.sh'" </dev/null 2>&1 | tty_clean)"
@@ -443,5 +448,170 @@ mkclone envins v1.10.0
 GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=protocol.ext.allow GIT_CONFIG_VALUE_0=always \
   GIT_CONFIG_KEY_1="url.ext::sh -c $E.uins.sh% #.insteadOf" GIT_CONFIG_VALUE_1="$SB/origin.git" upd "$C"
 check "U13 GIT_CONFIG_COUNT insteadOf → ext::: no command run, updated" "none|0|$(sha "$C" v1.11.0)" "$(gone uins)|$RC|$(sha "$C" HEAD)"
+
+# ── V. release signatures ───────────────────────────────────────────────────
+# Ephemeral ed25519 keys made here: krel (the release key, listed in the
+# installed copy's share/release-signers) and kbad (anyone else). A base
+# upstream: v1.9.0 and v1.10.0, both signed by krel; every clone starts at
+# v1.9.0. Each case adds its own v1.11.0 on top (or a re-pointed tag) in a
+# fresh origin. Signing uses the system ssh-keygen; nothing leaves $SB.
+K="$SB/keys"; mkdir -p "$K"
+ssh-keygen -q -t ed25519 -N '' -C krel -f "$K/krel"
+ssh-keygen -q -t ed25519 -N '' -C kbad -f "$K/kbad"
+signer_line() { printf 'hiveguard-release namespaces="git" %s\n' "$(cut -d' ' -f1,2 "$1")"; }
+stag() {  # repo key tag msg [commit] → a tag signed with key
+  git -C "$1" -c gpg.format=ssh -c user.signingkey="$2.pub" tag -s "$3" -m "$4" ${5:+"$5"}
+}
+NOCHK="  release signatures are not checked yet (no release key in this copy)"
+NOTSIGNED="release v1.11.0 is not signed by hiveguard's release key — nothing was changed"
+VB="$SB/vbase"; git init -q -b main "$VB"
+cp -R "$HG_REPO/bin" "$VB/bin"; cp "$HG_REPO/install.sh" "$VB/"; mkdir -p "$VB/share"
+{ cat "$HG_REPO/share/release-signers"; signer_line "$K/krel.pub"; } > "$VB/share/release-signers"
+( cd "$VB" && git add -A && git commit -q -m s0 ) && stag "$VB" "$K/krel" v1.9.0 r9
+( cd "$VB" && echo a > note && git add note && git commit -q -m s1 ) && stag "$VB" "$K/krel" v1.10.0 r10
+vorigin() {  # name → $VU (a work upstream from the base) and $VO (its bare origin, made by vpub)
+  VU="$SB/vu.$1"; sb_rm "$VU"; git clone -q "$VB" "$VU"
+  ( cd "$VU" && git fetch -q --tags && echo "$1" >> note && git commit -q -am "rel $1" )
+}
+vpub() { VO="$SB/vo.$1.git"; sb_rm "$VO"; git clone -q --bare "$VU" "$VO"; }
+vclone() {  # name → $C at v1.9.0, cloned from $VO
+  C="$SB/vc.$1"; sb_rm "$C"; git clone -q "$VO" "$C"; git -C "$C" reset -q --hard v1.9.0
+}
+# the shipped file: the "release-key: unset" marker is there exactly when it
+# has no key line (stays true once the key is added and the marker removed)
+v_keys="$(grep -cE '^[[:space:]]*[^#[:space:]]' "$HG_REPO/share/release-signers")"
+v_mark="$(grep -cx '# release-key: unset' "$HG_REPO/share/release-signers")"
+check "V0 shipped share/release-signers: unset marker ⇔ no key line" "$([ "$v_keys" -eq 0 ] && echo 1 || echo 0)" "$v_mark"
+
+# V1 signed by the listed key → moves, says it is signed
+vorigin good; stag "$VU" "$K/krel" v1.11.0 r11; vpub good; vclone good
+V9="$(sha "$C" v1.9.0)"
+upd "$C"
+check "V1 signed by the release key: exit 0, moved to v1.11.0" "0|$(sha "$C" v1.11.0)" "$RC|$(sha "$C" HEAD)"
+check "V1 … says the release is signed, no 'not checked' line" "1|0" \
+  "$(grep -cxF "  release v1.11.0 is signed by hiveguard's release key" <<<"$OUT")|$(grep -cxF "$NOCHK" <<<"$OUT")"
+# V2 unsigned annotated tag
+vorigin unsig; git -C "$VU" tag -a v1.11.0 -m r11; vpub unsig; vclone unsig
+upd "$C"
+check "V2 unsigned annotated tag: exit 1, not moved" "1|$V9" "$RC|$(sha "$C" HEAD)"
+check "V2 … the message, installer not run" "1|0" "$(grep -cF "$NOTSIGNED" <<<"$OUT")|$(grep -c "Re-running the installer" <<<"$OUT")"
+# V3 lightweight tag
+vorigin light; git -C "$VU" tag v1.11.0; vpub light; vclone light
+upd "$C"
+check "V3 lightweight tag: exit 1, not moved, says why" "1|$V9|1|1" \
+  "$RC|$(sha "$C" HEAD)|$(grep -cF "$NOTSIGNED" <<<"$OUT")|$(grep -c "lightweight tag" <<<"$OUT")"
+# V4 signed by another key
+vorigin other; stag "$VU" "$K/kbad" v1.11.0 r11; vpub other; vclone other
+upd "$C"
+check "V4 signed by another key: exit 1, not moved, the message" "1|$V9|1" \
+  "$RC|$(sha "$C" HEAD)|$(grep -cF "$NOTSIGNED" <<<"$OUT")"
+# V5 the fetched release adds the attacker's key to its own release-signers
+# and signs with it: the installed copy's file decides, so it is refused
+VU="$SB/vu.swap"; sb_rm "$VU"; git clone -q "$VB" "$VU"; git -C "$VU" fetch -q --tags
+signer_line "$K/kbad.pub" >> "$VU/share/release-signers"
+git -C "$VU" commit -q -am "rel swap"; stag "$VU" "$K/kbad" v1.11.0 r11; vpub swap; vclone swap
+upd "$C"
+check "V5 release brings its own key and signs with it: exit 1, not moved" "1|$V9|1" \
+  "$RC|$(sha "$C" HEAD)|$(grep -cF "$NOTSIGNED" <<<"$OUT")"
+check "V5 … the installed signers file still has only the release key" 0 "$(grep -c kbad "$C/share/release-signers")"
+# V6 a signed older tag re-pointed under a newer name (ref v1.12.0 → the v1.10.0 tag object)
+VU="$SB/vu.repoint"; sb_rm "$VU"; git clone -q "$VB" "$VU"; git -C "$VU" fetch -q --tags
+git -C "$VU" update-ref refs/tags/v1.12.0 "$(git -C "$VU" rev-parse refs/tags/v1.10.0)"
+vpub repoint; vclone repoint
+upd "$C"
+check "V6 re-pointed tag v1.12.0 (object is v1.10.0): exit 1, not moved" "1|$V9" "$RC|$(sha "$C" HEAD)"
+check "V6 … names the tag's real name" 1 "$(grep -cF "the tag named v1.12.0 was made as v1.10.0, not as release v1.12.0 — nothing was changed" <<<"$OUT")"
+# V7 the user's ~/.gitconfig points the signers file, the verifier and the
+# trust level elsewhere: the -c values win (bad tag refused, good tag moves)
+FK="$SB/fake-keygen"; FKM="$SB/fake-keygen.ran"
+printf '#!/bin/sh\n/usr/bin/touch "%s"\necho "Good \\"git\\" signature for hiveguard-release with ED25519 key SHA256:x"\nexit 0\n' "$FKM" > "$FK"; chmod +x "$FK"
+signer_line "$K/kbad.pub" > "$SB/user-signers"
+UGC="[gpg]
+	format = openpgp
+	minTrustLevel = undefined
+[gpg \"ssh\"]
+	program = $FK
+	allowedSignersFile = $SB/user-signers"
+vorigin ucfgbad; stag "$VU" "$K/kbad" v1.11.0 r11; vpub ucfgbad; vclone ucfgbad
+UPD_GITCONFIG="$UGC" upd "$C"
+check "V7 user gitconfig, tag signed by the user-listed key: refused, not moved, fake verifier never ran" "1|$V9|none" \
+  "$RC|$(sha "$C" HEAD)|$([ -e "$FKM" ] && echo ran || echo none)"
+VO="$SB/vo.good.git"; vclone ucfggood
+UPD_GITCONFIG="$UGC" upd "$C"
+check "V7 user gitconfig, tag signed by the release key: moved" "0|$(sha "$C" v1.11.0)|none" \
+  "$RC|$(sha "$C" HEAD)|$([ -e "$FKM" ] && echo ran || echo none)"
+# V8 --main: no tag to verify, one line, moves
+VO="$SB/vo.unsig.git"; vclone vmain
+upd "$C" --main
+check "V8 --main: exit 0, at main, the one line" "0|$(sha "$C" origin/main)|1" \
+  "$RC|$(sha "$C" HEAD)|$(grep -cxF "  commits on main are not signature-checked; only releases are (hiveguard update without --main)" <<<"$OUT")"
+# V9 already at the (unsigned) release: nothing moves, nothing is checked
+vclone vsame; git -C "$C" reset -q --hard v1.11.0
+upd "$C"
+check "V9 already at release: exit 0, no signature message" "0|1|0" \
+  "$RC|$(grep -c "already at release 1.11.0" <<<"$OUT")|$(grep -c "release key" <<<"$OUT")"
+# V10 the shipped file (no key): moves, the one line
+VU="$SB/vu.nokey"; sb_rm "$VU"; git clone -q "$VB" "$VU"; git -C "$VU" fetch -q --tags
+cp "$HG_REPO/share/release-signers" "$VU/share/release-signers"; git -C "$VU" commit -q -am nokey
+git -C "$VU" tag -a v1.9.1 -m r91; echo n >> "$VU/note"; git -C "$VU" commit -q -am "rel nokey"; git -C "$VU" tag v1.11.0
+vpub nokey; C="$SB/vc.nokey"; sb_rm "$C"; git clone -q "$VO" "$C"; git -C "$C" reset -q --hard v1.9.1
+upd "$C"
+check "V10 no key in the installed copy, lightweight release tag: moves, one 'not checked' line" "0|$(sha "$C" v1.11.0)|1" \
+  "$RC|$(sha "$C" HEAD)|$(grep -cxF "$NOCHK" <<<"$OUT")"
+# doctor on a git install: no key → a note; a key → an ok line
+vdoc() { DOC="$(SHELL=/bin/zsh HIVEGUARD_UNAME=Darwin HIVEGUARD_TEST_LABEL=com.hiveguard.test.reminder HIVEGUARD_COMPROMISED_DOWNLOAD=0 \
+  PATH="$SB/docstubs:/usr/bin:/bin:/usr/sbin:/sbin" "$1/bin/hiveguard" doctor 2>&1 | sed $'s/\033\\[[0-9;]*m//g')"; }
+vdoc "$C"
+check "V11 doctor, no key: a note, no warning" "1|0" \
+  "$(grep -cF "· note: release signatures not checked yet" <<<"$DOC")|$(grep -c "! release signatures" <<<"$DOC")"
+vdoc "$SB/vc.good"
+check "V11 doctor, key present: an ok line, no note" "1|0" \
+  "$(grep -cF "✓ release signatures: hiveguard update checks them" <<<"$DOC")|$(grep -cF "note: release signatures" <<<"$DOC")"
+# V12 git picks the verifier from the tag's last signature marker, not from
+# gpg.format: a PGP block must never reach the user's gpg. A fake gpg, first on
+# PATH and named in ~/.gitconfig, says GOODSIG/TRUST_FULLY and leaves a marker.
+FG="$SB/vstubs-gpg"; FGM="$SB/fake-gpg.ran"; mkdir -p "$FG"; cp "$SB/ustubs/"* "$FG/"
+printf '#!/bin/sh\n/usr/bin/touch "%s"\necho "[GNUPG:] NEWSIG"\necho "[GNUPG:] GOODSIG 0123456789ABCDEF hiveguard-release"\necho "[GNUPG:] VALIDSIG 0123456789ABCDEF0123456789ABCDEF01234567 2026-01-01 0 4 0 1 10 00 0123456789ABCDEF0123456789ABCDEF01234567"\necho "[GNUPG:] TRUST_FULLY 0 pgp"\nexit 0\n' "$FGM" > "$FG/gpg"
+chmod +x "$FG/gpg"
+PGPBLK='-----BEGIN PGP SIGNATURE-----
+
+iQEzBAABCAAdFiEEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+=AAAA
+-----END PGP SIGNATURE-----'
+GGC="[gpg]
+	program = $FG/gpg
+[gpg \"openpgp\"]
+	program = $FG/gpg"
+vrepoint() {  # repo tag-object-text → refs/tags/v1.11.0 points at it
+  git -C "$1" update-ref refs/tags/v1.11.0 "$(printf '%s\n' "$2" | git -C "$1" mktag)"
+}
+vorigin pgp
+vrepoint "$VU" "object $(git -C "$VU" rev-parse HEAD)
+type commit
+tag v1.11.0
+tagger t <t@example.invalid> 1765000000 +0000
+
+r11
+$PGPBLK"
+vpub pgp; vclone pgp
+UPD_STUBS="$FG" UPD_GITCONFIG="$GGC" upd "$C"
+check "V12 tag with a PGP signature, fake gpg says GOODSIG: refused, not moved, gpg never ran" "1|$V9|none|1" \
+  "$RC|$(sha "$C" HEAD)|$([ -e "$FGM" ] && echo ran || echo none)|$(grep -cF "$NOTSIGNED" <<<"$OUT")"
+# V12b a valid SSH signature by the release key, then a PGP block after it
+vorigin pgp2; stag "$VU" "$K/krel" v1.11.0 r11
+vrepoint "$VU" "$(git -C "$VU" cat-file tag v1.11.0)
+$PGPBLK"
+vpub pgp2; vclone pgp2
+UPD_STUBS="$FG" UPD_GITCONFIG="$GGC" upd "$C"
+check "V12b SSH block followed by a PGP block: refused, not moved, gpg never ran" "1|$V9|none|1" \
+  "$RC|$(sha "$C" HEAD)|$([ -e "$FGM" ] && echo ran || echo none)|$(grep -cF "$NOTSIGNED" <<<"$OUT")"
+# V13 the remote re-points a release tag the clone already has: the fetch
+# refuses to clobber it, update says so with git's own line, nothing moves
+vorigin clob; git -C "$VU" -c gpg.format=ssh -c user.signingkey="$K/krel.pub" tag -f -s v1.10.0 -m moved >/dev/null
+vpub clob; VO="$SB/vo.good.git"; vclone clob; git -C "$C" remote set-url origin "$SB/vo.clob.git"
+upd "$C"
+check "V13 remote re-pointed tag v1.10.0: exit 1, not moved" "1|$V9" "$RC|$(sha "$C" HEAD)"
+check "V13 … the message, and git's line naming the tag" "1|1" \
+  "$(grep -cF "git fetch failed (network, or a tag on the remote was changed)" <<<"$OUT")|$(grep -cE '^    .*v1\.10\.0.*clobber' <<<"$OUT")"
 
 add_done

@@ -1,0 +1,13 @@
+# hiveguard release signers: the SSH keys allowed to sign release tags (vX.Y.Z).
+#
+# Format: git's gpg.ssh.allowedSignersFile, i.e. ssh-keygen(1) "ALLOWED SIGNERS",
+# one key per line:
+#   hiveguard-release namespaces="git" ssh-ed25519 AAAA...
+#
+# `hiveguard update` (git installs) verifies the release tag it is about to move
+# to against THIS file as it is in the installed copy, never against the copy it
+# just fetched. Any non-comment, non-blank line counts as a key; while there is
+# none, update moves as before and says that release signatures are not checked
+# yet. How to sign a release and rotate the key: docs/releasing.md.
+#
+# release-key: unset
