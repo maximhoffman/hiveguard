@@ -427,8 +427,12 @@ its age is said; with no copy at all the scan fails as before.
 
 A result from the copy is never shown as an ordinary one: the scan's last line, the
 report and `hiveguard status` say "checked against a local copy of the OSV database from
-<date>", because advisories published after that date are not in it. When the copy is
-more than 7 days old, `hiveguard status` reports protection as not working.
+<date>", because advisories published after that date are not in it. The date is that of
+the oldest part of the copy the scan used. When the copy is more than 7 days old,
+`hiveguard status` reports protection as not working, and strict mode does not count
+that scan as a recent check of your projects. If the copy turns out to be incomplete or
+damaged, the folder is reported as not checked, never as clean. Two scans running at
+the same time take turns with the copy instead of downloading it twice.
 
 Disk use: the copy holds one file per ecosystem. Sizes on 8 Dec 2026: npm about 224 MB,
 PyPI 39 MB, Go 13 MB, Packagist 12 MB, Maven 11 MB, RubyGems 5 MB, crates.io 4 MB. You

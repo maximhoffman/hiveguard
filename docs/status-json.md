@@ -64,7 +64,7 @@ Types: `int` = JSON integer, `number` = JSON number, `epoch` = int Unix seconds.
 | `scan.last.counts.resolved_vulns` | int | no | Advisory ids gone since the previous scan. |
 | `scan.last.vuln_db` | object | yes | Which OSV database answered the scan. `null` when `ok` is false. A run file written before this field (or with a damaged one) reads as `{"source":"online","local_copy_epoch":null}`. |
 | `scan.last.vuln_db.source` | string | no | `online` (OSV's online API, the normal case) \| `local_copy`: the API refused this address or could not be reached, and the scan was checked against the local copy of the OSV database in `~/.hiveguard/osv-db` (`HIVEGUARD_OSV_DB`) instead. Advisories published after the copy's date are not covered: never present such a result as equal to an online one. |
-| `scan.last.vuln_db.local_copy_epoch` | epoch | yes | When `source` is `local_copy`: when that copy was downloaded (the oldest database file of the copy when it was used as is); `null` for `online`. `hiveguard status` says "checked against a local copy of the OSV database from <date>", and reports protection as not working when the copy is more than 7 days old. |
+| `scan.last.vuln_db.local_copy_epoch` | epoch | yes | When `source` is `local_copy`: the date of the oldest database file the scan used (one per ecosystem it needed); `null` for `online`. `hiveguard status` says "checked against a local copy of the OSV database from <date>". See "The 7-day rule" below: it is derived, not a field. |
 | `manual_scan` | object | yes | The last manual check — the last `hiveguard scan` (`bin/deps-audit`) that reached the scanner — from `manual-scan.json` (`HIVEGUARD_MANUAL_SCAN`, default `~/.hiveguard/manual-scan.json`). `null` when the file is absent, not a JSON object, or a damaged record: a record with a missing or mistyped field reads as `manual_scan: null` (`scope` must be `project` or `global`; `target` and `stamp` strings; `started_epoch`, `finished_epoch` and `rc` integers; `ok` a boolean). Only the fields below are passed on; other keys in the file are dropped. It is **not** the daily scan: it never fills `scan.last` and never counts for protection. |
 | `manual_scan.scope` | string | no | `project` (one folder) or `global` (global installs: `npm -g`, uv tools). |
 | `manual_scan.target` | string | no | The checked folder as an absolute path, or `global installs` for `--global`. |
@@ -129,6 +129,18 @@ Types: `int` = JSON integer, `number` = JSON number, `epoch` = int Unix seconds.
 | `update.available` | bool | no | `latest` is strictly newer than `installed` and the record is at most 30 days old: the terminal line and the `doctor` note show (the reminder setting `update_reminder` only silences the terminal line). |
 | `app` | object | no | The companion menu bar app. |
 | `app.running` | bool | no | The app pid file (`HIVEGUARD_APP_PID`, default `~/.hiveguard/menubar.pid`) names a live process. |
+
+### The 7-day rule
+
+The JSON carries no protection verdict; `hiveguard status` derives one in its
+text output, and a consumer that shows protection should derive the same:
+protection is **not working** when `scan.last.ok` is true,
+`scan.last.vuln_db.source` is `local_copy` and
+`now_epoch - scan.last.vuln_db.local_copy_epoch > 604800` (more than 7 days:
+a week of advisories is missing). The CLI applies it to the daily scan only;
+`manual_scan.vuln_db` is shown (date and age) but does not change the verdict.
+Such a daily scan is also not recorded as strict-mode coverage, so strict mode
+treats those folders as not recently scanned.
 
 ### Ack rule
 

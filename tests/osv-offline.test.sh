@@ -11,6 +11,10 @@
 #   - deps-audit (`hiveguard scan`): the same for one folder, and the record of
 #     the last manual check
 #   - hiveguard status: the line names the copy
+#   - a database error on stderr is never an answer (even with exit 0); the
+#     freshness and the date count only the ecosystems the scan needs; a copy
+#     more than 7 days old is no strict coverage; one scan at a time on the
+#     copy (the lock, its wait and its stale-lock takeover)
 #
 # Fully offline: osv-scanner and curl are stubs; the stub decides by its flags
 # (online / --offline / --download-offline-databases) and "downloads" by
@@ -57,14 +61,22 @@ REPORT="$HOME/.hiveguard/osv-projects.html"
 CALLS="$T/calls.log"
 
 # osv-scanner: one line per call in $CALLS: "<mode> <dbdir> | <all args>".
+# Failures mirror osv-scanner 2.7.1 as seen on a clean macOS VM (8 Dec 2026):
+# exit 127, the error on stderr, and in table mode the misleading "Total 0
+# packages affected …" summary on stdout.
 #   online:   STUB_ONLINE = network | refused | other | ok
-#   download: STUB_DL = ok (writes <dbdir>/osv-scalibr/npm/all.zip) | fail
-#   offline:  STUB_OFF = ok | fail; ok needs an all.zip in <dbdir>
+#   download: STUB_DL = ok | fail; ok writes <dbdir>/osv-scalibr/<eco>/all.zip
+#             for each eco in STUB_DL_ECOS (default npm), after STUB_SLEEP s
+#   offline:  STUB_OFF = ok | fail; ok needs an all.zip for each eco in
+#             STUB_NEED (default npm), else the missing-ecosystem error
+#   STUB_DBERR=1: offline and download runs print a database error on stderr
+#             and still answer with exit 0 (a scanner that does not fail)
 # A successful answer prints JSON (osv-daily) or the "TABLE-<mode>" marker
 # (deps-audit, no --format) and exits STUB_RC (default 0).
 cat > "$T/stubs/osv-scanner" <<EOF
 #!/bin/sh
-mode=online
+mode=online; table=1
+case " \$* " in *" --format json "*) table=0 ;; esac
 for a in "\$@"; do
   case "\$a" in
     --download-offline-databases) mode=download ;;
@@ -73,30 +85,37 @@ for a in "\$@"; do
 done
 echo "\$mode \${OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY:-unset} | \$*" >> '$CALLS'
 answer() {
-  case " \$* " in *" --format json "*) echo '{"results":[]}' ;; *) echo "TABLE-\$mode" ;; esac
+  if [ "\$table" = 1 ]; then echo "TABLE-\$mode"; else echo '{"results":[]}'; fi
   exit "\${STUB_RC:-0}"
 }
+total0() {
+  [ "\$table" = 0 ] || echo "Total 0 packages affected by 0 known vulnerabilities (0 Critical, 0 High, 0 Medium, 0 Low, 0 Unknown) from 0 ecosystems."
+}
+fail() { echo "Error during extraction: \$1" >&2; total0; exit 127; }
+dberr() {
+  [ "\${STUB_DBERR:-0}" = 0 ] || echo "Error during extraction: (extracting as vulnmatch/osvlocal) could not load db for PyPI ecosystem: unable to fetch OSV database: no offline version of the OSV database is available" >&2
+}
+db="\${OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY:-/nonexistent}/osv-scalibr"
 case "\$mode" in
   online)
     case "\${STUB_ONLINE:-ok}" in
-      network) echo 'Post "https://api.osv.dev/v1/querybatch": dial tcp: lookup api.osv.dev: no such host' >&2; exit 127 ;;
-      refused) cat '$FIXERR' >&2; exit 127 ;;
-      other)   echo "something else broke" >&2; exit 127 ;;
-      *)       answer "\$@" ;;
+      network) fail '(extracting as vulnmatch/osvdev) max retries exceeded: attempt 4: request failed: Post "https://api.osv.dev/v1/querybatch": dial tcp [::1]:443: connect: connection refused' ;;
+      refused) cat '$FIXERR' >&2; total0; exit 127 ;;
+      other)   echo "something else broke" >&2; total0; exit 127 ;;
+      *)       answer ;;
     esac ;;
   download)
+    [ -z "\${STUB_SLEEP:-}" ] || sleep "\$STUB_SLEEP"
     if [ "\${STUB_DL:-ok}" = ok ]; then
-      mkdir -p "\$OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY/osv-scalibr/npm"
-      echo zip > "\$OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY/osv-scalibr/npm/all.zip"
-      answer "\$@"
+      for e in \${STUB_DL_ECOS:-npm}; do mkdir -p "\$db/\$e"; echo zip > "\$db/\$e/all.zip"; done
+      dberr; answer
     fi
-    echo 'Get "https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip": dial tcp: lookup osv-vulnerabilities.storage.googleapis.com: no such host' >&2
-    exit 127 ;;
+    fail '(extracting as vulnmatch/osvlocal) could not load db for npm ecosystem: unable to fetch OSV database: could not retrieve OSV database archive: Get "https://osv-vulnerabilities.storage.googleapis.com/npm/all.zip": dial tcp [::1]:443: connect: connection refused' ;;
   offline)
-    if [ "\${STUB_OFF:-ok}" = ok ] && [ -f "\$OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY/osv-scalibr/npm/all.zip" ]; then
-      answer "\$@"
-    fi
-    echo "no local database for ecosystem npm" >&2; exit 127 ;;
+    missing=""
+    for e in \${STUB_NEED:-npm}; do [ -f "\$db/\$e/all.zip" ] || { missing="\$e"; break; }; done
+    if [ "\${STUB_OFF:-ok}" = ok ] && [ -z "\$missing" ]; then dberr; answer; fi
+    fail "(extracting as vulnmatch/osvlocal) could not load db for \${missing:-npm} ecosystem: unable to fetch OSV database: no offline version of the OSV database is available" ;;
 esac
 EOF
 # curl: the address family probe after a refusal; IPv4 refused, IPv6 answers
@@ -199,9 +218,9 @@ check "B5 run file: failed, no database" "false 127 null" "$(jq -r '.ok, .rc, .v
 check "B5 state kept" same "$(cmp -s "$T/state.bak" "$HIVEGUARD_STATE" && echo same || echo differ)"
 check "B5 printed: the online error, then why the copy did not help" \
   "✖ scan failed (rc=127, osv-scanner's code for a general error) — previous report and state kept
-  Post \"https://api.osv.dev/v1/querybatch\": dial tcp: lookup api.osv.dev: no such host
-  The local copy of the OSV database could not be used either (no local database for ecosystem npm)." "$out"
-check "B5 run file error: online error first" 'Post "https://api.osv.dev/v1/querybatch": dial tcp: lookup api.osv.dev: no such host' \
+  Error during extraction: (extracting as vulnmatch/osvdev) max retries exceeded: attempt 4: request failed: Post \"https://api.osv.dev/v1/querybatch\": dial tcp [::1]:443: connect: connection refused
+  The local copy of the OSV database could not be used either (could not load db for npm ecosystem: unable to fetch OSV database: no offline version of the OSV database is available)." "$out"
+check "B5 run file error: online error first" 'Error during extraction: (extracting as vulnmatch/osvdev) max retries exceeded: attempt 4: request failed: Post "https://api.osv.dev/v1/querybatch": dial tcp [::1]:443: connect: connection refused' \
   "$(jq -r '.error' "$HIVEGUARD_RUN" | head -n 1)"
 
 # B6: no copy at all and the download fails → fails as before, says none was saved
@@ -209,7 +228,7 @@ rm -rf "$HIVEGUARD_OSV_DB"; reset_calls
 out="$(STUB_ONLINE=network STUB_DL=fail daily)"
 check "B6 calls: online, download" "online download" "$(modes)"
 check "B6 run file: failed" "false null" "$(jq -r '.ok, .vuln_db' "$HIVEGUARD_RUN" | paste -sd' ' -)"
-check "B6 printed: none was saved" 1 "$(printf '%s\n' "$out" | grep -c '^  A local copy of the OSV database could not be downloaded either (Get .*no such host), and none was saved before\.$')"
+check "B6 printed: none was saved" 1 "$(printf '%s\n' "$out" | grep -c '^  A local copy of the OSV database could not be downloaded either (could not load db for npm ecosystem: unable to fetch OSV database: could not retrieve OSV database archive: Get .*), and none was saved before\.$')"
 
 # B7: another failure (not the API) → no second run
 reset_calls
@@ -277,6 +296,107 @@ check "C5 online: record says online" '{"source":"online","local_copy_epoch":nul
 reset_calls
 out="$(STUB_ONLINE=other scan)"; rc=$?
 check "C6 another failure: exit 1, no second run" "1 online" "$rc $(modes)"
+check "C6 the failed run's 'Total 0 packages' line is not shown" 0 "$(printf '%s\n' "$out" | grep -c 'Total 0 packages')"
+check "C6 the scanner's error is shown" 1 "$(printf '%s\n' "$out" | grep -c 'something else broke')"
+
+# --- D. stricter checks: database errors, per-ecosystem dates, strict, lock --
+mk_zip() {  # <eco> <days old>
+  mkdir -p "$HIVEGUARD_OSV_DB/osv-scalibr/$1"; echo zip > "$HIVEGUARD_OSV_DB/osv-scalibr/$1/all.zip"
+  touch -t "$(date -r $(( $(date +%s) - $2 * 86400 )) '+%Y%m%d%H%M.%S')" "$HIVEGUARD_OSV_DB/osv-scalibr/$1/all.zip"
+}
+eco_epoch() { stat -f %m "$HIVEGUARD_OSV_DB/osv-scalibr/$1/all.zip"; }
+FB() {  # <folder> — hg_osv_fallback on one folder; prints "rc epoch stale"
+  H "hg_osv_fallback '$T/fb.out' 1 scan --recursive '$1'; echo \"\$? \$HG_OSV_DB_EPOCH \$HG_OSV_DB_STALE\""
+}
+
+# D1-D2: a run that names a database error is never an answer, even with exit 0
+rm -rf "$HIVEGUARD_OSV_DB"; reset_calls
+out="$(STUB_ONLINE=network STUB_DBERR=1 daily)"
+check "D1 database error with exit 0: daily scan failed" "false null" "$(jq -r '.ok, .vuln_db' "$HIVEGUARD_RUN" | paste -sd' ' -)"
+check "D1 calls: online, download, offline" "online download offline" "$(modes)"
+check "D1 says why" 1 "$(printf '%s\n' "$out" | grep -c '^  The local copy of the OSV database could not be used either (could not load db for PyPI ecosystem: .*no offline version of the OSV database is available)\.$')"
+reset_calls
+out="$(STUB_ONLINE=network STUB_DBERR=1 scan)"; rc=$?
+check "D2 database error with exit 0: hiveguard scan not checked" 1 "$rc"
+check "D2 not checked line" 1 "$(printf '%s\n' "$out" | grep -c -x -F '✖ not checked: osv-scanner could not finish (see above).')"
+check "D2 no table from the copy, no 'Total 0 packages'" 0 "$(printf '%s\n' "$out" | grep -c -E 'TABLE-|Total 0 packages')"
+check "D2 record: failed" false "$(jq -r '.ok' "$HIVEGUARD_MANUAL_SCAN")"
+
+# D3: which ecosystems a scan needs (pruned folders skipped, flag values too)
+mkdir -p "$T/proj2/app/node_modules/x" "$T/proj2/svc" "$T/proj2/app/.git"
+: > "$T/proj2/app/package-lock.json"; : > "$T/proj2/svc/requirements-dev.txt"
+: > "$T/proj2/app/node_modules/x/Cargo.lock"; : > "$T/proj2/app/.git/go.mod"
+check "D3 needed ecosystems" "$(printf 'PyPI\nnpm\n' | sort | paste -sd' ' -)" \
+  "$(H "hg_osv_needed_ecos --recursive --format json --experimental-exclude 'r:^x' '$T/proj2'" | paste -sd' ' -)"
+check "D3 nothing recognised: empty" "" "$(H "hg_osv_needed_ecos --recursive '$T/stubs'")"
+
+# D4: an old ecosystem the scan does not need changes neither freshness nor date
+rm -rf "$HIVEGUARD_OSV_DB"; mk_zip npm 0; mk_zip Go 10; reset_calls
+check "D4 fresh npm, old Go, npm project: offline only, npm's date" "0 $(eco_epoch npm) 0" "$(FB "$T/proj")"
+check "D4 calls" "offline" "$(modes)"
+
+# D5: a needed ecosystem missing from a fresh copy → downloaded, not used as is
+rm -rf "$HIVEGUARD_OSV_DB"; mk_zip npm 0; reset_calls
+res="$(STUB_NEED="npm PyPI" STUB_DL_ECOS="npm PyPI" FB "$T/proj2")"
+check "D5 PyPI missing: downloaded" "0 download" "${res%% *} $(modes)"
+
+# D6: download fails → the date is the oldest of the files used (PyPI), not Go's
+rm -rf "$HIVEGUARD_OSV_DB"; mk_zip npm 0; mk_zip PyPI 3; mk_zip Go 10; reset_calls
+check "D6 date = oldest needed file, stale" "0 $(eco_epoch PyPI) 1" "$(STUB_NEED="npm PyPI" STUB_DL=fail FB "$T/proj2")"
+check "D6 calls" "download offline" "$(modes)"
+
+# D7: after a good download every needed file counts as current (the scanner
+# left PyPI alone because it had not changed)
+rm -rf "$HIVEGUARD_OSV_DB"; mk_zip npm 3; mk_zip PyPI 3; reset_calls
+res="$(STUB_NEED="npm PyPI" STUB_DL_ECOS="npm" FB "$T/proj2")"
+check "D7 date after download: today" "0 $today" "${res%% *} $(date -r "$(printf '%s' "$res" | cut -d' ' -f2)" '+%Y-%m-%d')"
+
+# D8: strict coverage is not recorded from a copy more than 7 days old
+rm -rf "$HIVEGUARD_OSV_DB"; mk_zip npm 8; rm -f "$HIVEGUARD_COVERAGE"; reset_calls
+STUB_ONLINE=network STUB_DL=fail daily >/dev/null
+check "D8 8-day-old copy: scan ok from the copy" "true local_copy" "$(jq -r '.ok, .vuln_db.source' "$HIVEGUARD_RUN" | paste -sd' ' -)"
+check "D8 8-day-old copy: no coverage row" 0 "$(cat "$HIVEGUARD_COVERAGE" 2>/dev/null | grep -c "$T/proj")"
+check "D8 status: protection not working" 1 \
+  "$("$HG/bin/hiveguard" status 2>/dev/null | grep -c '^Protection: NOT WORKING.*last scan used a local copy of the OSV database 8 days old')"
+mk_zip npm 3; reset_calls
+STUB_ONLINE=network STUB_DL=fail daily >/dev/null
+check "D8 3-day-old copy: coverage row written" 1 "$(cat "$HIVEGUARD_COVERAGE" 2>/dev/null | grep -c "$T/proj")"
+
+# D9: two scans at once → one downloads, the other waits and uses that copy
+rm -rf "$HIVEGUARD_OSV_DB"; reset_calls
+( STUB_SLEEP=1 H "hg_osv_fallback '$T/l1.out' 1 scan --recursive '$T/proj' && echo ok:\$HG_OSV_DB_STALE" > "$T/l1.res" ) &
+( STUB_SLEEP=1 H "hg_osv_fallback '$T/l2.out' 1 scan --recursive '$T/proj' && echo ok:\$HG_OSV_DB_STALE" > "$T/l2.res" ) &
+wait
+check "D9 both answered from a fresh copy" "ok:0 ok:0" "$(cat "$T/l1.res" "$T/l2.res" | paste -sd' ' -)"
+check "D9 one download, then one offline run" "download offline" "$(modes)"
+check "D9 the lock is released" no "$([ -e "$HIVEGUARD_OSV_DB/.lock" ] && echo yes || echo no)"
+
+# D10: the lock held by a live scan past the wait → the copy as it is, no download
+mkdir "$HIVEGUARD_OSV_DB/.lock"; echo "$$" > "$HIVEGUARD_OSV_DB/.lock/pid"; reset_calls
+check "D10 held lock, fresh copy: used, not stale" "0 $(eco_epoch npm) 0" "$(HIVEGUARD_OSV_DB_LOCK_WAIT=1 FB "$T/proj")"
+check "D10 calls: offline only" "offline" "$(modes)"
+rm -f "$HIVEGUARD_OSV_DB/osv-scalibr/npm/all.zip"; reset_calls
+HIVEGUARD_OSV_DB_LOCK_WAIT=1 H "hg_osv_fallback '$T/fb.out' 1 scan --recursive '$T/proj' || echo \"\$HG_OSV_DB_NOTE\"" > "$T/d10.res"
+check "D10 held lock, no copy: not checked, says why" 1 \
+  "$(grep -c '^Another hiveguard scan was updating the local copy of the OSV database and did not finish in time' "$T/d10.res")"
+check "D10 someone else's lock is left alone" yes "$([ -d "$HIVEGUARD_OSV_DB/.lock" ] && echo yes || echo no)"
+
+# D11: a lock left by a scan that is gone, or one with no pid for long → taken over
+dead=99999; while kill -0 "$dead" 2>/dev/null; do dead=$((dead + 1)); done
+echo "$dead" > "$HIVEGUARD_OSV_DB/.lock/pid"; reset_calls
+check "D11 dead owner: lock taken over, downloaded" "0 download no" \
+  "$(HIVEGUARD_OSV_DB_LOCK_WAIT=1 FB "$T/proj" | cut -d' ' -f1) $(modes) $([ -e "$HIVEGUARD_OSV_DB/.lock" ] && echo yes || echo no)"
+mkdir "$HIVEGUARD_OSV_DB/.lock"; touch -t "$(date -r $(( $(date +%s) - 120 )) '+%Y%m%d%H%M.%S')" "$HIVEGUARD_OSV_DB/.lock"; reset_calls
+check "D11 no pid for 2 minutes: taken over" "0 offline no" \
+  "$(HIVEGUARD_OSV_DB_LOCK_WAIT=1 FB "$T/proj" | cut -d' ' -f1) $(modes) $([ -e "$HIVEGUARD_OSV_DB/.lock" ] && echo yes || echo no)"
+
+# D12: a saved state whose copy date is a bool reads as online (Python's
+# True is an int)
+reset_calls; daily >/dev/null
+jq '.vuln_db = {"source":"local_copy","local_copy_epoch":true}' "$HIVEGUARD_STATE" > "$T/st.json" && mv "$T/st.json" "$HIVEGUARD_STATE"
+"$HG/bin/osv-daily" --render >/dev/null 2>&1 </dev/null
+check "D12 bool date: report says online" "1 0" \
+  "$(grep -c 'against the OSV database\.' "$REPORT") $(grep -c 'local copy' "$REPORT")"
 
 echo
 if [ "$FAILED" = 0 ]; then echo "all osv-offline checks passed ($COUNT)"; else echo "osv-offline: FAILURES above"; exit 1; fi

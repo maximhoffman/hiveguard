@@ -937,7 +937,7 @@ if render:
     # a state saved before `vuln_db`, or a damaged one, reads as online
     vuln_db = saved.get("vuln_db")
     if not isinstance(vuln_db, dict) or vuln_db.get("source") != "local_copy" \
-            or not isinstance(vuln_db.get("local_copy_epoch"), int):
+            or type(vuln_db.get("local_copy_epoch")) is not int:   # bool is not a date
         vuln_db = {"source": "online", "local_copy_epoch": None}
     saved_resolved = saved["counts"]["resolved_vulns"]
     # hand the saved scan targets back to the shell (folder-mark --target)
@@ -2316,6 +2316,10 @@ fi
 VULN_DB_EPOCH=""; VULN_DB_STALE=0; _offline_note=""
 if { [ "$scan_rc" -gt 1 ] || [ ! -s "$JSON" ]; } && _unreachable; then
   [ "$SHOW_PROGRESS" = 1 ] && echo "OSV's online service could not be used; checking against a local copy of the OSV database instead…" >&2
+  # the folders the scan skips are skipped when finding which ecosystems the
+  # copy must hold (Library: the home-only exclusions, of which only this one
+  # is large; a missed ecosystem still fails the scan, never passes it)
+  HG_OSV_PRUNE="${EXCLUDE_ANY[*]} Library"
   if hg_osv_fallback "$JSON" 2 scan source --recursive --format json "${EXCLUDE_ARGS[@]}" "${OSV_TARGETS[@]}"; then
     scan_rc="$HG_OSV_FB_RC"; VULN_DB_EPOCH="$HG_OSV_DB_EPOCH"; VULN_DB_STALE="$HG_OSV_DB_STALE"
   else
@@ -2430,7 +2434,13 @@ fi
 # when the scanner really ran (SCAN_OK). Strict mode reads this to tell a
 # known-clean project (scanned recently, no marker row) from a never-scanned one.
 # Rows for folders this run didn't scan are preserved; each write is atomic.
-if [ "$SCAN_OK" = 1 ] && [ "${#CANON_TARGETS[@]}" -gt 0 ]; then
+# A scan checked against a local copy of the OSV database more than 7 days old
+# (osv-offline.sh) misses a week of advisories: it does not count as coverage,
+# so strict mode keeps treating those folders as not recently scanned (the
+# same 7 days after which `hiveguard status` says protection is not working).
+_cov_ok="$SCAN_OK"
+if [ -n "$VULN_DB_EPOCH" ] && [ $(( $(date +%s) - VULN_DB_EPOCH )) -gt 604800 ]; then _cov_ok=0; fi
+if [ "$_cov_ok" = 1 ] && [ "${#CANON_TARGETS[@]}" -gt 0 ]; then
   mkdir -p "$(dirname "$COVERAGE")"
   _cov_now="$(date +%s)"
   for _t in "${CANON_TARGETS[@]}"; do

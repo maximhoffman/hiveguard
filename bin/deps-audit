@@ -74,7 +74,7 @@ FAILED_RUNS=0
 # counter, never an empty-array expansion). RUN_DB = the date (epoch) of the
 # local OSV database copy a run was checked against, "" for the online service.
 N_RUNS=0; RUN_DIR=(); RUN_RC=(); RUN_DB=(); STARTED=""
-ERRF="$(mktemp)"; OUTF="$(mktemp)"; trap 'rm -f "$ERRF" "$OUTF"' EXIT
+ERRF="$(mktemp)"; OUTF="$(mktemp)"; ONF="$(mktemp)"; trap 'rm -f "$ERRF" "$OUTF" "$ONF"' EXIT
 run_osv() {  # $1 = dir
   local rc=0 code line db="" refused=0 why
   HG_OSV_DB_NOTE=""
@@ -82,7 +82,11 @@ run_osv() {  # $1 = dir
   [ -n "$STARTED" ] || STARTED="$(date +%s)"
   # exit 1 = vulnerabilities found and 128 = no package sources: both answers.
   # Anything else is a failure: say it, never read it as "no known issues".
-  osv-scanner scan --recursive "$1" 2>"$ERRF" || rc=$?
+  # The table is held until the exit code is known: a failed run still prints
+  # "Total 0 packages affected by 0 known vulnerabilities … from 0 ecosystems",
+  # which must not be shown as if it were an answer.
+  osv-scanner scan --recursive "$1" >"$ONF" 2>"$ERRF" || rc=$?
+  case "$rc" in 0|1|128) cat "$ONF" ;; esac
   if [ "$HAVE_REFUSAL" = 1 ] && hg_osv_refused "$ERRF"; then refused=1; fi
   # OSV's online API refused or could not be reached: check against the local
   # copy of the OSV database instead (osv-offline.sh), and say so plainly.
@@ -105,6 +109,8 @@ run_osv() {  # $1 = dir
   RUN_DIR[$N_RUNS]="$1"; RUN_RC[$N_RUNS]="$rc"; RUN_DB[$N_RUNS]="$db"; N_RUNS=$((N_RUNS + 1))
   case "$rc" in 0|1|128) return 0 ;; esac
   FAILED_RUNS=$((FAILED_RUNS + 1))
+  # what the failed online run printed, minus its "Total 0 packages…" line
+  grep -v -E '^Total 0 packages affected by 0 known vulnerabilities' "$ONF" || :
   if [ "$refused" = 1 ]; then
     echo "  ✖ osv-scanner could not check this folder:"
     { hg_osv_refused_msg; hg_osv_probe; [ -z "$HG_OSV_DB_NOTE" ] || printf '%s\n' "$HG_OSV_DB_NOTE"; } | sed 's/^/  /'
