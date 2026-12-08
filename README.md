@@ -1409,8 +1409,8 @@ protections are on, and the exact command to turn on one that is off:
 | Tool | Install scripts of dependencies | New versions wait before they install |
 |---|---|---|
 | npm | `ignore-scripts`; npm 12 runs them only for packages you approve | `min-release-age` (days, npm 11.10 and newer) |
-| pnpm | blocked by default since pnpm 10 (unless `dangerouslyAllowAllBuilds`) | `minimumReleaseAge` (minutes, pnpm 10.16 and newer; 1 day by default since pnpm 11) |
-| Yarn | `enableScripts` (off by default since Yarn 4.14); Yarn 1: `ignore-scripts` | `npmMinimalAgeGate` (Yarn 4.10 and newer; 1 day by default since 4.15) |
+| pnpm | blocked by default since pnpm 10 (unless `dangerouslyAllowAllBuilds`) | `minimumReleaseAge` (minutes, pnpm 10.16 and newer; 1 day by default since pnpm 11, but soft until you set it: an exact fresh version still installs) |
+| Yarn | `enableScripts` (off by default since Yarn 4.14); Yarn 1: `ignore-scripts` | `npmMinimalAgeGate` (a bare number is minutes; Yarn 4.10 and newer; on by default since 4.15, the default duration varies by version) |
 | Bun | run only for trusted packages (`trustedDependencies`) | `minimumReleaseAge` in `~/.bunfig.toml` (seconds, Bun 1.3 and newer) |
 | uv | — | `exclude-newer` in `~/.config/uv/uv.toml` (a duration such as `"1 day"`: uv 0.9.17 and newer) |
 
@@ -1423,7 +1423,8 @@ verdict or the health line under `hiveguard help` to a warning, and an older ver
 that lacks a setting is named ("needs pnpm ≥ 10.16"). The settings are read without
 network and without installing anything: the version and npm's and pnpm's own
 `config get`, run with a 5-second limit and corepack downloads off, and Yarn's, Bun's
-and uv's user-wide config files. Only your user-wide settings are read; a project's own
+and uv's user-wide config files. In the worst case, when every tool hangs until its
+limit, the section adds about 50 seconds to `doctor`. Only your user-wide settings are read; a project's own
 config can differ. A tool whose answer cannot be read gets one line, "could not read
 <tool> settings"; a tool that is not installed is not mentioned. pip is not covered: it
 has no comparable setting worth a machine-wide default.

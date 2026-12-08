@@ -25,10 +25,17 @@
 #   pnpm — pnpm.io docs/settings + blog/releases: pnpm 10 blocks dependency
 #          build scripts by default (dangerouslyAllowAllBuilds undoes it);
 #          minimumReleaseAge (minutes) since 10.16, with
-#          minimumReleaseAgeExclude; pnpm 11 defaults it to 1440 (1 day).
+#          minimumReleaseAgeExclude; pnpm 11 defaults it to 1440 (1 day),
+#          a soft default (an exact fresh version still installs) until the
+#          value is set explicitly.
 #   yarn — yarnpkg/berry docs/features/security: npmMinimalAgeGate since 4.10
-#          (default 1d since 4.15) with npmPreapprovedPackages; enableScripts
-#          defaults to false since 4.14. Yarn 1 (classic): ignore-scripts.
+#          (on by default since 4.15; the default duration has changed
+#          between versions, so none is stated; a bare number is minutes)
+#          with npmPreapprovedPackages; enableScripts defaults to false since
+#          4.14. Yarn 1 (classic): ignore-scripts. From / the global yarn
+#          answers; a project can pin a newer Yarn through corepack.
+#          Checked on a VM (8 Dec 2026): npm 11.21.3, pnpm 12.26.0, yarn
+#          1.22.22 and 4.19.0, bun 1.4.5, uv 0.13.13.
 #   bun  — bun.com docs/runtime/bunfig + pm/lifecycle: lifecycle scripts run
 #          only for trustedDependencies (or Bun's built-in list);
 #          install.minimumReleaseAge (seconds) since Bun 1.3, with
@@ -93,10 +100,12 @@ _hg_pm_version() {
   [ -n "$HG_PM_VER" ]
 }
 
-# _hg_pm_clean <value> — trimmed, a trailing " # comment" and one pair of
-# surrounding quotes removed.
+# _hg_pm_clean <value> — control characters (ESC included) removed, trimmed,
+# a trailing " # comment" and one pair of surrounding quotes removed. Every
+# config or environment value goes through it before it is printed.
 _hg_pm_clean() {
-  local s="$1"
+  local s
+  s="$(printf '%s' "$1" | tr -d '\000-\037\177')"
   s="${s%%[[:space:]]#*}"
   s="${s#"${s%%[![:space:]]*}"}"; s="${s%"${s##*[![:space:]]}"}"
   case "$s" in \"*\") s="${s#\"}"; s="${s%\"}" ;; \'*\') s="${s#\'}"; s="${s%\'}" ;; esac
@@ -121,7 +130,7 @@ _hg_pm_toml() {
   [ -f "$1" ] || return 0
   _hg_pm_clean "$(awk -v s="$2" -v k="$3" '
     function val(line) { sub(/^[^=]*=[[:space:]]*/, "", line); return line }
-    /^[[:space:]]*\[/ { t = $0; gsub(/[[:space:]\[\]]/, "", t); cur = t; next }
+    /^[[:space:]]*\[/ { t = $0; sub(/#.*/, "", t); gsub(/[[:space:]\[\]]/, "", t); cur = t; next }
     {
       line = $0; sub(/^[[:space:]]+/, "", line)
       key = line; sub(/[[:space:]]*=.*/, "", key)
@@ -143,6 +152,32 @@ _hg_pm_on() {
   return 0
 }
 
+# _hg_pm_off_desc <value> — "not set" for an empty/null value, else
+# "<value> (off)", for the note of a setting that is off.
+_hg_pm_off_desc() {
+  case "$1" in ''|null|undefined) printf 'not set' ;; *) printf '%s (off)' "$1" ;; esac
+}
+
+# _hg_pm_unit <value> <unit> — a bare number gets its unit ("1440 minutes");
+# a value with its own unit ("3d", "1 week") is left as it is.
+_hg_pm_unit() {
+  case "$1" in ''|*[!0-9]*) printf '%s' "$1" ;; *) printf '%s %s' "$1" "$2" ;; esac
+}
+
+# _hg_pm_corepack_shim <tool> — 0 when <tool> on PATH resolves (through its
+# symlinks) into a corepack folder.
+_hg_pm_corepack_shim() {
+  local p t hops=0
+  p="$(type -P "$1" 2>/dev/null)" || return 1
+  while [ -L "$p" ] && [ "$hops" -lt 10 ]; do
+    t="$(readlink "$p" 2>/dev/null)" || break
+    case "$t" in /*) p="$t" ;; *) p="$(dirname "$p")/$t" ;; esac
+    hops=$((hops + 1))
+  done
+  case "$p" in *corepack*) return 0 ;; esac
+  return 1
+}
+
 # npm: config get prints key=value lines when asked for several keys.
 _hg_pm_npm() {
   local v ign="" age="" danger="" k val
@@ -151,6 +186,7 @@ _hg_pm_npm() {
   _hg_pm_run npm config get ignore-scripts min-release-age dangerously-allow-all-scripts \
     || { _hg_pm_unread npm; return 0; }
   while IFS='=' read -r k val; do
+    val="$(_hg_pm_clean "$val")"
     case "$k" in
       ignore-scripts) ign="$val" ;;
       min-release-age) age="$val" ;;
@@ -177,8 +213,8 @@ EOF
   elif _hg_pm_on "$age"; then
     _hg_pm_ok "npm $v: new versions wait $age day(s) before they install (min-release-age)"
   else
-    _hg_pm_note "npm $v: new versions install the moment they are published (min-release-age is not set)"
-    _hg_pm_remedy "npm config set min-release-age 1   (an urgent security fix can skip the wait: min-release-age-exclude)"
+    _hg_pm_note "npm $v: new versions install the moment they are published (min-release-age is $(_hg_pm_off_desc "$age"))"
+    _hg_pm_remedy "npm config set min-release-age 1   (an urgent security fix can skip the wait: min-release-age-exclude, newer npm)"
   fi
 }
 
@@ -193,7 +229,7 @@ _hg_pm_pnpm_get() {
     val="$(printf '%s\n' "$HG_PM_OUT" | head -n 1)"
   fi
   [ "$val" != undefined ] || val=""
-  HG_PM_OUT="$val"
+  HG_PM_OUT="$(_hg_pm_clean "$val")"
 }
 
 _hg_pm_pnpm() {
@@ -215,17 +251,20 @@ _hg_pm_pnpm() {
   fi
   if ! _hg_pm_ver_ge "$v" 10.16.0; then
     _hg_pm_note "pnpm $v: new versions install the moment they are published; a minimum release age needs pnpm ≥ 10.16"
-    _hg_pm_remedy "pnpm self-update   (or update pnpm the way you installed it)"
+    # pnpm < 10 has had this command already (build scripts above)
+    _hg_pm_ver_ge "$v" 10.0.0 && _hg_pm_remedy "pnpm self-update   (or update pnpm the way you installed it)"
     return 0
   fi
   _hg_pm_pnpm_get minimumReleaseAge minimum-release-age || { _hg_pm_unread pnpm; return 0; }
   age="$HG_PM_OUT"
   if [ -z "$age" ] && _hg_pm_ver_ge "$v" 11.0.0; then
-    _hg_pm_ok "pnpm $v: new versions wait 1 day before they install (pnpm 11's default minimumReleaseAge)"
+    # Seen on pnpm 12.26.0: without an explicit value the 1-day default is
+    # soft (an exact fresh version still installs when no older one fits).
+    _hg_pm_ok "pnpm $v: waits 1 day before new versions by default (soft: an exact fresh version still installs; set minimum-release-age to make it strict)"
   elif _hg_pm_on "$age"; then
     _hg_pm_ok "pnpm $v: new versions wait $age minutes before they install (minimumReleaseAge)"
   else
-    _hg_pm_note "pnpm $v: new versions install the moment they are published (minimumReleaseAge is ${age:-not set})"
+    _hg_pm_note "pnpm $v: new versions install the moment they are published (minimumReleaseAge is $(_hg_pm_off_desc "$age"))"
     if _hg_pm_ver_ge "$v" 11.0.0; then
       _hg_pm_remedy "pnpm config delete --global minimumReleaseAge   (back to the 1-day default; an urgent security fix can skip the wait: minimumReleaseAgeExclude)"
     else
@@ -242,13 +281,17 @@ _hg_pm_yarn() {
     _hg_pm_file_ok "$HOME/.yarnrc" && _hg_pm_file_ok "$HOME/.npmrc" || { _hg_pm_unread yarn; return 0; }
     if grep -Eq '^[[:space:]]*ignore-scripts[[:space:]]+"?true"?' "$HOME/.yarnrc" 2>/dev/null \
        || grep -Eq '^[[:space:]]*ignore-scripts[[:space:]]*=[[:space:]]*true' "$HOME/.npmrc" 2>/dev/null; then
-      _hg_pm_ok "yarn $v: dependencies' install scripts are off (ignore-scripts)"
+      _hg_pm_ok "yarn $v (the global yarn here is 1.x): dependencies' install scripts are off (ignore-scripts)"
     else
-      _hg_pm_note "yarn $v: dependencies' install scripts run on every install"
+      _hg_pm_note "yarn $v (the global yarn here is 1.x): dependencies' install scripts run on every install"
       _hg_pm_remedy "yarn config set ignore-scripts true"
     fi
-    _hg_pm_note "yarn $v: new versions install the moment they are published; a minimum release age needs Yarn ≥ 4.10"
+    _hg_pm_note "yarn $v (the global yarn here is 1.x): new versions install the moment they are published; a minimum release age needs Yarn ≥ 4.10"
     _hg_pm_remedy "per project: yarn set version stable"
+    # From / the global yarn answers; a project can pin Yarn 4 (corepack).
+    if [ -e "$rc_yml" ] || _hg_pm_corepack_shim yarn; then
+      _hg_pm_note "yarn: projects may pin a newer Yarn; its settings (enableScripts, npmMinimalAgeGate) live in ~/.yarnrc.yml or the project's .yarnrc.yml"
+    fi
     return 0
   fi
   _hg_pm_file_ok "$rc_yml" || { _hg_pm_unread yarn; return 0; }
@@ -270,11 +313,12 @@ _hg_pm_yarn() {
     _hg_pm_note "yarn $v: new versions install the moment they are published; a minimum release age needs Yarn ≥ 4.10"
     _hg_pm_remedy "per project: yarn set version stable"
   elif [ -z "$gate" ] && _hg_pm_ver_ge "$v" 4.15.0; then
-    _hg_pm_ok "yarn $v: new versions wait 1 day before they install (Yarn's default npmMinimalAgeGate)"
+    # no duration stated: the default has changed between Yarn versions
+    _hg_pm_ok "yarn $v: new versions wait before they install (Yarn's default npmMinimalAgeGate)"
   elif _hg_pm_on "$gate"; then
-    _hg_pm_ok "yarn $v: new versions wait $gate before they install (npmMinimalAgeGate)"
+    _hg_pm_ok "yarn $v: new versions wait $(_hg_pm_unit "$gate" minutes) before they install (npmMinimalAgeGate)"
   else
-    _hg_pm_note "yarn $v: new versions install the moment they are published (npmMinimalAgeGate is ${gate:-not set})"
+    _hg_pm_note "yarn $v: new versions install the moment they are published (npmMinimalAgeGate is $(_hg_pm_off_desc "$gate"))"
     _hg_pm_remedy "yarn config set -H npmMinimalAgeGate 1d   (an urgent security fix can skip the wait: npmPreapprovedPackages)"
   fi
 }
@@ -297,9 +341,9 @@ _hg_pm_bun() {
   fi
   age="$(_hg_pm_toml "$f" install minimumReleaseAge)"
   if _hg_pm_on "$age"; then
-    _hg_pm_ok "bun $v: new versions wait $age before they install (minimumReleaseAge; a plain number is seconds)"
+    _hg_pm_ok "bun $v: new versions wait $(_hg_pm_unit "$age" seconds) before they install (minimumReleaseAge)"
   else
-    _hg_pm_note "bun $v: new versions install the moment they are published (minimumReleaseAge is ${age:-not set})"
+    _hg_pm_note "bun $v: new versions install the moment they are published (minimumReleaseAge is $(_hg_pm_off_desc "$age"))"
     _hg_pm_remedy "add to ~/.bunfig.toml:  [install]  minimumReleaseAge = 86400   (1 day; an urgent security fix can skip the wait: minimumReleaseAgeExcludes)"
   fi
 }
@@ -311,7 +355,7 @@ _hg_pm_uv() {
   f="${XDG_CONFIG_HOME:-$HOME/.config}/uv/uv.toml"
   _hg_pm_file_ok "$f" || { _hg_pm_unread uv; return 0; }
   if [ -n "${UV_EXCLUDE_NEWER:-}" ]; then
-    age="$UV_EXCLUDE_NEWER"; src="UV_EXCLUDE_NEWER"
+    age="$(_hg_pm_clean "$UV_EXCLUDE_NEWER")"; src="UV_EXCLUDE_NEWER"
   else
     age="$(_hg_pm_toml "$f" "" exclude-newer)"; src="exclude-newer"
   fi
@@ -322,7 +366,7 @@ _hg_pm_uv() {
       if _hg_pm_on "$age"; then
         _hg_pm_ok "uv $v: new versions wait $age before they install ($src)"
       else
-        _hg_pm_note "uv $v: new versions install the moment they are uploaded (exclude-newer is ${age:-not set})"
+        _hg_pm_note "uv $v: new versions install the moment they are uploaded (exclude-newer is $(_hg_pm_off_desc "$age"))"
         _hg_pm_remedy "add at the top of ~/.config/uv/uv.toml:  exclude-newer = \"1 day\"   (needs uv ≥ 0.9.17; an urgent security fix can skip the wait: exclude-newer-package = { <package> = false })"
       fi ;;
   esac
