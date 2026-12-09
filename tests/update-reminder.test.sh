@@ -552,7 +552,7 @@ check "V9 already at release: exit 0, no signature message" "0|1|0" \
   "$RC|$(grep -c "already at release 1.11.0" <<<"$OUT")|$(grep -c "release key" <<<"$OUT")"
 # V10 the shipped file (no key): moves, the one line
 VU="$SB/vu.nokey"; sb_rm "$VU"; git clone -q "$VB" "$VU"; git -C "$VU" fetch -q --tags
-cp "$HG_REPO/share/release-signers" "$VU/share/release-signers"; git -C "$VU" commit -q -am nokey
+grep -E '^[[:space:]]*(#|$)' "$HG_REPO/share/release-signers" > "$VU/share/release-signers"; git -C "$VU" commit -q -am nokey
 git -C "$VU" tag -a v1.9.1 -m r91; echo n >> "$VU/note"; git -C "$VU" commit -q -am "rel nokey"; git -C "$VU" tag v1.11.0
 vpub nokey; C="$SB/vc.nokey"; sb_rm "$C"; git clone -q "$VO" "$C"; git -C "$C" reset -q --hard v1.9.1
 upd "$C"

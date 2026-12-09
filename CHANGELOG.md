@@ -63,7 +63,10 @@ adhere to [Semantic Versioning](https://semver.org/).
   first signed release; until your copy has the key, update says "release
   signatures are not checked yet" and `hiveguard doctor` shows a note.
   `hiveguard update --main` follows main commits, which are not signed, and
-  says so. Homebrew installs are unchanged (the formula's checksum).
+  says so. Homebrew installs are unchanged (the formula's checksum). This
+  release ships the release key (fingerprint
+  `SHA256:qAr178qPlnA7AEtCiJXMDVxC2u/rUzTxYP6eYpNVZF0`), so updating from it
+  to the next release is the first checked one.
 
 ## [1.12.1] - 2026-12-08
 
