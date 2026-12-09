@@ -6,6 +6,8 @@ adhere to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-09
+
 ### Added
 - **Scans keep working when OSV's online service can't be reached.** Before, when the
   online service refused your network address (as it does behind some VPN exits) or was
