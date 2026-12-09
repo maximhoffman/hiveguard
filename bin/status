@@ -219,6 +219,15 @@ DOC="$(jq -nc \
   def lines: split("\n") | map(select(length > 0));
   def intornull: if test("^[0-9]+$") then tonumber else null end;
   def isint: type == "number" and floor == .;
+  # which OSV database answered a successful scan: the local copy (with its
+  # date) or the online service; a record from before this field, or a damaged
+  # one, reads as online. null for a scan that did not answer.
+  def vuln_db($ok):
+    if $ok != true then null
+    elif (.vuln_db | type) == "object" and .vuln_db.source == "local_copy"
+         and (.vuln_db.local_copy_epoch | isint)
+    then { source: "local_copy", local_copy_epoch: .vuln_db.local_copy_epoch }
+    else { source: "online", local_copy_epoch: null } end;
 
   ($run_raw | parse_obj) as $run
   | (($acks_raw | parse_obj) // {} | to_v2) as $acks
@@ -260,7 +269,8 @@ DOC="$(jq -nc \
         running: ($scan_pid != ""),
         pid: (if $scan_pid == "" then null else ($scan_pid | tonumber) end),
         last: (if $run == null then null
-               else $run | { ok, rc, error, started_epoch, finished_epoch, stamp, target, counts } end)
+               else $run | { ok, rc, error, started_epoch, finished_epoch, stamp, target, counts,
+                             vuln_db: vuln_db(.ok) } end)
       },
       # a record with a missing or mistyped field reads as no record (null);
       # counts is kept only for a successful check with all three integer keys
@@ -283,7 +293,8 @@ DOC="$(jq -nc \
                                            and ($c.no_sources | isint)
                                         then { folders: $c.folders, with_findings: $c.with_findings,
                                                no_sources: $c.no_sources }
-                                        else null end) }
+                                        else null end),
+                             vuln_db: ($m | vuln_db($m.ok)) }
                       else null end),
       attention: $attention,
       attention_ids: ([$attention[].ids_open | length] | add // 0),
@@ -335,11 +346,20 @@ fi
 jq -r '
   # control bytes (a folder name may hold any) never reach the terminal
   def clean: tostring | gsub("[[:cntrl:]]"; "?");
-  .scan.last as $l
+  # a result from the local copy of the OSV database is never shown as an
+  # online one: " — checked against a local copy of the OSV database from …"
+  def dbnote($now):
+    if (.vuln_db // {}).source == "local_copy" then
+      (.vuln_db.local_copy_epoch) as $e | ((($now - $e) / 86400) | floor) as $d
+      | " — checked against a local copy of the OSV database from \($e | strflocaltime("%Y-%m-%d"))"
+        + (if $d >= 2 then ", \($d) days old" elif $d == 1 then ", 1 day old" else "" end)
+    else "" end;
+  .now_epoch as $now
+  | .scan.last as $l
   | .manual_scan as $m
   | ( if $l == null then "No daily scan has completed yet",
         "  (`hiveguard scan` checks one project and is not counted here; run the daily scan now: hiveguard daily <folder>…, or set it up: hiveguard schedule)"
-      elif $l.ok then "Last scan: \($l.stamp) — ok — \($l.counts.active.projects // 0) project(s) with problems, \($l.counts.active.crit // 0) critical"
+      elif $l.ok then "Last scan: \($l.stamp) — ok — \($l.counts.active.projects // 0) project(s) with problems, \($l.counts.active.crit // 0) critical" + ($l | dbnote($now))
       else "Last scan: \($l.stamp) — FAILED (rc=\($l.rc)) — \(($l.error // "") | split("\n") | map(select(length > 0)) | .[0] // "no output")"
       end ),
     ( if $m == null then empty
@@ -350,6 +370,7 @@ jq -r '
                  ( ($m.counts.with_findings // 0) as $n
                    | if $n > 0 then "\($n | clean) folder(s) with problems" else "no known issues" end )
                else "FAILED (rc=\(($m.rc // "?") | clean))" end )
+           + ($m | dbnote($now))
       end ),
     ( if .attention_ids > 0 then "New findings: \(.attention_ids) advisory id(s) in \(.attention | length) package(s)"
       else "New findings: none" end ),
@@ -358,7 +379,13 @@ jq -r '
         (if $l == null then "no daily scan yet"
          else (if $l.ok | not then "last scan failed" else empty end),
               (if $l.finished_epoch != null and (.now_epoch - $l.finished_epoch) > 129600
-               then "last scan \(((.now_epoch - $l.finished_epoch) / 3600) | floor)h ago" else empty end)
+               then "last scan \(((.now_epoch - $l.finished_epoch) / 3600) | floor)h ago" else empty end),
+              # a local copy of the OSV database older than 7 days misses a
+              # week of advisories: protection is not what it should be
+              (if ($l.vuln_db // {}).source == "local_copy"
+                  and (.now_epoch - $l.vuln_db.local_copy_epoch) > 604800
+               then "last scan used a local copy of the OSV database \(((.now_epoch - $l.vuln_db.local_copy_epoch) / 86400) | floor) days old (the online OSV service could not be reached)"
+               else empty end)
          end) ] as $r
       | if ($r | length) == 0 then "Protection: ok" else "Protection: NOT WORKING — \($r | join("; "))" end ),
     ( if .strict.enabled then "Strict mode: on, \(.strict.paused | length) paused" else "Strict mode: off" end ),

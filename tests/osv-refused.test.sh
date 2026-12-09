@@ -139,14 +139,20 @@ rm -f "$T/curl.log" "$LOG" "$HIVEGUARD_RUN"
 out="$(STUB_MODE=refused STUB_V4=403 STUB_V6=200 "$HG/bin/osv-daily" "$T/proj" 2>/dev/null </dev/null)"; rc=$?
 check "B1 refused scan exits 0 (launchd sees no crash)" 0 "$rc"
 check "B2 log line" "FAILED rc=127 ($MSG Over IPv6 OSV answers; over IPv4 it refuses.)" \
-  "$(tail -n1 "$LOG" | sed 's/^\[[^]]*\] //')"
+  "$(tail -n1 "$LOG" | sed -e 's/^\[[^]]*\] //' -e 's/ A local copy of the OSV database could not be downloaded either.*, and none was saved before\.)$/)/')"
+check "B2b log line: why the local copy did not help" 1 "$(tail -n1 "$LOG" | grep -c 'A local copy of the OSV database could not be downloaded either')"
 check "B3 no HTML in the log" 0 "$(grep -c -E '<|\{margin' "$LOG")"
 check "B4 run file: ok rc" "false 127" "$(jq -r '.ok, .rc' "$HIVEGUARD_RUN" | paste -sd' ' -)"
 check "B5 run file: error is the message and the probe line" \
-  "$MSG|Over IPv6 OSV answers; over IPv4 it refuses." "$(jq -r '.error' "$HIVEGUARD_RUN" | paste -sd'|' -)"
+  "$MSG|Over IPv6 OSV answers; over IPv4 it refuses." "$(jq -r '.error' "$HIVEGUARD_RUN" | head -n 2 | paste -sd'|' -)"
+check "B5b run file: the last error line says the local copy did not help" 1 \
+  "$(jq -r '.error' "$HIVEGUARD_RUN" | sed -n 3p | grep -c '^A local copy of the OSV database could not be downloaded either')"
 check "B6 printed lines" "✖ scan failed (rc=127, osv-scanner's code for a general error) — previous report and state kept
   $MSG
-  Over IPv6 OSV answers; over IPv4 it refuses." "$out"
+  Over IPv6 OSV answers; over IPv4 it refuses." "$(printf '%s\n' "$out" | head -n 3)"
+# the local copy of the OSV database was tried too (osv-offline.sh): none saved, download refused
+check "B6b printed lines: why the local copy did not help" 1 \
+  "$(printf '%s\n' "$out" | sed -n 4p | grep -c '^  A local copy of the OSV database could not be downloaded either.*, and none was saved before\.$')"
 check "B7 the probe ran once (two calls)" 2 "$(curl_calls)"
 check "B8 status shows the message" "Last scan: $(jq -r .stamp "$HIVEGUARD_RUN") — FAILED (rc=127) — $MSG" \
   "$(PATH="$T/stubs:$PATH" "$HG/bin/hiveguard" status 2>/dev/null | head -n1)"

@@ -58,7 +58,7 @@ check "the stub scanner ran" 1 "$(grep -c "scan --recursive $T/proj/app" "$T_LOG
 check "rc 0: file written (folder created)" true "$([ -f "$M" ] && echo true || echo false)"
 check "rc 0: fields" "[1,\"project\",\"$T/proj/app\",true,0,{\"folders\":1,\"with_findings\":0,\"no_sources\":0}]" \
   "$(field '[.schema, .scope, .target, .ok, .rc, .counts]')"
-check "rc 0: folders list" "[{\"path\":\"$T/proj/app\",\"rc\":0}]" "$(field '.folders')"
+check "rc 0: folders list" "[{\"path\":\"$T/proj/app\",\"rc\":0,\"local_copy_epoch\":null}]" "$(field '.folders')"
 check "stamp format" true "$(field '.stamp | test("^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$")')"
 NOW="$(date +%s)"
 check "epochs: ints, started <= finished, recent" true \

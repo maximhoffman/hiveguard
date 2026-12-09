@@ -7,6 +7,18 @@ adhere to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Scans keep working when OSV's online service can't be reached.** Before, when the
+  online service refused your network address (as it does behind some VPN exits) or was
+  out of reach, the daily scan and `hiveguard scan` failed and protection showed as not
+  working. Now they check the same packages against a local copy of the OSV database,
+  downloaded when first needed into `~/.hiveguard/osv-db` (only for the ecosystems your
+  projects use; npm alone is about 224 MB). Such a result always says so: "checked
+  against a local copy of the OSV database from <date>", in the scan output, the report
+  and `hiveguard status`. If no fresh copy can be downloaded, the one you have is used
+  and its age is said; a copy older than 7 days shows protection as not working and does
+  not count for strict mode. An incomplete or damaged copy means "not checked", never
+  "no known issues". With no copy at all the scan fails as before. The status document
+  for the menu bar app gains a `vuln_db` field (schema stays 1).
 - **`hiveguard configure`: the setup step for a Homebrew install.** `brew install
   hiveguard` only puts the files in place: Homebrew cannot write to your home folder, so
   the list of compromised packages was never downloaded, the shell guard was not

@@ -165,7 +165,7 @@ check "A: done line" "✅ report refreshed (scan of $STAMP_S): 4 active vulnerab
   "$("$HG/bin/osv-daily" --render </dev/null | tail -n1)"
 
 # --- B. the render block ---
-check "B: state keys" "counts,findings,render,schema,stamp,target" "$(jq -r 'keys|join(",")' "$HIVEGUARD_STATE")"
+check "B: state keys" "counts,findings,render,schema,stamp,target,vuln_db" "$(jq -r 'keys|join(",")' "$HIVEGUARD_STATE")"
 check "B: render block keys" "advisories,packages,scan_targets,schema" "$(jq -r '.render|keys|join(",")' "$HIVEGUARD_STATE")"
 check "B: render block shape" "1 $T/proj 2 eco,fix,id_fix,id_sev,ids,maxsev,new_ids,pkg,root,src,version" \
   "$(jq -r '.render.schema, (.render.scan_targets|join(",")), (.render.packages|length), (.render.packages[0]|keys|join(","))' "$HIVEGUARD_STATE" | paste -sd' ' -)"
@@ -267,7 +267,7 @@ check "H: no .tmp / scan pid / opened stamp" "0" \
 
 # --- I. the scan path: run file and state shape ---
 links_off; strict_off; reset_scan; scan "$T/run1.json"; scan "$T/run2.json"
-check "I: run file keys" "active,counts,error,finished_epoch,new,ok,rc,roots,schema,stamp,started_epoch,target,unseen" \
+check "I: run file keys" "active,counts,error,finished_epoch,new,ok,rc,roots,schema,stamp,started_epoch,target,unseen,vuln_db" \
   "$(jq -r 'keys|join(",")' "$HIVEGUARD_RUN")"
 check "I: run file active entry keys" "anchor,eco,fix,ids,pkg,project_anchor,root,sev,src,version" \
   "$(jq -r '.active[0]|keys|join(",")' "$HIVEGUARD_RUN")"

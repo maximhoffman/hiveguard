@@ -76,6 +76,12 @@
 # this script skips terminal-notifier; otherwise it notifies as always.
 # A failed scan (scanner error or no output) records ok:false with the error,
 # logs a FAILED line and keeps the previous report, baseline and markers.
+# When the scanner failed because OSV's online API refused this address or
+# could not be reached, the scan first runs again against a local copy of the
+# OSV database in ~/.hiveguard/osv-db (override: HIVEGUARD_OSV_DB; see
+# bin/osv-offline.sh). Such a result is a successful scan, but it is never
+# shown as an online one: the report, the done line, the log (db=local:<date>),
+# osv-run.json and the state file (`vuln_db`) all name the copy and its date.
 # Every time the report is opened via `hiveguard daily --open` (plain or with
 # --at) osv-daily stamps ~/.hiveguard/osv-report-opened (override:
 # HIVEGUARD_REPORT_OPENED) with the current time; the "unseen" carry-over
@@ -928,6 +934,11 @@ if render:
         adv_table = None
     scan_targets = blk["scan_targets"]
     stamp, target = saved["stamp"], saved["target"]
+    # a state saved before `vuln_db`, or a damaged one, reads as online
+    vuln_db = saved.get("vuln_db")
+    if not isinstance(vuln_db, dict) or vuln_db.get("source") != "local_copy" \
+            or type(vuln_db.get("local_copy_epoch")) is not int:   # bool is not a date
+        vuln_db = {"source": "online", "local_copy_epoch": None}
     saved_resolved = saved["counts"]["resolved_vulns"]
     # hand the saved scan targets back to the shell (folder-mark --target)
     tf = ig("TARGETS_OUT")
@@ -938,6 +949,13 @@ else:
     d = json.load(open(os.environ["JSON"]))
     d["results"] = merge_results(d.get("results", []))
     stamp, target = ig("STAMP"), ig("TARGET")
+    # which OSV database answered: the online service, or the local copy the
+    # scan fell back to when the API refused or could not be reached
+    # (osv-offline.sh; VULN_DB_EPOCH = that copy's date)
+    _dbe = ig("VULN_DB_EPOCH")
+    vuln_db = ({"source": "local_copy", "local_copy_epoch": int(_dbe),
+                "fresh_copy_failed": ig("VULN_DB_STALE") == "1"}
+               if _dbe.isdigit() else {"source": "online", "local_copy_epoch": None})
 
     # --- baseline for the "new since last scan" diff -----------------------
     # Read the EXISTING state file BEFORE this run overwrites it at the end. The
@@ -1282,6 +1300,7 @@ if sf and not render:
             "new_vulns": new_vulns, "resolved_vulns": resolved_vulns,
         },
         "findings": cur_findings,
+        "vuln_db": vuln_db,
         "render": {"schema": 1, "scan_targets": scan_targets, "packages": records,
                    "advisories": adv_table},
     }
@@ -1784,6 +1803,15 @@ if adv_table is not None:
                   + '</script>\n')
 
 vuln_l = "vulnerabilities" + (f' · +{k_vuln} muted' if k_vuln else '')
+# a scan checked against the local copy of the OSV database says so up front
+if vuln_db["source"] == "local_copy":
+    _day = time.strftime("%Y-%m-%d", time.localtime(vuln_db["local_copy_epoch"]))
+    db_phrase = ("<b>a local copy of the OSV database from " + html.escape(_day) + "</b>"
+                 " (OSV's online service could not be reached"
+                 + ("; a fresh copy could not be downloaded" if vuln_db.get("fresh_copy_failed") else "")
+                 + "): advisories published after that day are not covered")
+else:
+    db_phrase = "the OSV database"
 lede_extra = (' Muted projects/findings are excluded — see <b>Acknowledged</b> at the bottom.'
               if acked else '')
 
@@ -1879,7 +1907,7 @@ footer{{margin-top:40px;padding-top:16px;border-top:1px solid var(--border);colo
 <header>
 <p class="eyebrow">osv-daily · {html.escape(stamp)}</p>
 <h1>Vulnerabilities in projects</h1>
-<p class="lede">Scan of <code>{html.escape(target)}</code> against the OSV database. Sorted by severity. Click an ID for its osv.dev page.{lede_extra}</p>
+<p class="lede">Scan of <code>{html.escape(target)}</code> against {db_phrase}. Sorted by severity. Click an ID for its osv.dev page.{lede_extra}</p>
 <div class="stats">
 <div class="stat"><div class="n">{a_proj}</div><div class="l">projects affected</div></div>
 <div class="stat"><div class="n">{a_pkg}</div><div class="l">packages</div></div>
@@ -2084,6 +2112,7 @@ if sf and not render:
         "stamp": ig("STAMP"), "target": ig("TARGET"),
         "counts": state["counts"], "roots": roots,
         "new": this_run_new, "unseen": unseen, "active": active_entries,
+        "vuln_db": {"source": vuln_db["source"], "local_copy_epoch": vuln_db["local_copy_epoch"]},
     }
     if run_path:
         os.makedirs(os.path.dirname(run_path) or ".", exist_ok=True)
@@ -2226,6 +2255,14 @@ if [ -f "$(dirname "$0")/osv-refusal.sh" ]; then
   # shellcheck source=osv-refusal.sh
   . "$(dirname "$0")/osv-refusal.sh" && _have_refusal=1
 fi
+# The local copy of the OSV database (osv-offline.sh): when OSV's online API
+# refuses or cannot be reached, the scan runs again against it (see below).
+_have_offline=0
+if [ -f "$(dirname "$0")/osv-offline.sh" ]; then
+  # shellcheck source=osv-offline.sh
+  . "$(dirname "$0")/osv-offline.sh" && _have_offline=1
+fi
+_unreachable() { [ "$_have_offline" = 1 ] && hg_osv_unreachable "$ERRFILE"; }
 SHOW_PROGRESS=0
 { [ -t 1 ] && [ -t 2 ]; } && SHOW_PROGRESS=1
 [ "$probe_flag" = 1 ] && SHOW_PROGRESS=0   # a background probe animates nothing
@@ -2262,13 +2299,32 @@ if [ "$SHOW_PROGRESS" = 1 ]; then
     # A recognised refusal's last output is Google's HTML page: the lines
     # printed after the failure below say it plainly instead. Anything else,
     # a 403 page for another path included, keeps the scanner's last lines.
-    if ! { [ "$_have_refusal" = 1 ] && hg_osv_refused "$ERRFILE"; }; then
+    # OSV's API unreachable: the local copy is tried next, and what happened
+    # is said after it.
+    if ! { [ "$_have_refusal" = 1 ] && hg_osv_refused "$ERRFILE"; } && ! _unreachable; then
       echo "⚠ osv-scanner exited with code $scan_rc — previous report and state kept. Last output:" >&2
       grep -v '^Scanned ' "$ERRFILE" 2>/dev/null | tail -5 >&2 || true
     fi
   fi
 else
   osv-scanner scan source --recursive --format json "${EXCLUDE_ARGS[@]}" "${OSV_TARGETS[@]}" > "$JSON" 2>"$ERRFILE" || scan_rc=$?
+fi
+# OSV's online API refused or could not be reached: scan again against the
+# local copy of the OSV database (osv-offline.sh). On success the result says
+# so everywhere (report, run file, done line, log); on failure ERRFILE still
+# holds the online error and _offline_note says why the copy did not help.
+VULN_DB_EPOCH=""; VULN_DB_STALE=0; _offline_note=""
+if { [ "$scan_rc" -gt 1 ] || [ ! -s "$JSON" ]; } && _unreachable; then
+  [ "$SHOW_PROGRESS" = 1 ] && echo "OSV's online service could not be used; checking against a local copy of the OSV database instead…" >&2
+  # the folders the scan skips are skipped when finding which ecosystems the
+  # copy must hold (Library: the home-only exclusions, of which only this one
+  # is large; a missed ecosystem still fails the scan, never passes it)
+  HG_OSV_PRUNE="${EXCLUDE_ANY[*]} Library"
+  if hg_osv_fallback "$JSON" 2 scan source --recursive --format json "${EXCLUDE_ARGS[@]}" "${OSV_TARGETS[@]}"; then
+    scan_rc="$HG_OSV_FB_RC"; VULN_DB_EPOCH="$HG_OSV_DB_EPOCH"; VULN_DB_STALE="$HG_OSV_DB_STALE"
+  else
+    _offline_note="$HG_OSV_DB_NOTE"
+  fi
 fi
 # Did the scanner actually produce results? osv-scanner exits 1 when it FOUND
 # vulnerabilities (not an error) and >1 on a real failure (e.g. 128 = no package
@@ -2291,7 +2347,7 @@ if [ "$probe_flag" = 0 ] && [ "$SCAN_OK" = 0 ]; then
     _refused="$(hg_osv_refused_msg)
 $(hg_osv_probe)"
   fi
-  _first_err="$(RUN="$RUN" ERRFILE="$ERRFILE" SCAN_RC="$scan_rc" STARTED="$STARTED" REFUSED="$_refused" \
+  _first_err="$(RUN="$RUN" ERRFILE="$ERRFILE" SCAN_RC="$scan_rc" STARTED="$STARTED" REFUSED="$_refused" OFFLINE_NOTE="$_offline_note" \
     STAMP="$STAMP" TARGET="$TARGET_STR" python3 <<'PYEOF' 2>/dev/null
 import json, os, time
 run = os.environ["RUN"]
@@ -2303,6 +2359,10 @@ except Exception:
 lines = [l for l in lines if l.strip() and not l.startswith("Scanned ")][-5:]
 if os.environ.get("REFUSED"):
     lines = [l for l in os.environ["REFUSED"].split("\n") if l.strip()]
+first = lines[0] if lines else "no output"
+# why the local copy of the OSV database did not help either (osv-offline.sh)
+if os.environ.get("OFFLINE_NOTE"):
+    lines.append(os.environ["OFFLINE_NOTE"])
 prev = None
 try:
     with open(run) as f:
@@ -2317,13 +2377,14 @@ doc = {
     "stamp": os.environ["STAMP"], "target": os.environ["TARGET"],
     "counts": None, "roots": None, "new": [], "unseen": unseen,
     "active": (prev.get("active") if isinstance(prev, dict) else None) or [],
+    "vuln_db": None,
 }
 os.makedirs(os.path.dirname(run) or ".", exist_ok=True)
 tmp = run + ".tmp"
 with open(tmp, "w") as f:
     json.dump(doc, f, indent=2)
 os.replace(tmp, run)
-print(" ".join(lines) if os.environ.get("REFUSED") else (lines[0] if lines else "no output"))
+print(" ".join(lines) if os.environ.get("REFUSED") else first)
 PYEOF
   )" || true
   [ -n "$_first_err" ] || _first_err="no output"
@@ -2333,6 +2394,11 @@ PYEOF
   [ "$scan_rc" = 127 ] && _rc_text="rc=127, osv-scanner's code for a general error"
   echo "✖ scan failed ($_rc_text) — previous report and state kept"
   [ -z "$_refused" ] || printf '%s\n' "$_refused" | sed 's/^/  /'
+  if [ -n "$_offline_note" ]; then
+    # the online error itself was held back for the local copy: say it now
+    [ -n "$_refused" ] || printf '  %s\n' "$_first_err"
+    printf '  %s\n' "$_offline_note"
+  fi
   exit 0
 fi
 [ -s "$JSON" ] || { echo '{"results":[]}' > "$JSON"; }
@@ -2346,7 +2412,7 @@ fi
 # APP_RUNNING / STRICT_ON gate the report's action links (see the header).
 STRICT_ON=0; [ "$(config_get strict 0)" = 1 ] && STRICT_ON=1
 APP_RUNNING=0; app_running && APP_RUNNING=1
-APP_RUNNING="$APP_RUNNING" STRICT_ON="$STRICT_ON" PAUSES="$PAUSES" JSON="$JSON" OUT="$REPORT" STAMP="$STAMP" TARGET="$TARGET_STR" ACKS="$ACKS" COUNTS="$COUNTS" STATE="$STATE" MARKS="$MARKS" SCAN_TARGETS="$SCAN_TARGETS" PROBE="$probe_flag" RUN="$RUN" OPENED="$OPENED" STARTED="$STARTED" SCAN_RC="$scan_rc" report_python
+VULN_DB_EPOCH="$VULN_DB_EPOCH" VULN_DB_STALE="$VULN_DB_STALE" APP_RUNNING="$APP_RUNNING" STRICT_ON="$STRICT_ON" PAUSES="$PAUSES" JSON="$JSON" OUT="$REPORT" STAMP="$STAMP" TARGET="$TARGET_STR" ACKS="$ACKS" COUNTS="$COUNTS" STATE="$STATE" MARKS="$MARKS" SCAN_TARGETS="$SCAN_TARGETS" PROBE="$probe_flag" RUN="$RUN" OPENED="$OPENED" STARTED="$STARTED" SCAN_RC="$scan_rc" report_python
 
 # active/acked counts computed by python (notification + log use the ACTIVE ones)
 ACTIVE_PROJECTS=0; ACTIVE_PKGS=0; ACTIVE_VULNS=0; ACTIVE_CRIT=0
@@ -2368,7 +2434,13 @@ fi
 # when the scanner really ran (SCAN_OK). Strict mode reads this to tell a
 # known-clean project (scanned recently, no marker row) from a never-scanned one.
 # Rows for folders this run didn't scan are preserved; each write is atomic.
-if [ "$SCAN_OK" = 1 ] && [ "${#CANON_TARGETS[@]}" -gt 0 ]; then
+# A scan checked against a local copy of the OSV database more than 7 days old
+# (osv-offline.sh) misses a week of advisories: it does not count as coverage,
+# so strict mode keeps treating those folders as not recently scanned (the
+# same 7 days after which `hiveguard status` says protection is not working).
+_cov_ok="$SCAN_OK"
+if [ -n "$VULN_DB_EPOCH" ] && [ $(( $(date +%s) - VULN_DB_EPOCH )) -gt 604800 ]; then _cov_ok=0; fi
+if [ "$_cov_ok" = 1 ] && [ "${#CANON_TARGETS[@]}" -gt 0 ]; then
   mkdir -p "$(dirname "$COVERAGE")"
   _cov_now="$(date +%s)"
   for _t in "${CANON_TARGETS[@]}"; do
@@ -2389,7 +2461,18 @@ mark_log=" markers=R${MARK_ACTIVE:-0},Y${MARK_ACKED:-0}"
 # a probe's log line is the normal one prefixed with "probe " (same log file)
 log_kind=""; [ "$probe_flag" = 1 ] && log_kind="probe "
 
-echo "[$STAMP] ${log_kind}projects=$ACTIVE_PROJECTS pkgs=$ACTIVE_PKGS vulns=$ACTIVE_VULNS crit=$ACTIVE_CRIT$new_log (acked: vulns=$ACKED_VULNS pkgs=$ACKED_PKGS)$mark_log → $REPORT" >> "$LOGDIR/osv-daily.log"
+# checked against the local copy of the OSV database (osv-offline.sh): the log
+# says db=local:<date>, the done line says it in words
+db_log=""; db_done=""
+if [ -n "$VULN_DB_EPOCH" ]; then
+  db_log=" db=local:$(date -r "$VULN_DB_EPOCH" '+%Y-%m-%d' 2>/dev/null || echo "$VULN_DB_EPOCH")"
+  _stale=""
+  [ "$VULN_DB_STALE" != 1 ] || _stale=" (a fresh copy could not be downloaded)"
+  db_done="
+⚠ $(hg_osv_db_line "$VULN_DB_EPOCH")$_stale, not against OSV's online service: advisories published after that are not covered."
+fi
+
+echo "[$STAMP] ${log_kind}projects=$ACTIVE_PROJECTS pkgs=$ACTIVE_PKGS vulns=$ACTIVE_VULNS crit=$ACTIVE_CRIT$new_log (acked: vulns=$ACKED_VULNS pkgs=$ACKED_PKGS)$mark_log$db_log → $REPORT" >> "$LOGDIR/osv-daily.log"
 
 # notification only on ACTIVE (non-acknowledged) findings — and only when the
 # menu bar app is not running (it owns notifications while its pid is live; a
@@ -2399,4 +2482,4 @@ if [ "${ACTIVE_VULNS:-0}" -gt 0 ] && ! app_running && command -v terminal-notifi
     -message "$ACTIVE_PROJECTS project(s), $ACTIVE_PKGS package(s), $ACTIVE_VULNS total ($ACTIVE_CRIT critical)$new_suffix" \
     -open "file://$REPORT" -sender com.apple.Terminal 2>/dev/null || true
 fi
-echo "✅ done: $ACTIVE_VULNS active vulnerabilities across $ACTIVE_PROJECTS projects ($ACKED_VULNS acknowledged)$new_suffix → $REPORT"
+echo "✅ done: $ACTIVE_VULNS active vulnerabilities across $ACTIVE_PROJECTS projects ($ACKED_VULNS acknowledged)$new_suffix → $REPORT$db_done"

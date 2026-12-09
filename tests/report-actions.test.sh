@@ -326,7 +326,7 @@ check "no opened stamp written" "absent" "$([ -e "$HIVEGUARD_REPORT_OPENED" ] &&
 
 # --- 6. run file: active[] ----------------------------------------------------
 links_on; reset_scan; scan "$T/run1.json"; scan "$T/run2.json"
-check "run: documented keys" "active,counts,error,finished_epoch,new,ok,rc,roots,schema,stamp,started_epoch,target,unseen" \
+check "run: documented keys" "active,counts,error,finished_epoch,new,ok,rc,roots,schema,stamp,started_epoch,target,unseen,vuln_db" \
   "$(jq -r 'keys|join(",")' "$HIVEGUARD_RUN" 2>/dev/null)"
 check "run: active entries" "2 lodash GHSA-AAAA-0001,GHSA-AAAA-0002,GHSA-AAAA-0003 $T/proj/app f-$(h12pkg "$SRC" fast-uri) 3.0.6" \
   "$(J '(.active|length), .active[0].pkg, (.active[1].ids|join(",")), .active[1].root, .active[1].anchor, .active[1].fix')"

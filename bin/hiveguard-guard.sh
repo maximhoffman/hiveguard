@@ -62,7 +62,9 @@
 #                         lines, as they lock and then install the project
 #                         from it (8 Dec 2026); `uv add` checks the packages
 #                         it names first. Skipped silently with --no-sync,
-#                         --frozen, --script, UV_NO_SYNC or UV_FROZEN set.
+#                         --frozen, --script, UV_NO_SYNC or UV_FROZEN set
+#                         (--no-sync still updates uv.lock but installs
+#                         nothing; the next uv sync / uv run is checked).
 #   go                   `go get`, `go install`, `go mod tidy|download`: the
 #                         modules named on the command before, go.mod after;
 #                         every other go command is untouched.
@@ -773,8 +775,11 @@ _hg_guard_uv_lock_wants() {
   case "$sub" in sync|run|add|remove) ;; *) return 1 ;; esac
   # UV_NO_SYNC and UV_NO_PROJECT: both read by uv 0.13.13 (checked in a VM,
   # 7 Dec 2026); a value uv rejects (empty, 2) makes uv stop with an error.
-  # uv add / uv remove read UV_NO_SYNC and UV_FROZEN (CLI reference, 8 Dec
-  # 2026): with either they neither lock nor sync.
+  # uv add / uv remove read UV_NO_SYNC and UV_FROZEN (CLI reference; uv
+  # 0.13.13 in a VM, 8 Dec 2026, docs/vm-checks.md section 3): with UV_FROZEN
+  # (or --frozen) they neither lock nor sync; with UV_NO_SYNC (or --no-sync)
+  # uv.lock IS updated but nothing is installed. Either way nothing reaches
+  # the environment now, and the next uv sync / uv run is checked.
   case "$sub" in
     run)
       _hg_guard_uv_true "${UV_NO_SYNC-}" && return 1
